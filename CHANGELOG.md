@@ -38,7 +38,9 @@
 - 42 条单测全部通过（新增 `ScheduledTasksTest` 2 条）；三变体构建成功；`versionCode 9` / `0.9.0` / `0.9.0-system`；`app-system.apk` `sharedUserId=android.uid.system`、`requestLegacyExternalStorage=true`。
 - Android 12 MuMu `emulator-5560`（system 包 uid 1000）：首页横滑两次 `横滑切换壁纸 to=1/2` 且停留首页；第二页首启高德无 `notifyOpenTab`，`03/03b` 证据正常；第二页横滑不切壁纸；Dock 分屏键/新布局截图；设置页字号放大；壁纸选择器规格/目录浏览/超限拒绝/1920×1080 导入成功；浮层透明度 51% 实时生效；自动任务示例导入/停用/删除与示例触发高德一次；全部应用 iOS 风格 3 行完整显示；`logcat -b crash` 无本应用记录。
 - Android 9 / 10 AOSP AVD（system 包 0.9.0-system）：首页与 Dock 正常、无崩溃。
-- 证据：`docs/evidence/v0.9.0/`（`00-verify-v090.txt` + `01`–`17` 截图）。
+- 重启模拟器回归：Android 9 / Android 10 AVD 与 MuMu 5560 均 `adb reboot` 重启（uptime 归零、`boot_completed=1`），重启后自动拉起本桌面且为默认 HOME、crash 0 条；MuMu 重启后自定义壁纸/快捷应用持久化正常，重启后首次进入第二页高德正常横屏且无标签页通知，横滑切壁纸 `to=3 name=日照金山`、设置各页与全部应用抽屉冒烟通过。
+- 证据：`docs/evidence/v0.9.0/`（`00-verify-v090.txt`、`00-verify-reboot-v090.txt` + `01`–`21b` 共 23 张截图）。
+- 参考资料：`docs/reference/dudu-e03-1.015017/` 打包嘟嘟桌面（领克专享 1.015017，E03 实测；cardesk 的 car 适配为 820A 改）反编译资料，供后续对照（未参与构建、不复制其代码/资源）。
 
 ## [0.8.0] - 2026-12-16
 

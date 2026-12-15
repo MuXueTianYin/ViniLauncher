@@ -17,10 +17,11 @@
 | [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏 / v0.8.0 车机 Dock 好评·进度 seek·分屏·快捷卡交互 / v0.9.0 MuMu 标签页通知源码·嘟嘟壁纸导入·macOS Dock·iOS App Library）与横向结论、许可声明 |
 | [验收对照.md](./验收对照.md) | 需求逐条对照（v0.9.0 六条 + v0.8.0 九条等历轮）、自动化检查（42 条单测/三变体/元数据/签名）、v0.9.0 实测（MuMu 首启高德无标签/横滑切壁纸/Dock/壁纸导入/设置补齐/字号/全部应用 iOS）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.9.0 / 0.8.0 / 0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
+| [reference/dudu-e03-1.015017/README.md](./reference/dudu-e03-1.015017/README.md) | 嘟嘟桌面（领克专享 1.015017）APK 反编译参考资料归档：jadx 全量输出 zip、APK 元信息、关键类与壁纸导入规格索引；**仅作本地研究对照，不参与构建**（用户口径：嘟嘟 E03 配置已实测；cardesk 的 car 适配来自 820A 改） |
 
 ## 证据目录（`docs/evidence/`）
 
-### v0.9.0（`docs/evidence/v0.9.0/`，本轮，`00-verify-v090.txt` + 18 张截图）
+### v0.9.0（`docs/evidence/v0.9.0/`，本轮，`00-verify-v090.txt` + `00-verify-reboot-v090.txt` + 23 张截图）
 
 Android 12 MuMu `emulator-5560`（`system` 包 0.9.0-system，uid 1000，1600×900，设计缩放 0.8333）与 Android 9 / 10 AOSP AVD（`system` 包 0.9.0-system，1920×1080）：
 
@@ -45,6 +46,12 @@ Android 12 MuMu `emulator-5560`（`system` 包 0.9.0-system，uid 1000，1600×9
 | `15-autostop.png` | 设置·启停控制：开关、状态读取、操作按钮与模拟器不可用提示 |
 | `16-api29-home.png` | Android 10 首页回归（0.9.0-system） |
 | `17-api28-home.png` | Android 9 首页回归（0.9.0-system） |
+| `00-verify-reboot-v090.txt` | 三台模拟器 `adb reboot` 全流程记录：uptime 归零、启动后桌面自启/默认桌面/无崩溃；MuMu 重启后自定义壁纸持久化与首次进入高德无标签页通知 |
+| `18-reboot-api29-home.png` | Android 10 重启后自动进入 E03 桌面首页 |
+| `19-reboot-api28-home.png` | Android 9 重启后自动进入 E03 桌面首页 |
+| `20-reboot-mumu-home.png` | MuMu 重启后首页：自定义壁纸与快捷应用持久化正常 |
+| `21-reboot-mumu-first-amap.png` | MuMu 重启后首次进入第二页：内嵌高德正常横屏，无旋转/黑屏 |
+| `21b-reboot-mumu-window.png` | 重启后 MuMu 宿主窗口：仅显示 E03桌面 / 网易云音乐等标签，无「高德地图」标签、比例正常 |
 
 ### v0.8.0（`docs/evidence/v0.8.0/`，上一轮，`00-verify-v080.txt` + 13 张截图/放大图）
 
