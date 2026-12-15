@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
 import com.e03.launcher.core.AppItem
@@ -29,8 +31,12 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     var onPlayPause: (() -> Unit)? = null
     var onClimateChanged: (() -> Unit)? = null
     var onQuickApp: ((AppItem) -> Unit)? = null
+    var onOpenPlayer: (() -> Unit)? = null
     var lyricEnabled = true
     var lyricScale = 1f
+
+    /** 快捷应用的真实图标（与 `state.apps` 同序；为空或某项为 null 时退回程序化图标）。 */
+    var quickIcons: List<Drawable?> = emptyList()
 
     private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
 
@@ -127,25 +133,10 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             Ui.text(c, next, 960f, 588f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
             return
         }
-        if (m.real) {
-            if (lyricEnabled) {
-                Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 500f, 28f, p.textDim, align = Ui.Align.CENTER)
-            }
-            return
-        }
-        val track = m.track
-        if (track.mainLine.isEmpty()) return
-        Ui.text(c, track.prevLine, 960f, 440f, 30f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
-        val size = 42f
-        val fullW = Ui.textWidth(track.mainLine, size, bold = true)
-        val left = 960f - fullW / 2f
-        Ui.text(c, track.mainLine, 960f, 504f, size, p.text, bold = true, align = Ui.Align.CENTER)
-        val fraction = if (track.durationMs > 0L) (m.positionMs.toFloat() / track.durationMs).coerceIn(0f, 1f) else 0f
-        if (fraction > 0f) {
-            c.save()
-            c.clipRect(left, 470f, left + fullW * fraction, 540f)
-            Ui.text(c, track.mainLine, 960f, 504f, size, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            c.restore()
+        // 没有真实会话 / 没有真实歌词时不再画模拟歌词
+        if (!m.real || !m.hasTrack) return
+        if (lyricEnabled) {
+            Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 500f, 28f, p.textDim, align = Ui.Align.CENTER)
         }
     }
 
@@ -176,7 +167,13 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         for (i in apps.indices) {
             val cx = r.left + pad + slotW * (i + 0.5f)
             val tile = Ui.rect(cx - 21f, r.top + 37f, cx + 21f, r.top + 79f)
-            AppIcons.draw(c, tile, apps[i], i)
+            val icon = quickIcons.getOrNull(i)
+            if (icon != null) {
+                icon.bounds = Rect(tile.left.toInt(), tile.top.toInt(), tile.right.toInt(), tile.bottom.toInt())
+                icon.draw(c)
+            } else {
+                AppIcons.draw(c, tile, apps[i], i)
+            }
             Ui.text(c, Ui.fitText(apps[i].name, 17f, slotW - 4f), cx, r.top + 100f, 17f, p.text, align = Ui.Align.CENTER)
         }
     }
@@ -208,8 +205,10 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val cy = r.top + 78f
         val textX = cover.right + 14f
         val maxW = (heartCx - 26f - textX).coerceAtLeast(40f)
-        Ui.text(c, Ui.fitText(t.title, 24f, maxW, bold = true), textX, r.top + 54f, 24f, p.text, bold = true)
-        Ui.text(c, Ui.fitText(t.artist, 18f, maxW), textX, r.top + 90f, 18f, p.textDim)
+        val title = if (m.hasTrack) t.title else "暂无播放"
+        val subtitle = if (m.hasTrack) t.artist else "点击打开"
+        Ui.text(c, Ui.fitText(title, 24f, maxW, bold = true), textX, r.top + 54f, 24f, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
+        Ui.text(c, Ui.fitText(subtitle, 18f, maxW), textX, r.top + 90f, 18f, p.textDim)
 
         Icons.draw(c, Icons.Kind.HEART, heartCx, cy, 34f, if (favorite) p.danger else Ui.withAlpha(p.text, 0xCC), filled = favorite)
         val playR = 25f
@@ -292,28 +291,33 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     // ---------------------------------------------------------------- 卡片：胎压
 
     private fun drawTireCard(c: Canvas, r: RectF) {
+        val p = Skin.pal
         val v = state.vehicle
+        val ink = if (state.vehicleReal) p.text else p.textDim
         Ui.card(c, r)
         CarTop.draw(c, r.centerX(), r.top + 77f, 140f, 58f, horizontal = true)
         val left = r.left + 22f
         val right = r.right - 22f
-        tireValue(c, v.tiresKpa.getOrElse(0) { 0 }, left, r.top + 34f, false)
-        tireValue(c, v.tiresKpa.getOrElse(1) { 0 }, right, r.top + 34f, true)
-        tireValue(c, v.tiresKpa.getOrElse(2) { 0 }, left, r.top + 116f, false)
-        tireValue(c, v.tiresKpa.getOrElse(3) { 0 }, right, r.top + 116f, true)
+        tireValue(c, v.tiresKpa.getOrNull(0).takeIf { state.vehicleReal }, left, r.top + 34f, false, ink)
+        tireValue(c, v.tiresKpa.getOrNull(1).takeIf { state.vehicleReal }, right, r.top + 34f, true, ink)
+        tireValue(c, v.tiresKpa.getOrNull(2).takeIf { state.vehicleReal }, left, r.top + 116f, false, ink)
+        tireValue(c, v.tiresKpa.getOrNull(3).takeIf { state.vehicleReal }, right, r.top + 116f, true, ink)
+        if (!state.vehicleReal) {
+            Ui.text(c, "未连接车辆", r.right - 14f, r.top + 15f, 13f, p.textFaint, align = Ui.Align.RIGHT)
+        }
     }
 
-    private fun tireValue(c: Canvas, kpa: Int, x: Float, cy: Float, alignRight: Boolean) {
+    private fun tireValue(c: Canvas, kpa: Int?, x: Float, cy: Float, alignRight: Boolean, ink: Int) {
         val p = Skin.pal
-        val value = "$kpa"
+        val value = kpa?.toString() ?: "—"
         val vw = Ui.textWidth(value, 32f, bold = true)
         val uw = Ui.textWidth("kPa", 13f)
         if (!alignRight) {
-            Ui.text(c, value, x, cy, 32f, p.text, bold = true)
+            Ui.text(c, value, x, cy, 32f, ink, bold = true)
             Ui.text(c, "kPa", x + vw + 4f, cy + 8f, 13f, p.textDim)
         } else {
             Ui.text(c, "kPa", x, cy + 8f, 13f, p.textDim, align = Ui.Align.RIGHT)
-            Ui.text(c, value, x - uw - 4f, cy, 32f, p.text, bold = true, align = Ui.Align.RIGHT)
+            Ui.text(c, value, x - uw - 4f, cy, 32f, ink, bold = true, align = Ui.Align.RIGHT)
         }
     }
 
@@ -322,23 +326,31 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private fun drawRangeCard(c: Canvas, r: RectF) {
         val p = Skin.pal
         val v = state.vehicle
+        val ink = if (state.vehicleReal) p.text else p.textDim
         Ui.card(c, r)
         val x = r.left + 22f
         val innerW = r.width() - 44f
         Ui.text(c, "续航", x, r.top + 26f, 18f, p.textDim)
 
-        val value = "${v.rangeKm}"
+        val value = if (state.vehicleReal) "${v.rangeKm}" else "—"
         val vw = Ui.textWidth(value, 54f, bold = true)
-        Ui.text(c, value, x, r.top + 81f, 54f, p.text, bold = true)
+        Ui.text(c, value, x, r.top + 81f, 54f, ink, bold = true)
         Ui.text(c, "km", x + vw + 8f, r.top + 92f, 17f, p.textDim)
 
         val track = Ui.rect(x, r.top + 102f, x + innerW, r.top + 110f)
         Ui.fillRound(c, track, 4f, Ui.withAlpha(p.text, 0x1F))
-        val ratio = v.fuelPct.coerceIn(0, 100) / 100f
+        val ratio = if (state.vehicleReal) v.fuelPct.coerceIn(0, 100) / 100f else 0f
         if (ratio > 0f) Ui.fillRound(c, Ui.rect(x, r.top + 102f, x + innerW * ratio, r.top + 110f), 4f, p.accent)
 
-        val footer = String.format(Locale.US, "燃料剩余 · %.1f L · %d%%", v.fuelL, v.fuelPct)
+        val footer = if (state.vehicleReal) {
+            String.format(Locale.US, "燃料剩余 · %.1f L · %d%%", v.fuelL, v.fuelPct)
+        } else {
+            "燃料剩余 · 未连接"
+        }
         Ui.text(c, Ui.fitText(footer, 16f, innerW), x, r.top + 126f, 16f, p.textDim)
+        if (!state.vehicleReal) {
+            Ui.text(c, "未连接车辆", r.right - 22f, r.top + 26f, 14f, p.textFaint, align = Ui.Align.RIGHT)
+        }
     }
 
     // ---------------------------------------------------------------- 交互
@@ -372,6 +384,11 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             if (abs(x - (r.right - 116f)) <= 24f && abs(y - (r.top + 78f)) <= 22f) {
                 favorite = !favorite
                 invalidate()
+                return
+            }
+            // 空态：点卡片任意位置拉起播放器
+            if (!state.media.hasTrack && r.contains(x, y)) {
+                onOpenPlayer?.invoke()
                 return
             }
         }

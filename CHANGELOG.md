@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.6.0] - 2026-12-15
+
+把桌面残留的「假功能」全部换成真实能力：媒体 / 歌词 / Dock 迷你媒体走真实 `MediaSession`（无会话显示空态并可直接打开播放器）、最近任务显示真实任务快照并真正移除任务、胎压与续航接 TPMS / AdaptAPI（未连接实车显示「—」）、新增「车辆信息」与「局域网传输」两页，Dock 两个快捷位绑定真实已安装应用，导航页无导航时如实显示「未在导航」并可一键打开高德。
+
+### 新增
+
+- `core/net/LanServer.kt`：极简 HTTP/1.1 文件服务（`GET /` 浏览器列表页、`GET /f/<name>` 下载、`PUT /u/<name>` 上传），监听 8686，文件落 `Android/data/com.e03.launcher/files/LanTransfer`，含路径穿越防护与错误回显。
+- 设置中心「车辆信息」页：车控通道（数据来源 / 车辆连接 / 最近错误 / 重新探测）、行驶数据（续航 / 燃料 / 总里程 / 四轮胎压）、空调（当前状态 / 最近写入）、其它（驾驶模式 / 360 环影），未连接实车时数值统一显示「—」。
+- 设置中心「局域网传输」页：服务状态、访问地址 `http://<本机 IPv4>:8686/`、传输目录、最近错误、启动 / 停止 / 刷新按钮、目录内容（最近 10 个 + 体积）。
+- `RecentTasks`：`thumbnail(taskId)` 真实任务快照（Android 10+ `HardwareBuffer.createFromGraphicBuffer` + `Bitmap.wrapHardwareBuffer`，Android 9 `Bitmap.createHardwareBitmap`），`canRemove()` 权限自检，`clear()` 返回真实移除条数。
+- `Prefs.dockQuickApps` / `setDockQuickSlot()`：Dock 两个快捷位持久化绑定真实应用（去重）。
+- `MediaState.hasTrack` / `MediaState.IDLE`、`DeskState.navActive / vehicleReal / driveMode / lastVehicleWrite` 等真实态字段。
+
+### 变更
+
+- 场景页 / 导航页 / Dock 迷你媒体：无 `MediaSession` 时不再播放模拟数据，显示「暂无播放 / 未连接播放器」（点击可打开播放器）；歌词块只在有真实曲目时绘制；胎压卡与续航卡未连接实车时数值显示「—」并标注「未连接车辆」。
+- 导航页：无高德导航广播时显示「未在导航」面板 + 「打开高德地图」按钮 + 静态底图，导航中才显示真实指令 / 车道 / 剩余里程。
+- 场景页快捷应用卡改用真实应用图标。
+- `RecentsPage`：卡片显示真实任务缩略图（居中裁切不变形）、清空 / 关闭任务回显真实结果（「已清理 N 个任务」/ 无权限 / 已锁定），任务读取移到后台线程并带加载态。
+- `VehicleBridge`：新增 TPMS 通道（`com.ecarx.xui.adaptapi.tpms.TPMS`，位置映射 1/3/2/4 = 左前/右前/左后/右后，kPa），车辆快照在只有胎压时也返回真实值。
+- `MediaBridge`：新增 `currentPackage()`；`openPlayer()` 按「当前源 → 默认源 → 全部源」逐个尝试拉起播放器；控制动作写 `E03/Media` 日志（动作 + 包名 + 来源）。
+- `version.properties`：`0.5.0`（5）→ `0.6.0`（6）。
+
+### 验证
+
+- 单测 40 条全部通过（新增 `mediaIdle_hasNoTrackAndDoesNotAdvance`，`deskState_delegatesMediaActionsAndTick` 改为显式构造会话并断言默认 IDLE 无曲目）；`assembleDebug / assembleRelease / assembleSystem` 全部 BUILD SUCCESSFUL；`app-system.apk` 平台签名 SHA-256 `c8a2e9bc…192ab8`。
+- Android 10（API 29，`e03_api29` AVD，1920×1080，`system` 包 uid 1000）：最近任务 3 张卡片带真实任务快照，点「清空」后 `dumpsys activity recents` 仅剩桌面，界面「0 个 / 已清理 3 个任务」；媒体卡空态「暂无播放 / 点击打开 / 未连接播放器」。
+- Android 9（API 28，`e03_api28` AVD，1920×1080，`system` 包 uid 1000）：首页渲染一致、胎压 / 续航「—」、最近任务 2 张卡片带真实快照、清空「已清理 2 个任务」、设置中心 / 车辆信息 / 局域网传输逐页实测；局域网 `GET /` 200（1596 字节）、`PUT /u/put.txt` 200、`GET /f/put.txt` 回读一致、页面「运行中 · 端口 8686」并列出 `put.txt 11 B`；`logcat -b crash` 无本应用崩溃。
+- Android 12（API 32，MuMu，1600×900）debug 包：网易云音乐真实会话下媒体卡显示真实来源 / 封面 / 歌名「江南」/ 歌手「林俊杰」/ 三行真实歌词，Dock 迷你媒体同步；点 Dock 播放键 → `E03/Media: 媒体控制 action=pause 包名=com.netease.cloudmusic.iot 来源=netease`，会话 `state=3 → 2`，再点 → `action=play`、`state=2 → 3`。
+- 证据截图：`docs/evidence/v0.6.0/`（01–15 共 20 张，覆盖两套 AVD、真实媒体播放 / 暂停、最近任务缩略图与清空、车辆信息、局域网）。
+
+
 ## [0.5.0] - 2026-12-15
 
 砍掉桌面假 360 页，Dock 360 键直接调原车 360；把上一版已移植但没有入口的壁纸 / 系统能力核心层接到设置中心，新增「壁纸」页与 6 个系统页（原厂设置、系统诊断、重启车机、诊断日志、自动热点、ADB 调试）。「桌面卡片」页按本轮范围保持占位。

@@ -159,7 +159,8 @@ class ClimatePage(
             )
         }
 
-        Ui.text(canvas, "空调操作会尝试写入车控通道；未连接车辆时仅更新本地模拟状态", panel.centerX(), 898f, 19f, p.textDim, align = Ui.Align.CENTER)
+        val note = state.lastVehicleWrite.ifEmpty { "空调操作会写入车控通道；未连接车辆时只改本地状态，不假装成功" }
+        Ui.text(canvas, note, panel.centerX(), 898f, 19f, p.textDim, align = Ui.Align.CENTER)
     }
 
     private fun drawDial(c: Canvas, cl: ClimateState, label: String, temp: Float, cx: Float, tint: Int) {

@@ -19,10 +19,13 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
     var onPrev: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
+    var onOpenMap: (() -> Unit)? = null
+    var onOpenPlayer: (() -> Unit)? = null
 
     private val mapCard = Ui.rect(48f, 104f, 1268f, 948f)
     private val mapInner = Ui.rect(68f, 124f, 1248f, 928f)
     private val mediaCard = Ui.rect(1284f, 104f, 1872f, 948f)
+    private val mapOpenRect = Ui.rect(112f, 252f, 352f, 300f)
 
     private val prevCx = 1440f
     private val playCx = 1578f
@@ -44,9 +47,23 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         c.save()
         val clip = Path().apply { addRoundRect(mapInner, 22f, 22f, Path.Direction.CW) }
         c.clipPath(clip)
-        MockMap.draw(c, mapInner)
+        MockMap.draw(c, mapInner, route = state.navActive)
         c.restore()
         Ui.strokeRound(c, mapInner, 22f, p.stroke, 1.2f)
+
+        if (!state.navActive) {
+            // 没收到高德真实引导 → 明确「未在导航」，不再画假转向与假剩余里程
+            val panel = Ui.rect(88f, 144f, 730f, 300f)
+            Ui.card(c, panel, 24f, strong = true)
+            Ui.text(c, "未在导航", 112f, 190f, 34f, p.text, bold = true)
+            Ui.text(c, "打开高德地图开始导航后，这里会同步真实转向、剩余里程与到达时间。", 112f, 226f, 19f, p.textDim)
+            Ui.pill(c, mapOpenRect, p.accentSoft, p.accent)
+            Ui.text(c, "打开高德地图", mapOpenRect.centerX(), mapOpenRect.centerY(), 19f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            val simRect = Ui.rect(1116f, 854f, 1228f, 900f)
+            Ui.pill(c, simRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
+            Ui.text(c, "静态底图", simRect.centerX(), simRect.centerY(), 19f, p.textDim, align = Ui.Align.CENTER)
+            return
+        }
 
         // 下一步指令浮层
         val panel = Ui.rect(88f, 144f, 816f, 272f)
@@ -86,9 +103,9 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         Ui.pill(c, infoRect, Ui.withAlpha(p.surface, 0xF2), p.stroke)
         Ui.text(c, info, infoRect.left + 26f, infoRect.centerY(), 24f, p.text)
 
-        val simRect = Ui.rect(1116f, 854f, 1228f, 900f)
-        Ui.pill(c, simRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
-        Ui.text(c, "模拟地图", simRect.centerX(), simRect.centerY(), 19f, p.textDim, align = Ui.Align.CENTER)
+        val liveRect = Ui.rect(1116f, 854f, 1228f, 900f)
+        Ui.pill(c, liveRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
+        Ui.text(c, "高德实时", liveRect.centerX(), liveRect.centerY(), 17f, p.accentLight, bold = true, align = Ui.Align.CENTER)
     }
 
     private fun drawMediaCard(c: Canvas) {
@@ -116,16 +133,18 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         // 封面
         val cover = Ui.rect(1324f, 198f, 1474f, 348f)
         drawArt(c, cover, t.title)
-        Ui.text(c, Ui.fitText(t.title, 38f, 352f, bold = true), 1496f, 242f, 38f, p.text, bold = true)
-        Ui.text(c, Ui.fitText(t.artist, 24f, 352f), 1496f, 290f, 24f, p.textDim)
-        Ui.text(c, if (m.real) "系统媒体会话 · 已连接" else "模拟媒体 · 第 ${m.index + 1}/${m.tracks.size} 首", 1496f, 332f, 18f, p.textDim)
+        val title = if (m.hasTrack) t.title else "暂无播放"
+        val artist = if (m.hasTrack) t.artist else "点击打开播放器"
+        Ui.text(c, Ui.fitText(title, 38f, 352f, bold = m.hasTrack), 1496f, 242f, 38f, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
+        Ui.text(c, Ui.fitText(artist, 24f, 352f), 1496f, 290f, 24f, p.textDim)
+        Ui.text(c, if (m.real) "系统媒体会话 · 已连接" else "未连接播放器", 1496f, 332f, 18f, p.textDim)
 
         // 歌词（真实时间轴：上句 / 当前句 / 下句；无歌词时显示占位）
         val midX = mediaCard.centerX()
         val timeline = m.lyrics
         val idx = m.lyricIndex
-        var prevText = t.prevLine
-        var mainText = t.mainLine
+        var prevText = ""
+        var mainText = ""
         var nextText = ""
         var fraction = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
         if (timeline != null && idx >= 0) {
@@ -133,10 +152,8 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
             mainText = timeline.current(idx)
             nextText = timeline.next(idx)
             fraction = m.lyricWipe
-        } else if (m.real) {
-            prevText = ""
+        } else if (m.real && m.hasTrack) {
             mainText = if (m.lyricPending) "歌词加载中…" else "暂无歌词"
-            nextText = ""
             fraction = 0f
         }
         Ui.text(c, Ui.fitText(prevText, 26f, 500f), midX, 436f, 26f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
@@ -166,7 +183,15 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         Ui.circle(c, playCx, controlCy, 42f, p.accent)
         Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 3f), controlCy, 34f, p.accentInk)
         Icons.draw(c, Icons.Kind.NEXT, nextCx, controlCy, 40f, p.text)
-        Ui.text(c, if (m.real) "已连接系统媒体会话 · 控制将下发到播放器" else "本地模拟媒体 · 不连接真实播放器", midX, 900f, 18f, p.textDim, align = Ui.Align.CENTER)
+        Ui.text(
+            c,
+            if (m.real) "已连接系统媒体会话 · 控制将下发到播放器" else "未连接播放器 · 点击卡片打开播放器",
+            midX,
+            900f,
+            18f,
+            p.textDim,
+            align = Ui.Align.CENTER,
+        )
     }
 
     private fun drawArt(c: Canvas, r: RectF, title: String) {
@@ -211,9 +236,11 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                     val x = event.x
                     val y = event.y
                     when {
+                        !state.navActive && mapOpenRect.contains(x, y) -> onOpenMap?.invoke()
                         dist(x, y, prevCx, controlCy) <= 46f -> onPrev?.invoke()
                         dist(x, y, playCx, controlCy) <= 50f -> onPlayPause?.invoke()
                         dist(x, y, nextCx, controlCy) <= 46f -> onNext?.invoke()
+                        !state.media.hasTrack && mediaCard.contains(x, y) -> onOpenPlayer?.invoke()
                     }
                 }
                 return true

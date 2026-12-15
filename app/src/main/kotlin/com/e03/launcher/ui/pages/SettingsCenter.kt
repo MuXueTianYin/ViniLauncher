@@ -39,6 +39,7 @@ import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
+import com.e03.launcher.core.net.LanServer
 import com.e03.launcher.core.wallpaperstore.OnlineWallpaperEntry
 import com.e03.launcher.core.wallpaperstore.WallpaperStore
 import com.e03.launcher.ui.Icons
@@ -197,6 +198,8 @@ class SettingsCenter(
             "daynight" -> drawDayNight(c)
             "wallpaper" -> drawWallpaper(c)
             "oemsettings" -> drawOemSettings(c)
+            "carinfo" -> drawVehicleInfo(c)
+            "lan" -> drawLan(c)
             "diagnostics" -> drawDiagnostics(c)
             "restart" -> drawRestart(c)
             "logs" -> drawLogs(c)
@@ -888,6 +891,98 @@ class SettingsCenter(
         if (entries.size > shown.size) {
             Ui.text(c, "仅显示前 ${shown.size} 项，共 ${entries.size} 项", 460f, 1024f, 16f, p.textFaint)
         }
+    }
+
+    // ---------------------------------------------------------------- 局域网传输
+
+    private fun drawLan(c: Canvas) {
+        val p = Skin.pal
+        section(c, "局域网传输", 170f)
+        Ui.text(c, "车机开一个 HTTP 服务：同一局域网 / 车机热点下的电脑用浏览器即可浏览、上传、下载车机文件。", 460f, 214f, 19f, p.textDim)
+        val ip = LanServer.localIpv4() ?: "未连接网络"
+        valueRow(c, 262f, "服务状态", if (LanServer.running) "运行中 · 端口 ${LanServer.PORT}" else "已停止")
+        valueRow(c, 304f, "访问地址", "http://$ip:${LanServer.PORT}/")
+        valueRow(c, 346f, "传输目录", LanServer.root(context).absolutePath)
+        LanServer.error()?.let { valueRow(c, 388f, "最近错误", it) }
+        buttonRow(
+            c,
+            430f,
+            listOf(
+                "启动服务" to {
+                    toast(if (LanServer.start(context)) "局域网传输已启动" else "启动失败：${LanServer.error() ?: "端口被占用"}")
+                    invalidate()
+                },
+                "停止服务" to {
+                    LanServer.stop()
+                    invalidate()
+                },
+                "刷新" to { invalidate() },
+            ),
+        )
+        Ui.text(c, "目录在应用外部私有目录（免存储权限），adb 或电脑浏览器都能直接读写。", 460f, 510f, 17f, p.textFaint)
+
+        section(c, "目录内容", 560f)
+        val files = LanServer.root(context).listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+        if (files.isEmpty()) {
+            Ui.text(c, "目录为空：在电脑浏览器打开上面的地址上传文件。", 460f, 602f, 18f, p.textDim)
+            return
+        }
+        files.take(10).forEachIndexed { i, f ->
+            val y = 602f + i * 34f
+            Ui.text(c, Ui.fitText(f.name, 19f, 900f), 460f, y, 19f, p.text)
+            Ui.text(c, Diagnostics.humanBytes(f.length()), 1856f, y, 18f, p.textDim, align = Ui.Align.RIGHT)
+        }
+        if (files.size > 10) {
+            Ui.text(c, "仅显示最近 10 个，共 ${files.size} 个", 460f, 602f + 10 * 34f, 16f, p.textFaint)
+        }
+    }
+
+    // ---------------------------------------------------------------- 车辆信息
+
+    private fun drawVehicleInfo(c: Canvas) {
+        val p = Skin.pal
+        section(c, "车控通道", 170f)
+        valueRow(c, 212f, "数据来源", state.vehicleSource)
+        valueRow(c, 254f, "车辆连接", if (state.vehicleReal) "已连接实车 · 写入生效" else "未连接车辆 · 数据未接入")
+        valueRow(c, 296f, "最近错误", VehicleBridge.lastError ?: "—")
+        button(c, 460f, 330f, "重新探测", 160f) {
+            VehicleBridge.start(context)
+            onReprobe()
+            invalidate()
+        }
+
+        section(c, "行驶数据", 400f)
+        val v = state.vehicle
+        val real = state.vehicleReal
+        valueRow(c, 442f, "续航", if (real) "${v.rangeKm} km" else "—")
+        valueRow(c, 484f, "燃料", if (real) String.format(Locale.US, "%.1f L · %d%%", v.fuelL, v.fuelPct) else "—")
+        valueRow(c, 526f, "总里程", if (real) "${v.odoKm} km" else "—")
+        valueRow(c, 568f, "四轮胎压", if (real) v.tiresKpa.joinToString(" / ") { "$it" } + " kPa" else "—")
+
+        val cl = state.climate
+        section(c, "空调", 620f)
+        valueRow(
+            c,
+            662f,
+            "当前状态",
+            if (!real) "—" else (if (cl.power) "运行中" else "已关闭") +
+                String.format(Locale.US, " · 主驾 %.1f℃ · 副驾 %.1f℃ · 风量 %d 档", cl.driverTemp, cl.passengerTemp, cl.fan),
+        )
+        valueRow(c, 704f, "最近写入", state.lastVehicleWrite.ifEmpty { "还没有操作" })
+
+        section(c, "其它", 756f)
+        val modeIndex = Prefs.DRIVE_MODES.indexOf(state.driveMode).coerceAtLeast(0)
+        valueRow(c, 798f, "驾驶模式", Prefs.DRIVE_MODE_LABELS.getOrElse(modeIndex) { "—" })
+        valueRow(c, 840f, "360 环影", if (VehicleBridge.is360On) "开启" else "关闭")
+
+        Ui.text(
+            c,
+            "续航 / 燃料 / 总里程来自 AdaptAPI SensorManager，胎压来自 TPMS 通道；未连接实车时显示「—」，不拿模拟值充数。",
+            460f,
+            900f,
+            17f,
+            p.textFaint,
+        )
     }
 
     // ---------------------------------------------------------------- 系统诊断

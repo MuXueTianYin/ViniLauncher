@@ -10,6 +10,7 @@ data class VehicleSnapshot(
     val rangeKm: Int? = null,
     val fuelPct: Int? = null,
     val odoKm: Int? = null,
+    val tiresKpa: List<Int>? = null,
 )
 
 /** ECARX AdaptAPI 车控桥：空调/360/驾驶模式；探测失败保持“模拟”来源，不伪造实车数据。 */
@@ -56,7 +57,19 @@ object VehicleBridge {
     private var car: Any? = null
     private var function: Any? = null
     private var sensor: Any? = null
+    private var tpms: Any? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** TPMS 通道：领克 E03 胎压走独立接口，不在属性通道上。 */
+    private fun connectTpms(context: Context) {
+        runCatching {
+            val instance = Class.forName("com.ecarx.xui.adaptapi.tpms.TPMS")
+                .getMethod("create", Context::class.java)
+                .invoke(null, context) ?: return
+            runCatching { instance.javaClass.getMethod("connect").invoke(instance) }
+            tpms = instance
+        }.onFailure { lastError = "TPMS: ${it.javaClass.simpleName}: ${it.message}" }
+    }
 
     fun start(context: Context) {
         try {
@@ -74,6 +87,7 @@ object VehicleBridge {
             isReal = function != null
             source = if (isReal) "AdaptAPI" else "模拟（未取得车控句柄）"
             if (!isReal) lastError = "getICarFunction() 返回 null"
+            connectTpms(context.applicationContext)
         } catch (t: Throwable) {
             isReal = false
             source = "模拟"
@@ -102,7 +116,9 @@ object VehicleBridge {
     }
 
     fun snapshot(): VehicleSnapshot {
-        val s = sensor ?: return VehicleSnapshot()
+        val s = sensor
+        val tires = tirePressures()
+        if (s == null) return VehicleSnapshot(tiresKpa = tires)
         fun read(id: Int): Float? = runCatching { invoke(s, "getSensorLatestValue", id) as? Float }.getOrNull()
         val rangeRaw = read(SENSOR_RANGE)
         val range = when {
@@ -118,7 +134,35 @@ object VehicleBridge {
         }?.coerceIn(0, 100)
         val odoRaw = read(SENSOR_ODO)
         val odo = if (odoRaw != null && odoRaw > 0f) odoRaw.toInt() else null
-        return VehicleSnapshot(range, fuel, odo)
+        return VehicleSnapshot(range, fuel, odo, tirePressures())
+    }
+
+    // ------------------------------------------------------------------ 胎压（TPMS）
+
+    /**
+     * 四轮胎压（kPa，顺序 左前/右前/左后/右后）；读不到返回 null。
+     *
+     * 领克 E03 的胎压**不在**属性通道（`ISensor`）上，而是独立的
+     * `com.ecarx.xui.adaptapi.tpms.TPMS`：`getTireState(pos).getPressure()`，
+     * pos 1/3/2/4 = 左前/右前/左后/右后（口径同 cardesk `AdaptapiTpms`）。
+     */
+    private fun tirePressures(): List<Int>? {
+        val t = tpms ?: return null
+        val getState = findMethod(t, "getTireState", 1) ?: return null
+        val out = IntArray(4)
+        var any = false
+        for ((pos, index) in TPMS_POS) {
+            val state = runCatching { getState.invoke(t, pos) }.getOrNull() ?: continue
+            val raw = runCatching {
+                state.javaClass.methods.firstOrNull { it.name == "getPressure" && it.parameterCount == 0 }
+                    ?.invoke(state) as? Float
+            }.getOrNull() ?: continue
+            // 厂商无效值：Float.MIN_VALUE / 0 / 超物理上限（637.5 kPa）
+            if (raw.isNaN() || raw <= 1e-4f || raw >= 637.5f) continue
+            out[index] = raw.toInt()
+            any = true
+        }
+        return if (any) out.toList() else null
     }
 
     fun set360(on: Boolean): Boolean {
@@ -221,4 +265,7 @@ object VehicleBridge {
     private const val ZONE_DRIVER = 1
     private const val ZONE_PASSENGER = 4
     private const val ZONE_GLOBAL = 1
+
+    /** TPMS 位置 → 卡片刻度顺序（左前 / 右前 / 左后 / 右后）。 */
+    private val TPMS_POS = mapOf(1 to 0, 3 to 1, 2 to 2, 4 to 3)
 }

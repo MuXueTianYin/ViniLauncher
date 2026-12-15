@@ -1,10 +1,11 @@
-package com.e03.launcher.ui.pages
+﻿package com.e03.launcher.ui.pages
 
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.MotionEvent
@@ -54,6 +55,9 @@ class RecentsPage(
     private var apps: List<RecentTasks.App> = emptyList()
     private var memText = "-- / -- GB"
     private var memFill = 0f
+    private var loading = false
+    private var clearResult = ""
+    private var canRemove = false
     private var downX = 0f
     private var downY = 0f
 
@@ -61,23 +65,36 @@ class RecentsPage(
         reload()
     }
 
+    /** 在主线程外读取任务与缩略图（getTaskSnapshot 是 binder + 位图拷贝，不能压在 UI 线程）。 */
     fun reload() {
-        apps = tasks.list()
         icons.clear()
         lockHits.clear()
         closeHits.clear()
         cardHits.clear()
-        memText = "-- / -- GB"
-        memFill = 0f
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        if (am != null && runCatching { am.getMemoryInfo(info) }.isSuccess && info.totalMem > 0L) {
-            val total = info.totalMem / 1073741824.0
-            val used = (info.totalMem - info.availMem) / 1073741824.0
-            memText = String.format(Locale.US, "%.1f / %.1f GB", used, total)
-            memFill = (used / total).toFloat().coerceIn(0f, 1f)
-        }
+        loading = true
         invalidate()
+        Thread {
+            val loaded = tasks.list()
+            val removable = tasks.canRemove
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val info = ActivityManager.MemoryInfo()
+            var text = "-- / -- GB"
+            var fill = 0f
+            if (am != null && runCatching { am.getMemoryInfo(info) }.isSuccess && info.totalMem > 0L) {
+                val total = info.totalMem / 1073741824.0
+                val used = (info.totalMem - info.availMem) / 1073741824.0
+                text = String.format(Locale.US, "%.1f / %.1f GB", used, total)
+                fill = (used / total).toFloat().coerceIn(0f, 1f)
+            }
+            post {
+                apps = loaded
+                memText = text
+                memFill = fill
+                canRemove = removable
+                loading = false
+                invalidate()
+            }
+        }.apply { name = "e03-recents"; isDaemon = true }.start()
     }
 
     private fun iconFor(app: RecentTasks.App): Bitmap? {
@@ -130,8 +147,15 @@ class RecentsPage(
             Ui.text(canvas, hint, panel.centerX(), panel.centerY(), 24f, p.textDim, align = Ui.Align.CENTER)
             return
         }
+        if (loading && apps.isEmpty()) {
+            Ui.text(canvas, "正在读取最近任务…", panel.centerX(), panel.centerY(), 24f, p.textDim, align = Ui.Align.CENTER)
+            return
+        }
         if (apps.isEmpty()) {
             Ui.text(canvas, "暂无最近任务", panel.centerX(), panel.centerY(), 24f, p.textDim, align = Ui.Align.CENTER)
+            if (clearResult.isNotEmpty()) {
+                Ui.text(canvas, clearResult, panel.centerX(), panel.centerY() + 44f, 20f, p.accentLight, align = Ui.Align.CENTER)
+            }
             return
         }
 
@@ -149,15 +173,33 @@ class RecentsPage(
             cardHits.add(cell to app)
         }
 
-        // 底部清空
+        // 底部清空（无 REMOVE_TASKS 权限时置灰并说明原因）
         Ui.pill(canvas, clearRect, p.surfaceSoft, p.stroke)
-        Ui.text(canvas, "清空", clearRect.centerX(), clearRect.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(canvas, "清空", clearRect.centerX(), clearRect.centerY(), 22f, if (canRemove) p.text else p.textDim, bold = true, align = Ui.Align.CENTER)
+        val hint = clearResult.ifEmpty {
+            if (canRemove) "" else "没有关闭任务的权限：需 system 包（REMOVE_TASKS）"
+        }
+        if (hint.isNotEmpty()) {
+            Ui.text(canvas, hint, clearRect.right + 24f, clearRect.centerY(), 18f, p.textDim)
+        }
     }
 
     private fun drawTaskCard(c: Canvas, cell: RectF, app: RecentTasks.App) {
         val p = Skin.pal
         Ui.fillRound(c, cell, 24f, p.surfaceSoft)
         Ui.strokeRound(c, cell, 24f, p.stroke, 1.2f)
+
+        // 真实任务缩略图（getTaskSnapshot 拿不到就留空，不画假截图）
+        val preview = Ui.rect(cell.right - 140f, cell.top + 14f, cell.right - 20f, cell.top + 96f)
+        val thumb = app.thumbnail
+        if (thumb != null) {
+            c.save()
+            val clip = android.graphics.Path().apply { addRoundRect(preview, 12f, 12f, android.graphics.Path.Direction.CW) }
+            c.clipPath(clip)
+            c.drawBitmap(thumb, centerCrop(thumb, preview), preview, iconPaint)
+            c.restore()
+            Ui.strokeRound(c, preview, 12f, p.stroke, 1f)
+        }
 
         val iconBox = Ui.rect(cell.left + 20f, cell.top + 18f, cell.left + 72f, cell.top + 70f)
         Ui.fillRound(c, iconBox, 16f, Ui.withAlpha(p.text, 0x14))
@@ -169,7 +211,7 @@ class RecentsPage(
         }
 
         val tx = iconBox.right + 14f
-        val maxW = cell.right - 16f - tx
+        val maxW = ((if (thumb != null) preview.left else cell.right) - 16f - tx).coerceAtLeast(60f)
         Ui.text(c, Ui.fitText(app.label, 23f, maxW, bold = true), tx, cell.top + 36f, 23f, p.text, bold = true)
         Ui.text(c, Ui.fitText(app.pkg, 15f, maxW), tx, cell.top + 64f, 15f, p.textDim)
 
@@ -179,9 +221,19 @@ class RecentsPage(
         Ui.text(c, if (locked) "已锁定" else "锁定", lockRect.centerX(), lockRect.centerY(), 17f, if (locked) p.accentInk else p.text, bold = locked, align = Ui.Align.CENTER)
         val closeBtn = Ui.rect(lockRect.right + 10f, cell.bottom - 52f, lockRect.right + 10f + 112f, cell.bottom - 14f)
         Ui.pill(c, closeBtn, p.surfaceSoft, p.stroke)
-        Ui.text(c, "关闭任务", closeBtn.centerX(), closeBtn.centerY(), 17f, p.text, align = Ui.Align.CENTER)
+        Ui.text(c, "关闭任务", closeBtn.centerX(), closeBtn.centerY(), 17f, if (canRemove) p.text else p.textDim, align = Ui.Align.CENTER)
         lockHits[app.pkg] = lockRect
         closeHits[app.pkg] = closeBtn
+    }
+
+    /** 缩略图按卡片比例居中裁切，避免任务截图被拉伸。 */
+    private fun centerCrop(src: Bitmap, dst: RectF): Rect {
+        val scale = maxOf(dst.width() / src.width, dst.height() / src.height)
+        val w = dst.width() / scale
+        val h = dst.height() / scale
+        val dx = (src.width - w) / 2f
+        val dy = (src.height - h) / 2f
+        return Rect(dx.toInt(), dy.toInt(), (dx + w).toInt(), (dy + h).toInt())
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -208,13 +260,28 @@ class RecentsPage(
         }
         if (!tasks.available || apps.isEmpty()) return
         if (clearRect.contains(x, y)) {
-            tasks.clear()
+            if (!canRemove) {
+                clearResult = "没有关闭任务的权限（需 system 包）"
+                invalidate()
+                return
+            }
+            val removed = tasks.clear()
+            clearResult = if (removed > 0) "已清理 $removed 个任务" else "没有可清理的任务"
+            invalidate()
             reload()
             return
         }
         for (app in apps) {
             if (closeHits[app.pkg]?.contains(x, y) == true) {
-                tasks.close(app)
+                if (!canRemove) {
+                    clearResult = "没有关闭任务的权限（需 system 包）"
+                } else if (tasks.isLocked(app.pkg)) {
+                    clearResult = "「${app.label}」已锁定，先解锁"
+                } else {
+                    val ok = tasks.close(app)
+                    clearResult = if (ok) "已关闭「${app.label}」" else "关闭「${app.label}」失败"
+                }
+                invalidate()
                 reload()
                 return
             }

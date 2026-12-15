@@ -1,14 +1,14 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.5.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.6.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），同时兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
-- 工程：`D:\code\android\e03-launcher`（独立工程）
+- 工程：`D:\code\project\android\ViniLauncher`（独立工程）
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.5.0`（`versionCode 5`）
+- 版本：`0.6.0`（`versionCode 6`）
 - 更新：2026-12-15
 - 构建：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 
-v0.5.0 主题：**砍掉桌面假 360 页 + 把壁纸与系统能力接进设置中心**。桌面为 2 页（场景 / 导航），Dock 360 键直接调原车 360；设置中心新增「壁纸」页（预设 / 自定义静态 / 视频 / 轮播 / 在线壁纸）与 6 个系统页（原厂设置、系统诊断、重启车机、诊断日志、自动热点、ADB 调试），「桌面卡片」页保持占位。
+v0.6.0 主题：**把假功能全部换成真实能力**。媒体卡/歌词/Dock 迷你媒体走真实 `MediaSession`（无会话显示空态并可一键打开播放器）、最近任务显示真实任务快照并真正移除任务、胎压与续航接 TPMS / AdaptAPI（未连接实车显示「—」不拿模拟值充数）、设置中心新增「车辆信息」与「局域网传输」（真 HTTP 服务，浏览器可上传/下载），Dock 两个快捷位绑定真实已安装应用。
 
 ---
 
@@ -16,17 +16,17 @@ v0.5.0 主题：**砍掉桌面假 360 页 + 把壁纸与系统能力接进设置
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | 39 条全部通过（`DeskStateTest` 16 + `PlatformRulesTest` 11 + `RecentTasksTest` 3 + `LyricsTest`/`Camera360PolicyTest`/`SystemPolicyTest`/`MediaSourcesTest` 9） |
+| JVM 单测 | 40 条全部通过（`DeskStateTest` 17 + `PlatformRulesTest` 11 + `Camera360PolicyTest` 4 + `RecentTasksTest` 3 + `LyricsTest` 2 + `SystemPolicyTest` 2 + `MediaSourcesTest` 1） |
 | 三变体构建 | `debug` / `release` / `system` 全部 BUILD SUCCESSFUL |
-| 包元数据校验 | 三者 `com.e03.launcher`、versionCode 5、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`；`release`/`system` 使用 AOSP testkey 平台证书，`system` 另带 `sharedUserId="android.uid.system"`；`debug` 为 Android Debug 证书 |
-| v0.5.0 真实能力 | Android 12（API 32）模拟器 debug 包实测：壁纸页预设切换、在线壁纸下载并设为日间静态壁纸、删除自定义回退预设、无视频时启用开关提示；原厂设置 17 项入口、系统诊断 12 项能力、重启车机两步确认、诊断日志导出 zip、自动热点手动开/关、ADB 开启 USB 调试（无系统权限项如实失败）；`logcat -b crash` 为空 |
-| 模拟器（Android 12 / API 32，x86_64，1600×900 @240dpi） | debug 包（`emulator-5560`）逐页实测并截图留证；ADB / 热点 / 重启 / 隐藏状态栏等特权项只能验证降级路径（需 `system` 包） |
-| Android 10（API 29，`e03_api29` AVD，`emulator-5554`） | debug 包场景页渲染一致、最近任务优雅降级「0 个 / 暂无最近任务」，无崩溃 |
-| Android 9（API 28，`e03_api28` AVD，调试用 `emulator-5556` 后已关闭） | debug 包场景页渲染一致、最近任务优雅降级，无崩溃 |
-| 默认桌面 | **未修改**：MuMu 默认桌面仍为 `com.lynkdesk/.launcher.MainActivity`（验证前后已核对） |
+| 包元数据校验 | 三者 `com.e03.launcher`、versionCode 6、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`；`release`/`system` 使用 AOSP testkey 平台证书，`system` 另带 `sharedUserId="android.uid.system"`；`debug` 为 Android Debug 证书 |
+| v0.6.0 真实能力（Android 9 / 10 / 12 实测） | 真实媒体源与歌词（网易云音乐会话，播放/暂停状态 3⇄2 与会话一致，日志 `E03/Media` 记录动作与包名）；最近任务展示真实任务快照，`getTaskSnapshot` 在 API 29 走 `HardwareBuffer.createFromGraphicBuffer + Bitmap.wrapHardwareBuffer`、API 28 走 `Bitmap.createHardwareBitmap`，清空返回真实移除条数（「已清理 3 个任务」）；车辆信息页未连接实车全部显示「—」；局域网传输页启动后 `GET /` 200、`PUT /u/put.txt` 200、`GET /f/put.txt` 回读一致；`logcat -b crash` 无本应用崩溃 |
+| Android 10（API 29，`e03_api29` AVD，`emulator-5554`，1920×1080） | `system` 包（uid 1000，`REAL_GET_TASKS`/`REMOVE_TASKS`/`MEDIA_CONTENT_CONTROL` 均 granted）：最近任务 3 应用卡片带真实缩略图、清空后「已清理 3 个任务」，媒体空态文案正确 |
+| Android 9（API 28，`e03_api28` AVD，`emulator-5580`，1920×1080） | `system` 包（uid 1000）：首页渲染一致、胎压/续航「—」未连接态、最近任务 2 张卡片带真实缩略图、清空「已清理 2 个任务」、设置中心 / 车辆信息 / 局域网传输逐页实测 |
+| 模拟器（Android 12 / API 32，x86_64，1600×900 @240dpi） | debug 包（`emulator-5560`）真实媒体播放/暂停往返实测并截图留证；壁纸与系统页沿用 v0.5.0 结论 |
+| 默认桌面 | **未修改**：MuMu 默认桌面仍为 `com.lynkdesk/.launcher.MainActivity`（验证前后已核对）；Android 9/10 AVD 上为验证 HOME 键单独设过默认桌面 |
 | 图一还原 | 全部 UI 为纯 Kotlin Canvas 原创绘制，未复制 cardesk / uni-launcher 源码或资源 |
 
-证据文件清单与步骤见 [docs/验收对照.md](docs/验收对照.md)，截图与校验记录见 `docs/evidence/v0.5.0/`（v0.4.0 / v0.3.0 / v0.2.0 / v0.1.0 证据归档在同名目录）。
+证据文件清单与步骤见 [docs/验收对照.md](docs/验收对照.md)，截图与校验记录见 `docs/evidence/v0.6.0/`（v0.5.0 / v0.4.0 / v0.3.0 / v0.2.0 / v0.1.0 证据归档在同名目录）。
 
 ---
 
@@ -35,16 +35,16 @@ v0.5.0 主题：**砍掉桌面假 360 页 + 把壁纸与系统能力接进设置
 | 模块 | 说明 |
 |------|------|
 | 顶栏 `ShellStatusBar` | 齿轮玻璃圆（设置）、驾驶模式胶囊、右侧自右向左：`时间` · `电量% + 电池` · `WiFi` · `气温° + 太阳` · `城市` · `定位`；下方 `PageDotsView` 两页胶囊（激活青色长条，可点击切页） |
-| 场景页（页 0） | 居中日期/大时钟/三行真实歌词（上一句/当前句/下一句，当前句按行时间高亮；无歌词显示“歌词加载中/暂无歌词”）、右上天气；底部五卡：快捷应用（4 格）· 音乐（来源/封面/歌名/心形/播放）· 快捷车控（主驾加热/通风/最大风量）· 胎压 · 续航 |
-| 导航页（页 1） | 左地图大卡（模拟地图 + 转向指令浮层 + 三车道提示 + 剩余里程/到达胶囊）、右媒体大卡（来源/封面/歌名/三行歌词/进度条/上一首·播放·下一首） |
+| 场景页（页 0） | 居中日期/大时钟/三行真实歌词（上一句/当前句/下一句，当前句按行时间高亮；无会话时不画模拟歌词）、右上天气；底部五卡：快捷应用（真实图标 4 格）· 音乐（来源/封面/歌名/心形/播放，空态可点击打开）· 快捷车控 · 胎压（TPMS 或「—」）· 续航（AdaptAPI 或「—」） |
+| 导航页（页 1） | 左地图大卡（**无高德广播时显示「未在导航」+「打开高德地图」按钮 + 静态底图**，导航中显示真实转向指令/车道/剩余里程）、右媒体大卡（来源/封面/歌名/三行歌词/进度条/上一首·播放·下一首，空态可点开播放器） |
 | 底部 Dock（108 高通栏） | 返回 · 主页 · 应用 · **后台管理** · 360（直接调原车 360）· 迷你媒体（真实封面/曲名/歌手/进度/**上一首·播放·下一首**）· 电源 · 主驾温度组 · 风量 · 副驾温度组 · 前除霜 · 两个快捷位 |
-| 最近任务（后台管理） | 真实任务列表、真实应用图标与名称、运行内存条、点击切回前台、单条关闭、锁定/清空、空态/无权限/不支持降级；支持 Home 双击打开/自测 |
-| 应用管理 | 真实已安装应用列表（6×2 宫格、真实图标/名称/包名）、名称或包名搜索、点击启动 |
-| 真实媒体 | `MediaSession` + 网易云定向按键 + QQ 车机版广播/URI；场景/导航/Dock 同步真实数据与封面；9 个固定媒体源、默认源下拉、启动后自动播放；内置歌词或联网歌词兜底 |
-| 实时数据 | 高德车机标准广播、定位+网络天气、ECARX AdaptAPI 空调/360/驾驶模式写入与传感器读取；探测失败显示来源降级 |
+| 最近任务（后台管理） | 真实任务列表、真实应用图标与名称、**真实任务快照缩略图**、运行内存条、点击切回前台、单条关闭、锁定/清空（`IActivityManager.removeTask` 真实移除并回显「已清理 N 个」）、空态/无权限/不支持降级；支持 Home 双击打开/自测 |
+| 应用管理 | 真实已安装应用列表（6×2 宫格、真实图标/名称/包名）、名称或包名搜索、点击启动；从 Dock 快捷位打开抽屉即为该槽位选应用（持久化 `dock_quick_apps`） |
+| 真实媒体 | `MediaSession` + 网易云定向按键 + QQ 车机版广播/URI；场景/导航/Dock 同步真实数据与封面；**无会话时显示「暂无播放 / 未连接播放器」并点击打开播放器**；9 个固定媒体源、默认源下拉、启动后自动播放；内置歌词或联网歌词兜底 |
+| 实时数据 | 高德车机标准广播、定位+网络天气、ECARX AdaptAPI 空调/360/驾驶模式写入与传感器读取、TPMS 四轮胎压；**未连接实车时数值显示「—」并标注来源，不伪造数据** |
 | 后台与自启 | 前台服务保活 + 可开关的桌面开机启动 + 语音键/方控增强 + Home 双击最近任务 + 方控仪表桥（探测/状态） |
 | 空调页 | 主/副驾温环（16.0–31.0）、风量 7 档 + 最大风量、A/C/AUTO/内循环/SYNC/前后除霜、座椅、7 种吹风模式；写入按 cardesk 口径修正风量/循环/SYNC/BLOWING |
-| 设置中心 | 双栏 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式、**壁纸**、歌词、双画中画、Dock 与导航栏、弹窗与浮层、局域网传输、云端应用、在线更新、氛围灯、360 环影、启停控制、车辆信息、**自动热点**、**ADB 调试**、**原厂设置**、默认设置、**系统诊断**、**重启车机**、**诊断日志**、关于；未接入入口显示占位页 |
+| 设置中心 | 双栏 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式、**壁纸**、歌词、双画中画、Dock 与导航栏、弹窗与浮层、**局域网传输（真 HTTP 文件服务）**、云端应用、在线更新、氛围灯、360 环影、启停控制、**车辆信息（车控通道 / 行驶数据 / 空调 / 驾驶模式）**、**自动热点**、**ADB 调试**、**原厂设置**、默认设置、**系统诊断**、**重启车机**、**诊断日志**、关于；未接入入口显示占位页 |
 | 壁纸 | 9 张预设风景（随日夜换色调）、默认日夜壁纸、自定义静态日/夜图、视频壁纸日/夜、预设轮播（15 秒 / 30 秒 / 1 分钟 / 5 分钟）、在线壁纸库（下载 → 校验 → 设为日间 / 夜间） |
 
 通用交互：左右滑翻页（y∈[84,972] 设计带内，2 页不循环）、胶囊点击切页、浮层打开时禁用翻页、返回键「先关浮层→再回场景页→场景页不退出」、HOME 键「关浮层并回场景页」、1 秒 ticker 推进媒体进度与时钟。
@@ -58,7 +58,7 @@ v0.5.0 主题：**砍掉桌面假 360 页 + 把壁纸与系统能力接进设置
 前置：JDK 17、Android SDK（`platforms/android-29` 等）。`local.properties` 中的 `sdk.dir` 不进仓库，换机后请新建。
 
 ```bash
-# 单测（纯 JVM，39 条）
+# 单测（纯 JVM，40 条）
 ./gradlew :app:testDebugUnitTest --offline
 
 # 三变体构建
@@ -88,17 +88,19 @@ adb -s 127.0.0.1:16384 shell am start -W -n com.e03.launcher/.MainActivity
 ### Android Studio AVD（Android 9 / 10）
 
 ```bash
-# Android 9（e03_api28，API 28）
-emulator -avd e03_api28 -port 5556 -no-snapshot -no-boot-anim -no-audio -no-window -gpu swiftshader_indirect -memory 3072
-adb -s emulator-5556 install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s emulator-5556 shell am start -W -n com.e03.launcher/.MainActivity
+# Android 9（e03_api28，API 28，AOSP default 镜像，平台证书 = AOSP testkey）
+emulator -avd e03_api28 -port 5580 -no-snapshot -no-boot-anim -no-audio -no-window -gpu swiftshader_indirect -memory 3072
+adb -s emulator-5580 install -r app/build/outputs/apk/system/app-system.apk
+adb -s emulator-5580 shell am start -W -n com.e03.launcher/.MainActivity
 
-# Android 10（e03_api29，API 29）
-emulator -avd e03_api29 -port 5560 -no-snapshot -no-boot-anim -no-audio -no-window -gpu swiftshader_indirect -memory 3072
-adb -s emulator-5560 install -r app/build/outputs/apk/debug/app-debug.apk
+# Android 10（e03_api29，API 29，AOSP default 镜像，平台证书 = AOSP testkey）
+emulator -avd e03_api29 -port 5554 -no-snapshot -no-boot-anim -no-audio -no-window -gpu swiftshader_indirect -memory 3072
+adb -s emulator-5554 install -r app/build/outputs/apk/system/app-system.apk
 ```
 
-> Google APIs 镜像的平台证书不是 AOSP testkey，`system` 包安装会报 `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`，故这两个 AVD 用 debug 包验证 UI 与最近任务降级。
+> 两台 AVD 必须用 **`default`（AOSP）镜像**：其平台证书就是 AOSP testkey，`system` 包可直接装出 `uid 1000` 并拿到 `REAL_GET_TASKS` / `REMOVE_TASKS` / `MEDIA_CONTENT_CONTROL`，最近任务与真实媒体才能验证。
+> `Google APIs` / `Google Play` 镜像证书不是 testkey，会报 `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`，只能装 `debug` 包。
+> **端口占用坑**：MuMu 常占用 5556 / 5560（控制台）与 5557 / 5561（adb），AVD 撞端口时能启动但 `adb` 一直看不到设备；换 `-port 5580` 之类空闲端口即可（`emulator -list-avds`、`Get-NetTCPConnection -LocalPort 5556` 可自查）。
 
 车机/模拟器安装辅助：`tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]`（默认 `app/build/outputs/apk/system/app-system.apk`；`--set-home` 才会修改默认桌面）。
 
@@ -125,15 +127,16 @@ e03-launcher/
 │     │  ├─ core/（Design、Palette、DeskState、PlatformProfile、Prefs、RecentTasks、
 │     │  │        Wallpapers/CustomWallpaper/VideoWallpaper/VideoSpec/VideoProbe/WallpaperCarousel、
 │     │  │        wallpaperstore/WallpaperStore、SystemOps、SystemSettingsCatalog、
-│     │  │        HotspotController、AdbBridge/AdbDebug/AdbAutoStart、log/、net/、key/、live/、media/）
+│     │  │        HotspotController、AdbBridge/AdbDebug/AdbAutoStart、log/、net/LanServer、
+│     │  │        key/、live/、media/）
 │     │  ├─ service/LauncherBackendService.kt（前台保活 + 方控/360/媒体桥）
 │     │  └─ ui/（Ui、Icons、AppIcons、CarTop、LauncherView、
 │     │          widget/BackgroundView、WallpaperRenderer、VideoFrameLuma、
 │     │          shell/ShellStatusBar、PageDotsView、DockBarView、
 │     │          pages/ScenePage、NavPage、DrawerPage、RecentsPage、ClimatePage、
 │     │                LibraryPickerPage、SettingsCenter、MockMap）
-│     └─ test/java/com/e03/launcher/core/（DeskStateTest、PlatformRulesTest、RecentTasksTest、NewFeaturesTest 共 7 个测试类 39 条）
-├─ docs/（README、配置.md、接口文档.md、调研案例.md、验收对照.md、evidence/v0.1.0..v0.5.0）
+│     └─ test/java/com/e03/launcher/core/（DeskStateTest、PlatformRulesTest、RecentTasksTest、NewFeaturesTest 共 7 个测试类 40 条）
+├─ docs/（README、配置.md、接口文档.md、调研案例.md、验收对照.md、evidence/v0.1.0..v0.6.0）
 ├─ README.md / CHANGELOG.md
 ```
 
@@ -148,7 +151,7 @@ e03-launcher/
 | Java / Kotlin 目标 | Java 8 / `jvmTarget = "1.8"` | `app/build.gradle.kts` |
 | JDK | 17（`org.gradle.java.home`） | `gradle.properties` |
 | Gradle / AGP / Kotlin | 8.3 / 8.1.0 / 1.8.22 | wrapper / `build.gradle.kts` |
-| 版本 | `0.5.0` / `5` | `version.properties` |
+| 版本 | `0.6.0` / `6` | `version.properties` |
 | 平台密钥 | `-PplatformKeyDir` > `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform`；缺失回落 debug 并告警 | `app/build.gradle.kts` |
 | 平台密钥文件 | `platform-key/platform.jks`（AOSP testkey，alias/password `platform`，SHA-256 `c8a2e9bc…192ab8`，公开测试密钥） | 本机文件，不入库 |
 | system 变体 | `initWith(release)` + `versionNameSuffix="-system"` + `src/system/AndroidManifest.xml` | `app/build.gradle.kts` |
@@ -163,11 +166,11 @@ e03-launcher/
 
 | 文档 | 内容 |
 |------|------|
-| [docs/README.md](docs/README.md) | 文档索引、证据清单（v0.1.0..v0.5.0）、已交付/未交付范围 |
-| [docs/配置.md](docs/配置.md) | 每个配置分节：SDK/Gradle/JDK、平台签名密钥（含 AOSP testkey）、构建变体与命令、平台识别与覆盖、MuMu 与 AVD 模拟器、Manifest 与权限、依赖、发版步骤 |
-| [docs/接口文档.md](docs/接口文档.md) | 分层结构、2 页 + Dock + 浮层 + 最近任务 + 设置中心的坐标与命中区、手势/按键语义、状态模型、最近任务接口、平台接口、壁纸与系统能力接口、Prefs、后台服务 |
-| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论 + 60 个 GitHub 调研项目 + 历轮补充参考（图一 LynkDesk/cardesk、最近任务与平台签名、v0.5.0 壁纸/热点/ADB）+ 横向取舍 + 许可声明 |
-| [docs/验收对照.md](docs/验收对照.md) | 需求逐条对照、自动化检查、v0.5.0 壁纸与系统设置实测、历轮实测轨迹、debug 降级、API 29 / API 28 AVD 兼容轨迹、真机验收清单、已修复问题、已知限制 |
+| [docs/README.md](docs/README.md) | 文档索引、证据清单（v0.1.0..v0.6.0）、已交付/未交付范围 |
+| [docs/配置.md](docs/配置.md) | 每个配置分节：SDK/Gradle/JDK、平台签名密钥（含 AOSP testkey）、构建变体与命令、平台识别与覆盖、MuMu 与 AVD 模拟器（含 AOSP default 镜像与端口占用坑）、Manifest 与权限、依赖、发版步骤 |
+| [docs/接口文档.md](docs/接口文档.md) | 分层结构、2 页 + Dock + 浮层 + 最近任务 + 设置中心的坐标与命中区、手势/按键语义、状态模型、最近任务接口（含任务快照两条转换路径）、平台接口、壁纸与系统能力接口、局域网服务、Prefs、后台服务 |
+| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论 + 60 个 GitHub 调研项目 + 历轮补充参考（图一 LynkDesk/cardesk、最近任务与平台签名、v0.5.0 壁纸/热点/ADB、v0.6.0 媒体/最近任务/LAN）+ 横向取舍 + 许可声明 |
+| [docs/验收对照.md](docs/验收对照.md) | 需求逐条对照、自动化检查、v0.6.0 真实化实测（媒体 / 最近任务 / 车辆 / 局域网）、历轮实测轨迹、debug 降级、API 29 / API 28 AVD 兼容轨迹、真机验收清单、已修复问题、已知限制 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 
 ---
@@ -182,15 +185,18 @@ e03-launcher/
 
 ---
 
-## 已知限制（v0.5.0 范围外）
+## 已知限制（v0.6.0 范围外）
 
 - 360 画面由原车 AVM/PAC 窗口显示：桌面假 360 页已删除，Dock 360 键直接调原车 360；无车控时只提示，不画模拟全景。车机挡位只通过 `CarSignalManager` 反射读取，模拟器用“模拟挡位/模拟雷达”验证策略。
-- 空调/360/驾驶模式写入依赖 ECARX AdaptAPI 反射；模拟器无该 SDK，只更新本地状态。媒体源 9 项中只有已安装播放器可启动；QQ 音乐车机版走专用广播/URI，模拟器用广播样本验证。
+- 车辆数据（续航 / 燃料 / 总里程 / 空调 / 驾驶模式）依赖 ECARX AdaptAPI，胎压依赖 TPMS 通道；模拟器无该 SDK，**所有数值显示「—」并标注来源**，不伪造。真车接入后自动转为实测值。空调页在未连接实车时只改本地状态（页面底部如实提示）。
+- 媒体控制依赖播放器发布 `MediaSession`：模拟器自带音乐不发布会话，需安装 QQ 音乐车机版 / 网易云音乐等；无会话时卡片显示「暂无播放 / 未连接播放器」，点击打开已配置播放器。`system` 包才能用 `MediaSessionManager.getActiveSessions(null)` 读取全部会话，debug 包需手动授予通知使用权。
+- 最近任务缩略图走隐藏 API：Android 10+ 为 `HardwareBuffer.createFromGraphicBuffer` + `Bitmap.wrapHardwareBuffer`，Android 9 为 `Bitmap.createHardwareBitmap`；个别 ROM 拦截或任务无快照时退回应用图标（`E03/Recent` 日志会写明原因）。
 - 按键增强依赖车机 OEM 按键广播与 `com.ecarx.xui.adaptapi.input.Input` 反射；模拟器 Input 不可用时显示不可用，Home 双击兜底与设置页自测可用。
 - 方控仪表为原车 MediaCenter 桥的精简反射实现；无权限/SDK 时显示不可用。隐藏原车状态栏/Dock、ADB 开关、热点开关、重启车机均需 `system` 包（平台签名 + uid 1000），普通 debug 包显示不可用或如实失败。
 - 视频壁纸经系统文件选择器导入后的播放未在本轮模拟器验证（第三方桌面镜像下选择器自动化不稳定）；导入按钮已确认拉起系统选择器，规格判定与播放逻辑为上一版既有代码。
 - 在线壁纸依赖公网 R2 清单（`file.chuxi.bid`）；下载慢或断网时浮层显示失败原因，不影响本地壁纸。
 - `LauncherBackendService` 为前台保活服务并支持桌面开机启动开关；`BootReceiver` 在真实车机是否收到广播需实车验证。歌词联网兜底按歌名/歌手请求公开接口，无网络时保留“暂无歌词”。
 - 最近任务在 Android 10+ 依赖 `REAL_GET_TASKS`（需系统签名 / uid 1000）：`debug`/`release` 普通包在无权限时优雅降级（空列表或「无权限」文案）；Android 12+ 系统对最近任务可见范围更严格，列表可能少于系统总任务数。
-- Google APIs 镜像 AVD 不能安装 `system` 包（平台证书非 AOSP testkey），Android 9/10 车载身份（uid 1000）请用 AOSP testkey 风格系统镜像或实车验收。
+- 局域网传输为极简 HTTP/1.1（`GET /`、`GET /f/<name>`、`PUT /u/<name>`），无鉴权、无断点续传，只在本机热点/同一局域网内使用；文件写在应用外部私有目录 `Android/data/com.e03.launcher/files/LanTransfer`。
+- Google APIs / Google Play 镜像 AVD 不能安装 `system` 包（平台证书非 AOSP testkey），Android 9/10 车载身份（uid 1000）请用 `default`（AOSP）镜像或实车验收。
 - 真机安装（平台签名 + `sharedUserId` 生效、默认桌面、车机横屏/沉浸式表现）需使用你的平台密钥构建 `system` 包后在实车验收，清单见 [docs/验收对照.md](docs/验收对照.md) §6。

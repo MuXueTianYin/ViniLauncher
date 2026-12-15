@@ -17,6 +17,8 @@ import android.view.KeyEvent
 import com.e03.launcher.core.LrcParser
 import com.e03.launcher.core.LyricTimeline
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.log.LogTags
+import com.e03.launcher.core.log.Logx
 
 data class MediaSnapshot(
     val title: String,
@@ -224,6 +226,7 @@ object MediaBridge {
         val ctx = app ?: return
         val selectedId = prefs?.musicSource ?: MediaSources.GENERIC_ID
         val c = controller
+        Logx.d(LogTags.MEDIA, "媒体控制", "action" to action, "包名" to (c?.packageName ?: "无会话（走全局按键）"), "来源" to selectedId)
         val qqActive = selectedId == "qq" && (QqBridge.isInstalled(ctx) || qqPayload != null)
         if (qqActive) {
             if (QqBridge.sendControl(ctx, action, foreground = false)) return
@@ -281,5 +284,30 @@ object MediaBridge {
         val intent = Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
+    }
+
+    /** 当前绑定的播放器包名（没有会话时为空串）。 */
+    fun currentPackage(): String = controller?.packageName.orEmpty()
+
+    /**
+     * 拉起播放器：先当前媒体源，再默认媒体源，最后退到**任意已安装**的音乐源。
+     * 供媒体卡空态的「打开播放器」使用（9 个来源里有哪个装了就用哪个）。
+     */
+    fun openPlayer(context: Context): Boolean {
+        val ctx = context.applicationContext
+        val p = prefs ?: Prefs(ctx).also { prefs = it }
+        val candidates = buildList {
+            add(p.musicSource)
+            add(p.defaultMusicSource)
+            MediaSources.LIST.forEach { add(it.id) }
+        }
+        for (id in candidates.distinct()) {
+            val source = MediaSources.byId(id)
+            val intent = MediaSources.launchIntent(ctx, source) ?: continue
+            if (runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+                return true
+            }
+        }
+        return false
     }
 }

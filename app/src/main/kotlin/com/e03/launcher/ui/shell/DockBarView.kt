@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.InstalledApp
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
@@ -34,6 +35,12 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     var onDefrost: (() -> Unit)? = null
     var onQuickSlot: ((Int) -> Unit)? = null
 
+    /** 两个快捷槽的应用（null = 空槽，画「+」）。 */
+    var quickApps: List<InstalledApp?> = emptyList()
+
+    private val quickIcons = HashMap<String, Bitmap>()
+    private val quickPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+
     private var downX = 0f
     private var downY = 0f
 
@@ -59,14 +66,16 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         val m = state.media
         val t = m.track
         drawThumb(canvas, Ui.rect(556f, 28f, 604f, 76f), t.title)
-        Ui.text(canvas, Ui.fitText(t.title, 20f, 124f, bold = true), 618f, 38f, 20f, ink, bold = true)
-        Ui.text(canvas, Ui.fitText(t.artist, 15f, 124f), 618f, 64f, 15f, p.textDim)
+        val hasTrack = m.hasTrack
+        Ui.text(canvas, Ui.fitText(if (hasTrack) t.title else "暂无播放", 20f, 124f, bold = hasTrack), 618f, 38f, 20f, if (hasTrack) ink else p.textDim, bold = hasTrack)
+        Ui.text(canvas, Ui.fitText(if (hasTrack) t.artist else "未连接播放器", 15f, 124f), 618f, 64f, 15f, p.textDim)
         Ui.fillRound(canvas, Ui.rect(556f, 85f, 752f, 88f), 1.5f, Ui.withAlpha(ink, 0x24))
         val frac = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
         if (frac > 0f) Ui.fillRound(canvas, Ui.rect(556f, 85f, 556f + 196f * frac, 88f), 1.5f, p.accentLight)
-        Icons.draw(canvas, Icons.Kind.PREV, 772f, cy, 22f, ink)
-        Icons.draw(canvas, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, 814f, cy, 28f, ink)
-        Icons.draw(canvas, Icons.Kind.NEXT, 856f, cy, 22f, ink)
+        val mediaInk = if (hasTrack) ink else p.textDim
+        Icons.draw(canvas, Icons.Kind.PREV, 772f, cy, 22f, mediaInk)
+        Icons.draw(canvas, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, 814f, cy, 28f, mediaInk)
+        Icons.draw(canvas, Icons.Kind.NEXT, 856f, cy, 22f, mediaInk)
 
         Ui.line(canvas, 882f, 22f, 882f, 86f, p.stroke, 1.5f)
 
@@ -83,9 +92,37 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         // 前除霜
         val defrost = on && state.climate.defrostFront
         Icons.draw(canvas, Icons.Kind.DEFROST, 1640f, cy, 46f, if (defrost) p.warn else ink)
-        // 快捷位
-        Icons.draw(canvas, Icons.Kind.PLUS, 1745f, cy, 30f, ink)
-        Icons.draw(canvas, Icons.Kind.PLUS, 1850f, cy, 30f, ink)
+        // 快捷位（已配置显示真实应用图标，空槽画「+」）
+        drawQuickSlot(canvas, 1745f, quickApps.getOrNull(0))
+        drawQuickSlot(canvas, 1850f, quickApps.getOrNull(1))
+    }
+
+    private fun drawQuickSlot(c: Canvas, cx: Float, app: InstalledApp?) {
+        if (app == null) {
+            Icons.draw(c, Icons.Kind.PLUS, cx, 52f, 30f, Skin.pal.text)
+            return
+        }
+        val bmp = quickIconFor(app)
+        if (bmp == null) {
+            Ui.text(c, app.label.take(1), cx, 52f, 22f, Skin.pal.text, bold = true, align = Ui.Align.CENTER)
+            return
+        }
+        val r = android.graphics.RectF(cx - 22f, 30f, cx + 22f, 74f)
+        c.drawBitmap(bmp, null, r, quickPaint)
+    }
+
+    private fun quickIconFor(app: InstalledApp): Bitmap? {
+        quickIcons[app.pkg]?.let { return it }
+        val d: android.graphics.drawable.Drawable = app.icon ?: return null
+        val bmp = runCatching {
+            val out = Bitmap.createBitmap(88, 88, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            d.setBounds(0, 0, 88, 88)
+            d.draw(c)
+            out
+        }.getOrNull() ?: return null
+        quickIcons[app.pkg] = bmp
+        return bmp
     }
 
     private val bgFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {

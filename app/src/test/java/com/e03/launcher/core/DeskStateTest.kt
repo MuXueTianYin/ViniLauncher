@@ -194,6 +194,10 @@ class DeskStateTest {
     @Test
     fun deskState_delegatesMediaActionsAndTick() {
         val desk = DeskState()
+        // 桌面默认是「未连接播放器」空态，不再自带模拟曲目
+        assertFalse(desk.media.hasTrack)
+        assertEquals(0L, desk.media.positionMs)
+        desk.media = MediaState(tracks = MockData.tracks, playing = true, positionMs = 58_000L)
         val before = desk.media.positionMs
         desk.tick(1000L)
         assertEquals(before + 1000L, desk.media.positionMs)
@@ -204,6 +208,15 @@ class DeskStateTest {
         assertEquals(idx, desk.media.index)
         desk.togglePlay()
         assertFalse(desk.media.playing)
+    }
+
+    @Test
+    fun mediaIdle_hasNoTrackAndDoesNotAdvance() {
+        val idle = MediaState.IDLE
+        assertFalse(idle.hasTrack)
+        assertFalse(idle.real)
+        assertEquals("未连接播放器", idle.source)
+        assertEquals(0L, idle.advance(5000L).positionMs)
     }
 
     @Test

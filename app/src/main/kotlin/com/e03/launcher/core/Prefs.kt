@@ -211,6 +211,25 @@ class Prefs(context: Context) {
         get() = flag("adb_wireless_boot_auto")
         set(v) = setFlag("adb_wireless_boot_auto", v)
 
+    // ---------------------------------------------------------------- Dock 快捷槽
+
+    /** 两个快捷槽的包名（固定 2 项，空串 = 空槽）。 */
+    var dockQuickApps: List<String>
+        get() = (sp.getString("dock_quick_apps", "") ?: "")
+            .split(',')
+            .map { it.trim() }
+            .let { list -> List(2) { list.getOrElse(it) { "" } } }
+        set(v) = sp.edit().putString("dock_quick_apps", v.take(2).joinToString(",")).apply()
+
+    /** 把某个应用放进指定快捷槽；放到另一个槽里的同一应用会被清掉。 */
+    fun setDockQuickSlot(index: Int, pkg: String) {
+        if (index !in 0..1) return
+        val slots = dockQuickApps.toMutableList()
+        for (i in slots.indices) if (i != index && slots[i] == pkg) slots[i] = ""
+        slots[index] = pkg
+        dockQuickApps = slots
+    }
+
     // ---------------------------------------------------------------- 通用键值（cardesk 兼容口径）
 
     fun flag(name: String, def: Boolean = false): Boolean = sp.getBoolean(name, def)

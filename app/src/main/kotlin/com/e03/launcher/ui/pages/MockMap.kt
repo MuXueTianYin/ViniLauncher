@@ -5,9 +5,9 @@ import android.graphics.RectF
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Ui
 
-/** 两页共用的模拟地图（非真实地图数据）：路网 + 路线 + 车辆 / 终点标记。 */
+/** 两页共用的模拟地图（非真实地图数据）：路网 + 路线 + 车辆 / 终点标记；[route] 控制是否画路线。 */
 object MockMap {
-    fun draw(c: Canvas, r: RectF, showLabels: Boolean = true) {
+    fun draw(c: Canvas, r: RectF, showLabels: Boolean = true, route: Boolean = true) {
         val p = Skin.pal
 
         fun x(f: Float) = r.left + r.width() * f
@@ -38,6 +38,8 @@ object MockMap {
             Ui.text(c, "滨江大道", x(0.19f), y(0.555f) - 4f, 19f, Ui.withAlpha(p.textDim, 210))
             Ui.text(c, "科技园路", x(0.615f), y(0.40f), 18f, Ui.withAlpha(p.textDim, 190))
         }
+
+        if (!route) return
 
         // 路线：沿滨江大道向东，在科技园路右转（向南）到终点
         Ui.strokePath(c, Ui.withAlpha(p.accent, 70), 20f) { path ->

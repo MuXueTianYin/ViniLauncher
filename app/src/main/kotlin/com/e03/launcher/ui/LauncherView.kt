@@ -2,6 +2,7 @@ package com.e03.launcher.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -143,6 +144,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             setCardLayout(cardLayout)
             onPlayPause = { togglePlay() }
             onClimateChanged = { invalidateClimate() }
+            onOpenPlayer = { openPlayer() }
             onQuickApp = { app ->
                 val target = installedApps.firstOrNull { it.label == app.name }
                 if (target == null || !InstalledApps.launch(context, target)) toast("无法打开「${app.name}」")
@@ -152,6 +154,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPlayPause = { togglePlay() }
             onPrev = { prevTrack() }
             onNext = { nextTrack() }
+            onOpenPlayer = { openPlayer() }
+            onOpenMap = { openMap() }
         }
         applyUiPrefs()
         addChild(scene, 0, 0, Design.W, Design.H)
@@ -160,7 +164,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
         status.apply {
             onSettings = { openSettings() }
-            onMode = { toast("驾驶模式：待命（模拟）") }
+            onMode = { cycleDriveMode() }
         }
         addChild(status, 0, 0, Design.W, 84)
 
@@ -200,13 +204,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 state.climate = state.climate.toggleDefrostFront()
                 invalidateClimate()
             }
-            onQuickSlot = { index -> toast("快捷槽 ${index + 1}：演示占位") }
+            onQuickSlot = { index -> onQuickSlot(index) }
         }
         addChild(dock, 0, 972, Design.W, 108)
 
+        applyDockQuickApps()
         applyWallpaper()
         refreshPlatform()
     }
+
+    /** 待配置的 Dock 快捷槽下标（-1 = 普通打开抽屉）。 */
+    private var pendingQuickSlot = -1
 
     private fun addChild(view: View, x: Int, y: Int, w: Int, h: Int) {
         val lp = LayoutParams(w, h)
@@ -444,23 +452,56 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun installedApps(): List<InstalledApp> {
         if (installedApps.isEmpty()) installedApps = InstalledApps.query(context)
         state.apps = installedApps.take(4).map { AppItem(it.label, it.pkg.hashCode()) }
+        // 快捷应用用真实图标（没有图标时才退回程序化绘制）
+        scene.quickIcons = installedApps.take(4).map { it.icon }
         return installedApps
     }
 
     private fun openDrawer() {
         if (overlay != null) return
         val apps = installedApps()
+        val pickSlot = pendingQuickSlot
+        pendingQuickSlot = -1
         showOverlay(
             DrawerPage(
                 context,
                 apps,
                 onOpenApp = { app ->
                     closeOverlay(immediate = true)
-                    if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
+                    if (pickSlot >= 0) {
+                        prefs.setDockQuickSlot(pickSlot, app.pkg)
+                        applyDockQuickApps()
+                        toast("已设为快捷槽 ${pickSlot + 1}：${app.label}")
+                    } else if (!InstalledApps.launch(context, app)) {
+                        toast("无法打开「${app.label}」")
+                    }
                 },
                 onClose = { closeOverlay() },
             ),
         )
+    }
+
+    /** Dock 快捷槽：显示已配置应用的真实图标。 */
+    private fun applyDockQuickApps() {
+        // 顺带把已安装应用与首页快捷应用图标准备好（state.apps / scene.quickIcons）
+        val all = installedApps()
+        val resolved = prefs.dockQuickApps.map { pkg ->
+            all.firstOrNull { it.pkg == pkg }
+        }
+        dock.quickApps = resolved
+        dock.invalidate()
+    }
+
+    /** 点快捷槽：有应用就打开，空槽进入「从抽屉里选应用」。 */
+    private fun onQuickSlot(index: Int) {
+        val app = dock.quickApps.getOrNull(index) ?: prefs.dockQuickApps
+            .getOrNull(index)?.let { pkg -> installedApps.firstOrNull { it.pkg == pkg } }
+        if (app != null) {
+            if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
+            return
+        }
+        pendingQuickSlot = index
+        openDrawer()
     }
 
     private fun openRecents() {
@@ -666,21 +707,55 @@ class LauncherView(context: Context) : FrameLayout(context) {
     // ---------------------------------------------------------------- 媒体与空调
 
     private fun togglePlay() {
-        if (state.media.real) mediaBridge.playPause() else state.togglePlay()
+        mediaBridge.playPause()
         invalidateMedia()
     }
 
     private fun prevTrack() {
-        if (state.media.real) mediaBridge.prev() else state.prevTrack()
+        mediaBridge.prev()
         invalidateMedia()
     }
 
     private fun nextTrack() {
-        if (state.media.real) mediaBridge.next() else state.nextTrack()
+        mediaBridge.next()
         invalidateMedia()
     }
 
+    /** 媒体卡空态 / 点击卡片：拉起真实播放器。 */
+    private fun openPlayer() {
+        if (!mediaBridge.openPlayer(context)) toast("没有可用的播放器应用")
+    }
+
+    /** 导航页空态：拉起高德车机版。 */
+    private fun openMap() {
+        val pkg = "com.autonavi.amapauto"
+        val intent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+        if (intent == null) {
+            toast("未安装高德地图车机版")
+            return
+        }
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast("无法打开高德地图") }
+    }
+
+    /** 顶栏驾驶模式胶囊：经济 → 舒适 → 运动 循环，并真实下发到车控通道。 */
+    private fun cycleDriveMode() {
+        val modes = Prefs.DRIVE_MODES
+        val next = modes[(modes.indexOf(state.driveMode).coerceAtLeast(0) + 1) % modes.size]
+        state.driveMode = next
+        val ok = VehicleBridge.applyDriveMode(next)
+        val label = Prefs.DRIVE_MODE_LABELS[modes.indexOf(next).coerceAtLeast(0)]
+        state.lastVehicleWrite = if (ok) "驾驶模式 → $label（已写入车控）" else "驾驶模式 → $label（未连接车辆，仅本地）"
+        toast(if (ok) "驾驶模式：$label" else "驾驶模式：$label（未连接车辆）")
+        status.invalidate()
+    }
+
+    private var mediaPollTick = 0
+
     private fun syncLiveState() {
+        // 没有通知使用权时系统不会回调，靠周期重扫发现新起的播放器（cardesk 同为 2.5s 轮询）
+        mediaPollTick = (mediaPollTick + 1) % 2
+        if (mediaPollTick == 0) mediaBridge.invalidate()
         val snapshot = mediaBridge.snapshot()
         if (snapshot != null) {
             val previous = state.media
@@ -724,17 +799,19 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 available = true,
             )
         } else {
-            state.tick(1000L)
-            state.mediaSource = "本地模拟媒体"
+            // 没有真实会话 → 空态（不再用本地模拟曲目假装在播）
+            if (state.media !== MediaState.IDLE) state.media = MediaState.IDLE
+            state.mediaSource = "未连接播放器"
             InstrumentBridge.update("", "", "", 0L, 0L, false, false)
         }
 
         val nav = AmapNavBridge.consume()
+        state.navActive = nav != null
         if (nav != null) {
             state.nav = nav
             state.navSource = "高德车机广播"
         } else {
-            state.navSource = "本地模拟导航"
+            state.navSource = "未在导航"
         }
 
         WeatherBridge.current?.let {
@@ -742,8 +819,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
             state.weatherSource = "定位 + 网络天气"
         }
 
+        state.vehicleReal = VehicleBridge.isReal
+        val vehicle = VehicleBridge.snapshot()
+        vehicle.tiresKpa?.let { state.vehicle = state.vehicle.copy(tiresKpa = it) }
         if (VehicleBridge.isReal) {
-            val vehicle = VehicleBridge.snapshot()
             state.vehicle = state.vehicle.copy(
                 rangeKm = vehicle.rangeKm ?: state.vehicle.rangeKm,
                 fuelPct = vehicle.fuelPct ?: state.vehicle.fuelPct,
@@ -763,6 +842,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private fun invalidateClimate() {
         VehicleBridge.apply(state.climate)
+        state.lastVehicleWrite = when {
+            !VehicleBridge.isReal -> "未连接车辆 · 仅本地状态（未下发）"
+            VehicleBridge.lastWriteOk -> "已写入车控"
+            else -> "车控写入失败：${VehicleBridge.lastWriteError ?: "未知原因"}"
+        }
         scene.invalidate()
         dock.invalidate()
         (overlay as? ClimatePage)?.invalidate()

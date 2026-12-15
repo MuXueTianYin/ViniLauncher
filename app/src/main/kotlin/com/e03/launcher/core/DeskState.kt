@@ -10,7 +10,7 @@ data class MediaTrack(
     val mainLine: String = "",
 )
 
-/** 模拟媒体状态：播放 / 切歌 / 进度推算，全部为纯 Kotlin。 */
+/** 媒体状态：真实 MediaSession 快照；无会话时用 [IDLE] 表示空态，不伪造曲目。 */
 data class MediaState(
     val tracks: List<MediaTrack>,
     val index: Int = 0,
@@ -27,6 +27,9 @@ data class MediaState(
 ) {
     val track: MediaTrack get() = tracks[index.coerceIn(0, tracks.lastIndex)]
 
+    /** 是否真的有一首在播/暂停的歌（空态时 false）。 */
+    val hasTrack: Boolean get() = track.title.isNotEmpty()
+
     fun togglePlay(): MediaState = copy(playing = !playing)
 
     fun next(): MediaState = copy(index = (index + 1) % tracks.size, positionMs = 0L)
@@ -40,6 +43,17 @@ data class MediaState(
             return copy(index = (index + 1) % tracks.size, positionMs = 0L)
         }
         return copy(positionMs = nextPos)
+    }
+
+    companion object {
+        /** 未连接播放器（或会话消失）时的空态：曲目为空、不推进进度。 */
+        val IDLE: MediaState = MediaState(
+            tracks = listOf(MediaTrack("", "", 0L)),
+            playing = false,
+            positionMs = 0L,
+            source = "未连接播放器",
+            real = false,
+        )
     }
 }
 
@@ -186,19 +200,31 @@ object MockData {
     val media: MediaState = MediaState(tracks = tracks, positionMs = 58_000L)
 }
 
-/** 桌面数据总状态；真实会话 / 导航 / 天气 / 车控探测失败时使用本地模拟值。 */
+/** 桌面数据总状态；媒体无会话时为空态，车控探测失败时数值显式标注「参考值」。 */
 data class DeskState(
-    var media: MediaState = MockData.media,
+    var media: MediaState = MediaState.IDLE,
     var nav: NavState = NavState(),
     var weather: WeatherState = WeatherState(),
     var vehicle: VehicleState = VehicleState(),
     var climate: ClimateState = ClimateState(),
-    var apps: List<AppItem> = MockData.apps,
-    var mediaSource: String = "本地模拟媒体",
-    var navSource: String = "本地模拟导航",
+    var apps: List<AppItem> = emptyList(),
+    var mediaSource: String = "未连接播放器",
+    var navSource: String = "未在导航",
     var weatherSource: String = "本地模拟天气",
-    var vehicleSource: String = "本地模拟车辆",
+    var vehicleSource: String = "未连接车辆",
 ) {
+    /** 是否正在用高德真实导航广播（false = 没有导航，界面不得显示路线与转向指令）。 */
+    var navActive: Boolean = false
+
+    /** 车控是否已连上实车（false = 卡片数值只是参考值，界面必须标注）。 */
+    var vehicleReal: Boolean = false
+
+    /** 当前驾驶模式（[Prefs.DRIVE_MODES] 中的编码）。 */
+    var driveMode: Int = Prefs.DRIVE_MODES[1]
+
+    /** 最近一次车控写入结果（给空调页 / 车辆信息页显示，不伪造成功）。 */
+    var lastVehicleWrite: String = ""
+
     fun tick(deltaMs: Long) {
         media = media.advance(deltaMs)
     }
