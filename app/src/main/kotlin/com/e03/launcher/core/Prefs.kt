@@ -43,8 +43,13 @@ class Prefs(context: Context) {
         set(value) { sp.edit().putBoolean("auto_launch_media_app", value).apply() }
 
     var hideStatus: Boolean
-        get() = sp.getBoolean("dockbar_hide_status", false)
+        get() = sp.getBoolean("dockbar_hide_status", true)
         set(value) { sp.edit().putBoolean("dockbar_hide_status", value).apply() }
+
+    /** 启动时自动把本桌面强制设为默认 HOME。 */
+    var forceHome: Boolean
+        get() = sp.getBoolean("force_default_home", true)
+        set(value) { sp.edit().putBoolean("force_default_home", value).apply() }
 
     var hideDock: Boolean
         get() = sp.getBoolean("dockbar_hide_dock", false)

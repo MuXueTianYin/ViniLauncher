@@ -2,6 +2,46 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.7.0] - 2026-12-16
+
+修 7 条使用问题 + 权限补齐：底部 Dock 降高到 96 并缩小图标/文字；第二页左卡自建 `VirtualDisplay + TextureView` 镜像内嵌真实高德车机版、右卡同步真实音乐（高德任务被关闭/清空后自动重新拉起）；启动强制默认桌面 + 强制隐藏状态栏；Android 12 最近任务补 `ActivityTaskManager.getTaskSnapshot` 真实缩略图并验证锁定/关闭/清空；空态音乐卡优先重开上次播放器；设置中心「默认设置」页改为默认桌面 + 权限自检；补齐普通与 system Manifest 权限。
+
+### 新增
+
+- `core/HomeGuard.kt`：`component / isDefault / enforce / request`；`enforce` 先 `ActivityThread.getPackageManager()` 再 `ServiceManager.getService("package")` 反射 `IPackageManager.setHomeActivity(ComponentName, userId)`，失败兜底 `PackageManager.replacePreferredActivity`；`request` 走 `RoleManager.ROLE_HOME`（API 29+）/ 默认应用设置 / 系统设置；关键结果写 `E03/Sys` 日志。
+- `ui/widget/MapEmbed.kt`：第二页地图卡内嵌高德（镜像路线）。
+  - `DisplayManager.createVirtualDisplay(..., FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY)` 建虚拟屏，输出到 `TextureView`；显式 `ComponentName(amapPkg, "com.autonavi.amapauto.MainMapActivity")` + `ActivityOptions.setLaunchDisplayId` 启动；`WindowManagerGlobal.getWindowManagerService().dontOverrideDisplayInfo(id)`；`moveTaskToDisplay` 350/800/1500/2500/4000ms 迁移兜底。
+  - 触摸转发：API 28/29 优先 `InputManager.createInputForwarder(displayId)`；Android 10+ 复制 `MotionEvent` → 反射 `setDisplayId` → `injectInputEvent(copy, 0)`；每次转发后 `restoreLauncherFocus` 用 `ActivityTaskManager.getService().setFocusedTask/setFocusedRootTask` 把焦点抢回主屏桌面。
+  - `ensureAlive()`：检测高德任务不存在时重新拉起并重新调度迁移（收起最近任务/切回导航页时调用）；`failed/onFailed` 建屏失败时通知宿主隐藏嵌入、露出 `NavPage` 静态占位；`updateTapExcludeRegion` 沿用 6 参旧路径 / API 32 2 参路径。
+- `SystemPolicy.applyStatusBarDisable(context, hide)`：反射 `StatusBarManager.disable(0xC)` 强制隐藏 / 恢复系统状态栏，`lastStatusDisable` 去重，成功写 `E03/Sys`「系统状态栏策略已应用」。
+- 设置中心「默认设置」页（`native`）：默认桌面（系统默认桌面状态 / 设为默认桌面 / 系统设置 / 启动时强制开关 `force_default_home`）+ 权限自检（媒体会话读取 + 通知使用权按钮、最近任务控制 + 应用详情、状态栏 / 系统设置写入 + 立即应用、定位 + 去授权、电池优化 + 申请忽略、存储、系统身份：平台签名 / 系统 UID）。
+- `Prefs.forceHome`（key `force_default_home`，默认 true）；`MediaBridge.canEnumerate(context)`、`lastPkg`（key `last_media_pkg`，启动读取）；`LauncherView.onResume` 普通包缺 `MEDIA_CONTENT_CONTROL` 时一次性 Toast 引导开启通知使用权（`asked_notification_access`）。
+- Manifest：main 新增 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`；system 新增 `CHANGE_NETWORK_STATE`、`INJECT_EVENTS`、`INTERNAL_SYSTEM_WINDOW`、`STATUS_BAR_SERVICE`、`STATUS_BAR`、`EXPAND_STATUS_BAR`、`SET_APPOP`、`READ_LOGS`、`MANAGE_USB`。
+
+### 变更
+
+- `DockBarView`：高度 108 → 96（`HEIGHT=96f`，`CY=48f`），全部图标 / 文字 / 进度条 / 快捷位坐标与尺寸按比例缩小，命中半径同步收窄；`LauncherView` Dock 位置改为 `addChild(dock, 0, 984, 1920, 96)`，页面滑动带改为 `84..984`。
+- `Prefs.hideStatus` 默认值 `false` → `true`（默认隐藏状态栏）；`SystemPolicy.apply` 在 `policy_control` 已一致时也调用 `applyStatusBarDisable`。
+- `LauncherView`：`onResume` 中 `prefs.forceHome && !HomeGuard.isDefault(context)` 时 `HomeGuard.enforce(context)`；新增 `mapEmbed` 子视图（68,124,1180,804）由 `showPage` 切可见性；`onInterceptTouchEvent` 对第二页内嵌地图区域不拦截横滑；`closeOverlay` 在导航页收起后调用 `mapEmbed.ensureAlive()`；`openMap()` 按 `com.autonavi.amapautp.yh` → `com.autonavi.amapauto` 顺序。
+- `MediaBridge.openPlayer`：候选顺序改为「正在播放的会话 → `lastPkg` → 当前绑定会话 → 当前源 / 默认源 / 全部音乐源」，成功拉起写 `E03/Media`「打开播放器 pkg=…」。
+- `RecentTasks.thumbnail`：同时遍历 `android.app.ActivityTaskManager.getService()` 与 `ActivityManager.getService()`，按 `getTaskSnapshot` 参数个数（3 参 `(taskId,true,true)` / 2 参 `(taskId,true)`）反射调用，修复 Android 12 `IActivityManager` 无该方法导致缩略图为空。
+- `version.properties`：`0.6.0`（6）→ `0.7.0`（7）。
+
+### 修复
+
+- 音乐卡「未连接播放器 / 暂无播放」：根因是设备上装的是 `debug` 包（无 `MEDIA_CONTENT_CONTROL`，通知使用权为空）；`system` 包安装后权限自动授予，配合权限自检页与普通包通知使用权引导。
+- 最近任务在 Android 12 上缩略图不显示（`getTaskSnapshot` 不在 `IActivityManager`）。
+- 第二页高德启动落到主屏（launcher intent 走 `UsbFillActivity`）：改用 `MainMapActivity` + `setLaunchDisplayId`；MuMu Android 12 无 `android.app.ActivityView`：改自建虚拟屏 + `TextureView` 镜像；注入触摸把系统 `FocusedDisplayId` 切到虚拟屏：加 `restoreLauncherFocus` 抢回主屏焦点。
+- 高德任务被最近任务关闭/清空后第二页停在被杀前最后一帧：`MapEmbed.ensureAlive()` 重新拉起。
+- 强制隐藏状态栏只写 `policy_control` 在 MuMu 第三方 App 上不生效：补 `StatusBarManager.disable(0xC)`。
+
+### 验证
+
+- 单测 40 条全部通过；`assembleDebug / assembleRelease / assembleSystem` 全部 BUILD SUCCESSFUL；版本 `0.7.0（7）` / `0.7.0-system`，`app-system.apk` 平台签名 SHA-256 `c8a2e9bc…192ab8`、`sharedUserId="android.uid.system"`。
+- Android 12 MuMu `emulator-5560`（`system` 包，uid 1000）：网易云音乐播放/暂停 `state 3⇄2`、日志 `E03/Media`；最近任务 3 张真实缩略图 → 锁定 QQ音乐「已锁定」→ 关闭高德「已关闭「高德地图」」→ 清空保留锁定「已清理 2 个任务」；第二页左卡真实高德（虚拟屏 display 22，可触摸）+ 右卡真实音乐；高德被关闭/清空后回到第二页自动重新拉起（`E03/NavUI: 高德嵌入已启动 display=22`）；默认桌面 `isDefault=true`；状态栏 `policy_control=immersive.status=*` 且 `mDisabled1=0xc`；设置页权限自检全部已授权；`logcat -b crash` 无本应用崩溃。
+- Android 9（API 28）与 Android 10（API 29）AOSP AVD（`system` 包 0.7.0-system，uid 1000）：首页、第二页无高德静态占位、权限自检页、最近任务空态回归通过；Android 10 全新安装后默认桌面由 `com.android.launcher3` 强制切换为 `com.e03.launcher`。
+- 证据：`docs/evidence/v0.7.0/`（`00-verify-v070.txt` + 01–15 共 15 张截图）。
+
 ## [0.6.0] - 2026-12-15
 
 把桌面残留的「假功能」全部换成真实能力：媒体 / 歌词 / Dock 迷你媒体走真实 `MediaSession`（无会话显示空态并可直接打开播放器）、最近任务显示真实任务快照并真正移除任务、胎压与续航接 TPMS / AdaptAPI（未连接实车显示「—」）、新增「车辆信息」与「局域网传输」两页，Dock 两个快捷位绑定真实已安装应用，导航页无导航时如实显示「未在导航」并可一键打开高德。

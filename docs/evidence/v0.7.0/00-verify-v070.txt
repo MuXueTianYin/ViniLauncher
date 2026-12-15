@@ -1,0 +1,123 @@
+e03-launcher v0.7.0 验证记录
+============================
+
+版本：0.7.0（versionCode 7） / system 变体 0.7.0-system
+日期：2026-12-16
+设备：
+  - Android 12（API 32，MuMu，emulator-5560，1600x900，设计缩放 0.8333）system 包，uid 1000
+  - Android 10（API 29，e03_api29 AVD，emulator-5554，1920x1080）system 包，uid 1000
+  - Android 9（API 28，e03_api28 AVD，emulator-5580，1920x1080）system 包，uid 1000
+
+1. 构建与单测
+--------------
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --console=plain --offline -q
+  exit = 0
+单测（40 条全部通过，failures=0 errors=0）：
+  DeskStateTest 17 / PlatformRulesTest 11 / Camera360PolicyTest 4 / RecentTasksTest 3 / LyricsTest 2 / SystemPolicyTest 2 / MediaSourcesTest 1
+产物：
+  app-debug.apk   3,442,537 B  versionCode=7 versionName=0.7.0
+  app-release.apk 2,848,928 B  versionCode=7 versionName=0.7.0
+  app-system.apk  2,849,356 B  versionCode=7 versionName=0.7.0-system
+  aapt2 badging：package='com.e03.launcher' compileSdk=29 minSdk=28 targetSdk=29；system 含 sharedUserId="android.uid.system"
+  apksigner：release/system 证书 DN=EMAILADDRESS=android@android.com, CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US
+             SHA-256=c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+
+2. 需求 1：音乐播放器
+---------------------
+MuMu 5560（system 包）：
+  logcat: E03/Media: 媒体控制 action=pause 包名=com.netease.cloudmusic.iot 来源=generic
+  logcat: E03/Media: 媒体控制 action=play  包名=com.netease.cloudmusic.iot 来源=generic
+  dumpsys media_session: state=PlaybackState {state=3, ...}（播放）/ state=2（暂停）
+  首页与导航页媒体卡显示真实来源「网易云音乐」、封面、歌名/歌手、三行真实歌词；Dock 迷你媒体同步（02 / 03 截图）。
+  清空任务后点空态音乐卡：logcat E03/Media: 打开播放器 pkg=com.netease.cloudmusic.iot
+    → topResumedActivity=com.netease.cloudmusic.iot/com.netease.cloudmusic.activity.CloudMusicRNActivity（优先上次真实播放过的播放器）。
+  debug 包无 MEDIA_CONTENT_CONTROL 时：启动一次性 Toast 提示并跳转通知使用权页（LauncherView.onResume）。
+
+3. 需求 2：最近任务锁定 / 关闭 / 清空
+--------------------------------------
+MuMu 5560（system 包，uid 1000，REMOVE_TASKS granted=true）：
+  最近任务 3 张卡片带真实 TaskSnapshot 缩略图（04-recents.png；API 32 走 ActivityTaskManager.getService().getTaskSnapshot）。
+  点 QQ音乐「锁定」→ prefs recent_locked 写入 com.tencent.qqmusiccar，按钮变「已锁定」（05-recents-lock-close.png）。
+  点高德地图「关闭任务」→ 列表剩 2 个，底部回显「已关闭「高德地图」」，dumpsys 中高德任务 sz=0 已移除（05）。
+  点「清空」→ 锁定项保留，其余移除，回显「已清理 2 个任务」，剩 1 个 QQ音乐（06-recents-cleared.png）。
+  清空 / 关闭后回到导航页或关闭浮层：MapEmbed.ensureAlive 检测高德任务不存在 → 重新拉起（logcat E03/NavUI: 高德嵌入已启动 display=22），
+    dumpsys 出现新的 amapauto 任务且 visible=true。
+
+4. 需求 3 / 4：第二页真实高德 + 音乐
+-------------------------------------
+MuMu 5560（system 包，已装高德车机版 com.autonavi.amapauto V9.5.0）：
+  logcat: E03/NavUI: 高德嵌入准备就绪（镜像路线） pkg=com.autonavi.amapauto
+  logcat: E03/NavUI: 高德嵌入虚拟屏就绪 display=22 size=1180x804（TextureView 设计像素）
+  logcat: E03/NavUI: 高德嵌入已启动 display=22
+  logcat: E03/NavUI: 高德嵌入触摸通道 display=22 forwarder=false inject=true（API 32 无 createInputForwarder，走 injectInputEvent + setDisplayId）
+  dumpsys activity activities: Task{... com.autonavi.amapauto ... displayId=22} visible=true
+  左卡显示真实高德地图画面且可触摸（打开高德介绍页）；右卡真实网易云音乐/封面/歌词/播放控制（07-nav-embedded-amap.png）。
+  触摸注入后 restoreLauncherFocus 把 FocusedDisplayId 抢回 0；左右翻页往返高德画面保持。
+  高德任务被关闭/清空后再回导航页会自动重新拉起（见第 3 节）。
+  Android 9 / 10 AVD 未安装高德：logcat E03/NavUI: 高德嵌入跳过：未安装高德车机版 → 第二页保留原静态占位与「打开高德地图」按钮（10 / 13 截图）。
+
+5. 需求 5：默认桌面与状态栏强制
+--------------------------------
+MuMu 5560：
+  HOME：cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
+    → priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true / com.e03.launcher/.MainActivity
+  Android 10 AVD 全新安装（卸载旧包后安装 system 包）：
+    启动前：com.android.launcher3/.Launcher
+    启动 com.e03.launcher/.MainActivity 后：com.e03.launcher/.MainActivity（isDefault=true）
+  设置中心「默认设置」页：「系统默认桌面 当前是 E03桌面」+「启动时强制设为默认桌面」开关（Prefs.forceHome / key force_default_home，默认 true）；
+    LauncherView.onResume 检测到非默认则 HomeGuard.enforce（IPackageManager.setHomeActivity → replacePreferredActivity 兜底）。
+  隐藏状态栏：
+    settings get global policy_control → immersive.status=*
+    dumpsys statusbar → mDisabled1=0xc（StatusBarManager.disable(0xC)，STATUS_BAR_SERVICE 权限 granted=true）
+    打开系统设置 App 顶部状态栏消失（截图 history：status-bar-test.png）；prefs dockbar_hide_status 默认改为 true。
+  system Manifest 权限：WRITE_SECURE_SETTINGS / STATUS_BAR_SERVICE / STATUS_BAR / EXPAND_STATUS_BAR granted=true。
+
+6. 需求 6：底部 Dock 降高与图标缩小
+------------------------------------
+DockBarView：HEIGHT 108 → 96，cy 52 → 48；图标 / 文字 / 进度条 / 快捷位按比例缩小，命中半径同步收窄；
+LauncherView：addChild(dock, 0, 984, 1920, 96)；pageBandContains 84..984。
+截图 01-home-dock.png / 02-home-media-playing.png / 03-home-media-paused.png，Dock 观感自然，与上方卡片间距协调。
+
+7. 需求 7：权限补齐与自检
+--------------------------
+AndroidManifest（main）：新增 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS。
+AndroidManifest（system）新增：CHANGE_NETWORK_STATE、INJECT_EVENTS、INTERNAL_SYSTEM_WINDOW、
+  STATUS_BAR_SERVICE、STATUS_BAR、EXPAND_STATUS_BAR、SET_APPOP、READ_LOGS、MANAGE_USB。
+MuMu 5560 dumpsys package com.e03.launcher（uid 1000）实测 granted=true：
+  REAL_GET_TASKS / GET_TASKS / REMOVE_TASKS / MEDIA_CONTENT_CONTROL / WRITE_SECURE_SETTINGS /
+  REQUEST_IGNORE_BATTERY_OPTIMIZATIONS / STATUS_BAR_SERVICE / STATUS_BAR / EXPAND_STATUS_BAR / INJECT_EVENTS
+Android 9 AVD 实测 granted=true：REMOVE_TASKS / WRITE_SECURE_SETTINGS / MEDIA_CONTENT_CONTROL / REQUEST_IGNORE_BATTERY_OPTIMIZATIONS；存储权限 granted
+设置中心「默认设置」页新增：
+  - 默认桌面：系统默认桌面状态 / 设为默认桌面 / 系统设置 / 启动时强制开关
+  - 权限自检：媒体会话读取（通知使用权按钮）、最近任务控制（应用详情）、状态栏/系统设置写入（立即应用）、
+    定位（去授权）、电池优化（申请忽略）、存储、系统身份（平台签名 / 系统 UID）
+  截图 08-settings-permissions.png（MuMu）/ 11-api28-perms.png / 14-api29-perms.png。
+
+8. Android 9 / Android 10 AVD 回归（system 包 0.7.0-system，uid 1000）
+--------------------------------------------------------------------
+Android 9（emulator-5580）：
+  09-api28-home.png：首页渲染正常；10-api28-nav.png：第二页无高德时静态占位完整不遮挡；
+  11-api28-perms.png：默认设置/权限自检页正常；logcat -b crash 无本应用记录。
+Android 10（emulator-5554）：
+  12-api29-home.png：首页渲染正常；13-api29-nav.png：静态占位完整；
+  14-api29-perms.png：权限自检全部已授权（平台签名 是 / 系统 UID 是 1000）；
+  15-api29-recents.png：最近任务「0 个 / 暂无最近任务」空态正常；logcat -b crash 无本应用记录。
+  Android 10 全新安装后默认桌面由 com.android.launcher3 强制切换为 com.e03.launcher（见第 5 节）。
+
+9. 证据截图清单（docs/evidence/v0.7.0/）
+----------------------------------------
+01-home-dock.png               首页 Dock 降高后整体观感
+02-home-media-playing.png      首页真实媒体播放（网易云·曾经是情侣·歌词）
+03-home-media-paused.png       暂停态（Dock 与音乐卡同步）
+04-recents.png                 最近任务：3 个真实任务 + 真实缩略图
+05-recents-lock-close.png      QQ音乐已锁定 + 已关闭「高德地图」
+06-recents-cleared.png         清空：锁定项保留 + 已清理 2 个任务
+07-nav-embedded-amap.png       第二页：左卡真实高德内嵌 + 右卡真实音乐
+08-settings-permissions.png    设置·默认设置：默认桌面 + 权限自检（全部已授权）
+09-api28-home.png              Android 9 首页
+10-api28-nav.png               Android 9 第二页静态占位（无高德）
+11-api28-perms.png             Android 9 默认设置/权限自检
+12-api29-home.png              Android 10 首页
+13-api29-nav.png               Android 10 第二页静态占位（无高德）
+14-api29-perms.png             Android 10 默认设置/权限自检
+15-api29-recents.png           Android 10 最近任务空态

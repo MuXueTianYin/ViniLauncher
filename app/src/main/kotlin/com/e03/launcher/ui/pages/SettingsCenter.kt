@@ -2,8 +2,11 @@ package com.e03.launcher.ui.pages
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
@@ -16,6 +19,7 @@ import com.e03.launcher.core.AdbState
 import com.e03.launcher.core.AdbSupport
 import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.PlatformInfo
 import com.e03.launcher.core.PlatformRules
@@ -498,32 +502,128 @@ class SettingsCenter(
         Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 482f, 17f, p.textFaint)
     }
 
-    // ---------------------------------------------------------------- 默认设置
+    // ---------------------------------------------------------------- 默认设置 / 权限自检
 
     private fun drawNative(c: Canvas) {
         val p = Skin.pal
-        valueRow(c, 218f, "系统默认桌面", if (profile.defaultLauncher) "当前是 E03桌面" else "当前不是 E03桌面")
-        button(c, 760f, 192f, "打开系统默认桌面", 260f) { openHomeSettings() }
-        button(c, 760f, 276f, "打开系统设置", 200f) { openSystemSettings() }
-        Ui.text(c, "默认桌面切换由系统设置页完成，本应用不静默修改默认桌面。", 460f, 370f, 18f, p.textDim)
+        val info = profile
+        section(c, "默认桌面", 170f)
+        actionRow(
+            c,
+            218f,
+            "系统默认桌面",
+            if (info.defaultLauncher) "当前是 E03桌面" else "当前不是 E03桌面",
+            listOf(
+                "设为默认桌面" to {
+                    HomeGuard.request(context)
+                    onReprobe()
+                    invalidate()
+                },
+                "系统设置" to { openSystemSettings() },
+            ),
+        )
+        switchRow(c, 282f, "启动时强制设为默认桌面", prefs.forceHome) { on ->
+            prefs.forceHome = on
+            if (on) {
+                HomeGuard.enforce(context)
+                onReprobe()
+            }
+            invalidate()
+        }
+        line(c, 318f)
+
+        section(c, "权限自检", 356f)
+        val notificationGranted = MediaBridge.get().notificationAccessGranted(context)
+        val mediaControlGranted = checkPermission("android.permission.MEDIA_CONTENT_CONTROL")
+        actionRow(
+            c,
+            404f,
+            "媒体会话读取",
+            when {
+                mediaControlGranted -> "MEDIA_CONTENT_CONTROL 已授权"
+                notificationGranted -> "通知使用权已授权"
+                else -> "未授权（音乐可能读不到）"
+            },
+            listOf("通知使用权" to { MediaBridge.get().openNotificationAccess(context) }),
+        )
+        actionRow(
+            c,
+            456f,
+            "最近任务控制",
+            if (checkPermission("android.permission.REMOVE_TASKS")) "REMOVE_TASKS 已授权" else "未授权（需 system 包）",
+            listOf("应用详情" to { openAppDetails() }),
+        )
+        actionRow(
+            c,
+            508f,
+            "状态栏 / 系统设置写入",
+            when {
+                !SystemPolicy.canWrite(context) -> "未授权（需 system 包）"
+                prefs.hideStatus -> "已授权 · 隐藏状态栏已开启"
+                else -> "已授权 · 隐藏状态栏已关闭"
+            },
+            listOf("立即应用" to {
+                val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
+                toast(if (ok) "系统栏策略已应用" else "写入失败：需 system 包（WRITE_SECURE_SETTINGS）")
+                invalidate()
+            }),
+        )
+        actionRow(
+            c,
+            560f,
+            "定位（天气）",
+            if (checkPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)) "已授权" else "未授权",
+            listOf("去授权" to { openAppDetails() }),
+        )
+        val ignoringBattery = runCatching {
+            (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
+        }.getOrDefault(false)
+        actionRow(
+            c,
+            612f,
+            "电池优化",
+            if (ignoringBattery) "已忽略（后台更稳）" else "未忽略（后台可能被清）",
+            listOf("申请忽略" to { requestIgnoreBattery() }),
+        )
+        val storageLabel = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            if (checkPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) "已授权" else "未授权（Android 9 需要）"
+        } else {
+            "Android 10+ 免存储权限"
+        }
+        actionRow(c, 664f, "存储", storageLabel, listOf("应用详情" to { openAppDetails() }))
+        actionRow(
+            c,
+            716f,
+            "系统身份",
+            "平台签名 ${if (info.platformSigned) "是" else "否"} · 系统 UID ${if (info.systemUid) "是（1000）" else "否"}",
+            emptyList(),
+        )
+        Ui.text(c, "权限缺失时点对应按钮申请；system 包（平台签名 + uid 1000）安装后签名级权限自动授予。", 460f, 790f, 17f, p.textFaint)
     }
 
-    private fun openHomeSettings() {
-        val intents = listOf(
-            Intent(Settings.ACTION_HOME_SETTINGS),
-            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS),
-        )
-        for (intent in intents) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { context.startActivity(intent) }.isSuccess) return
-        }
-        toast("本机没有可打开的系统设置页")
-    }
+    private fun checkPermission(name: String): Boolean =
+        runCatching { context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
 
     private fun openSystemSettings() {
         val intent = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (runCatching { context.startActivity(intent) }.isFailure) toast("本机没有可打开的系统设置页")
+    }
+
+    private fun openAppDetails() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isFailure) toast("本机没有应用详情页")
+    }
+
+    private fun requestIgnoreBattery() {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isFailure) openAppDetails()
     }
 
     // ---------------------------------------------------------------- 日夜 / 关于

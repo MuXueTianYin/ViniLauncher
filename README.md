@@ -1,14 +1,14 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.6.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.7.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），同时兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 工程：`D:\code\project\android\ViniLauncher`（独立工程）
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.6.0`（`versionCode 6`）
-- 更新：2026-12-15
+- 版本：`0.7.0`（`versionCode 7`）
+- 更新：2026-12-16
 - 构建：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 
-v0.6.0 主题：**把假功能全部换成真实能力**。媒体卡/歌词/Dock 迷你媒体走真实 `MediaSession`（无会话显示空态并可一键打开播放器）、最近任务显示真实任务快照并真正移除任务、胎压与续航接 TPMS / AdaptAPI（未连接实车显示「—」不拿模拟值充数）、设置中心新增「车辆信息」与「局域网传输」（真 HTTP 服务，浏览器可上传/下载），Dock 两个快捷位绑定真实已安装应用。
+v0.7.0 主题：**修 7 条实车/模拟器问题 + 权限补齐**。底部 Dock 高度 108→96 且图标/文字同比缩小；第二页左卡用自建 `VirtualDisplay + TextureView` 镜像内嵌真实高德车机版、右卡同步真实音乐（`MapEmbed`，高德任务被关闭/清空后自动重新拉起）；默认桌面启动强制接管（`HomeGuard`，`IPackageManager.setHomeActivity`）并强制隐藏状态栏（`policy_control` + `StatusBarManager.disable(0xC)`）；最近任务在 Android 12 上补 `ActivityTaskManager.getService().getTaskSnapshot` 真实缩略图并验证锁定/关闭/清空；空态音乐卡优先打开上次真实播放的播放器；设置中心「默认设置」页改为默认桌面 + 权限自检（缺什么给什么入口）；补齐 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 与 system Manifest 10 项签名权限。
 
 ---
 
@@ -18,15 +18,15 @@ v0.6.0 主题：**把假功能全部换成真实能力**。媒体卡/歌词/Dock
 |------|------|
 | JVM 单测 | 40 条全部通过（`DeskStateTest` 17 + `PlatformRulesTest` 11 + `Camera360PolicyTest` 4 + `RecentTasksTest` 3 + `LyricsTest` 2 + `SystemPolicyTest` 2 + `MediaSourcesTest` 1） |
 | 三变体构建 | `debug` / `release` / `system` 全部 BUILD SUCCESSFUL |
-| 包元数据校验 | 三者 `com.e03.launcher`、versionCode 6、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`；`release`/`system` 使用 AOSP testkey 平台证书，`system` 另带 `sharedUserId="android.uid.system"`；`debug` 为 Android Debug 证书 |
-| v0.6.0 真实能力（Android 9 / 10 / 12 实测） | 真实媒体源与歌词（网易云音乐会话，播放/暂停状态 3⇄2 与会话一致，日志 `E03/Media` 记录动作与包名）；最近任务展示真实任务快照，`getTaskSnapshot` 在 API 29 走 `HardwareBuffer.createFromGraphicBuffer + Bitmap.wrapHardwareBuffer`、API 28 走 `Bitmap.createHardwareBitmap`，清空返回真实移除条数（「已清理 3 个任务」）；车辆信息页未连接实车全部显示「—」；局域网传输页启动后 `GET /` 200、`PUT /u/put.txt` 200、`GET /f/put.txt` 回读一致；`logcat -b crash` 无本应用崩溃 |
-| Android 10（API 29，`e03_api29` AVD，`emulator-5554`，1920×1080） | `system` 包（uid 1000，`REAL_GET_TASKS`/`REMOVE_TASKS`/`MEDIA_CONTENT_CONTROL` 均 granted）：最近任务 3 应用卡片带真实缩略图、清空后「已清理 3 个任务」，媒体空态文案正确 |
-| Android 9（API 28，`e03_api28` AVD，`emulator-5580`，1920×1080） | `system` 包（uid 1000）：首页渲染一致、胎压/续航「—」未连接态、最近任务 2 张卡片带真实缩略图、清空「已清理 2 个任务」、设置中心 / 车辆信息 / 局域网传输逐页实测 |
-| 模拟器（Android 12 / API 32，x86_64，1600×900 @240dpi） | debug 包（`emulator-5560`）真实媒体播放/暂停往返实测并截图留证；壁纸与系统页沿用 v0.5.0 结论 |
-| 默认桌面 | **未修改**：MuMu 默认桌面仍为 `com.lynkdesk/.launcher.MainActivity`（验证前后已核对）；Android 9/10 AVD 上为验证 HOME 键单独设过默认桌面 |
+| 包元数据校验 | 三者 `com.e03.launcher`、versionCode 7、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`；`release`/`system` 使用 AOSP testkey 平台证书，`system` 另带 `sharedUserId="android.uid.system"`；`debug` 为 Android Debug 证书 |
+| v0.7.0 实测（Android 9 / 10 / 12） | 音乐卡/歌词/Dock 迷你媒体走真实 `MediaSession`（播放/暂停 `state 3⇄2`，日志 `E03/Media`；清空后点空态卡优先重开上次播放器）；最近任务 Android 12 走 `ActivityTaskManager.getService().getTaskSnapshot` 真实缩略图，锁定/关闭/清空实测通过；第二页左卡自建 `VirtualDisplay + TextureView` 内嵌真实高德（`E03/NavUI`）右卡真实音乐，高德任务被杀后自动重新拉起；默认桌面强制接管（`isDefault=true`）；状态栏 `policy_control immersive.status=*` + `StatusBarManager.disable(0xC)`（`mDisabled1=0xc`）；Dock 高 96；权限自检页 7 项全绿；`logcat -b crash` 无本应用崩溃 |
+| Android 10（API 29，`e03_api29` AVD，`emulator-5554`，1920×1080） | `system` 包 0.7.0-system（uid 1000）：全新安装后默认桌面由 `com.android.launcher3` 强制切到 `com.e03.launcher`；首页/第二页静态占位（无高德）/权限自检/最近任务空态回归通过 |
+| Android 9（API 28，`e03_api28` AVD，`emulator-5580`，1920×1080） | `system` 包 0.7.0-system（uid 1000）：首页/第二页静态占位/权限自检回归通过，`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 等权限 granted |
+| 模拟器（Android 12 / API 32，x86_64，1600×900 @240dpi） | `emulator-5560` 运行 `system` 包 0.7.0-system（uid 1000），装网易云音乐 / QQ音乐 / 高德车机版完成 7 条需求全流程实测并截图留证 |
+| 默认桌面 | v0.7.0 起**启动强制接管**：`emulator-5560` 与两台 AVD 上均为 `com.e03.launcher/.MainActivity`（`isDefault=true`）；设置中心「默认设置」提供开关（`force_default_home`，默认 true）可关闭，原桌面恢复命令见 `docs/验收对照.md` §6 |
 | 图一还原 | 全部 UI 为纯 Kotlin Canvas 原创绘制，未复制 cardesk / uni-launcher 源码或资源 |
 
-证据文件清单与步骤见 [docs/验收对照.md](docs/验收对照.md)，截图与校验记录见 `docs/evidence/v0.6.0/`（v0.5.0 / v0.4.0 / v0.3.0 / v0.2.0 / v0.1.0 证据归档在同名目录）。
+证据文件清单与步骤见 [docs/验收对照.md](docs/验收对照.md)，截图与校验记录见 `docs/evidence/v0.7.0/`（v0.6.0 及更早证据归档在同名目录）。
 
 ---
 
@@ -36,18 +36,19 @@ v0.6.0 主题：**把假功能全部换成真实能力**。媒体卡/歌词/Dock
 |------|------|
 | 顶栏 `ShellStatusBar` | 齿轮玻璃圆（设置）、驾驶模式胶囊、右侧自右向左：`时间` · `电量% + 电池` · `WiFi` · `气温° + 太阳` · `城市` · `定位`；下方 `PageDotsView` 两页胶囊（激活青色长条，可点击切页） |
 | 场景页（页 0） | 居中日期/大时钟/三行真实歌词（上一句/当前句/下一句，当前句按行时间高亮；无会话时不画模拟歌词）、右上天气；底部五卡：快捷应用（真实图标 4 格）· 音乐（来源/封面/歌名/心形/播放，空态可点击打开）· 快捷车控 · 胎压（TPMS 或「—」）· 续航（AdaptAPI 或「—」） |
-| 导航页（页 1） | 左地图大卡（**无高德广播时显示「未在导航」+「打开高德地图」按钮 + 静态底图**，导航中显示真实转向指令/车道/剩余里程）、右媒体大卡（来源/封面/歌名/三行歌词/进度条/上一首·播放·下一首，空态可点开播放器） |
-| 底部 Dock（108 高通栏） | 返回 · 主页 · 应用 · **后台管理** · 360（直接调原车 360）· 迷你媒体（真实封面/曲名/歌手/进度/**上一首·播放·下一首**）· 电源 · 主驾温度组 · 风量 · 副驾温度组 · 前除霜 · 两个快捷位 |
-| 最近任务（后台管理） | 真实任务列表、真实应用图标与名称、**真实任务快照缩略图**、运行内存条、点击切回前台、单条关闭、锁定/清空（`IActivityManager.removeTask` 真实移除并回显「已清理 N 个」）、空态/无权限/不支持降级；支持 Home 双击打开/自测 |
+| 导航页（页 1） | 左地图大卡（已装高德且 `system` 包时用自建 `VirtualDisplay + TextureView` **内嵌真实高德车机版画面**，可触摸、翻页往返保留、任务被关闭/清空后自动重新拉起；无高德或普通包时回退「未在导航」+「打开高德地图」按钮 + 静态底图）、右媒体大卡（来源/封面/歌名/三行歌词/进度条/上一首·播放·下一首，空态可点开播放器） |
+| 底部 Dock（96 高通栏，v0.7.0 降高） | 返回 · 主页 · 应用 · **后台管理** · 360（直接调原车 360）· 迷你媒体（真实封面/曲名/歌手/进度/**上一首·播放·下一首**）· 电源 · 主驾温度组 · 风量 · 副驾温度组 · 前除霜 · 两个快捷位；图标/文字/进度条同比缩小 |
+| 最近任务（后台管理） | 真实任务列表、真实应用图标与名称、**真实任务快照缩略图**（API 28 `IActivityManager` / API 29+ `IActivityTaskManager`）、运行内存条、点击切回前台、单条关闭、锁定/清空（`IActivityManager.removeTask` 真实移除并回显「已关闭 / 已清理 N 个」）、空态/无权限/不支持降级；支持 Home 双击打开/自测 |
 | 应用管理 | 真实已安装应用列表（6×2 宫格、真实图标/名称/包名）、名称或包名搜索、点击启动；从 Dock 快捷位打开抽屉即为该槽位选应用（持久化 `dock_quick_apps`） |
-| 真实媒体 | `MediaSession` + 网易云定向按键 + QQ 车机版广播/URI；场景/导航/Dock 同步真实数据与封面；**无会话时显示「暂无播放 / 未连接播放器」并点击打开播放器**；9 个固定媒体源、默认源下拉、启动后自动播放；内置歌词或联网歌词兜底 |
+| 真实媒体 | `MediaSession` + 网易云定向按键 + QQ 车机版广播/URI；场景/导航/Dock 同步真实数据与封面；**无会话时显示「暂无播放 / 未连接播放器」并点击打开播放器（优先正在播放 → 上次播放 `last_media_pkg` → 当前会话 → 媒体源列表）**；9 个固定媒体源、默认源下拉、启动后自动播放；内置歌词或联网歌词兜底；普通包缺 `MEDIA_CONTENT_CONTROL` 时启动一次性引导通知使用权 |
+| 默认桌面与状态栏 | 启动自动强制设为默认 HOME（`HomeGuard`：`IPackageManager.setHomeActivity` 两级反射 + `replacePreferredActivity` 兜底，设置页可关 `force_default_home`）；默认强制隐藏状态栏（`policy_control immersive.status=*` + `StatusBarManager.disable(0xC)`，`hide_status` 默认 true） |
 | 实时数据 | 高德车机标准广播、定位+网络天气、ECARX AdaptAPI 空调/360/驾驶模式写入与传感器读取、TPMS 四轮胎压；**未连接实车时数值显示「—」并标注来源，不伪造数据** |
 | 后台与自启 | 前台服务保活 + 可开关的桌面开机启动 + 语音键/方控增强 + Home 双击最近任务 + 方控仪表桥（探测/状态） |
 | 空调页 | 主/副驾温环（16.0–31.0）、风量 7 档 + 最大风量、A/C/AUTO/内循环/SYNC/前后除霜、座椅、7 种吹风模式；写入按 cardesk 口径修正风量/循环/SYNC/BLOWING |
-| 设置中心 | 双栏 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式、**壁纸**、歌词、双画中画、Dock 与导航栏、弹窗与浮层、**局域网传输（真 HTTP 文件服务）**、云端应用、在线更新、氛围灯、360 环影、启停控制、**车辆信息（车控通道 / 行驶数据 / 空调 / 驾驶模式）**、**自动热点**、**ADB 调试**、**原厂设置**、默认设置、**系统诊断**、**重启车机**、**诊断日志**、关于；未接入入口显示占位页 |
+| 设置中心 | 双栏 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式、**壁纸**、歌词、双画中画、Dock 与导航栏、弹窗与浮层、**局域网传输（真 HTTP 文件服务）**、云端应用、在线更新、氛围灯、360 环影、启停控制、**车辆信息（车控通道 / 行驶数据 / 空调 / 驾驶模式）**、**自动热点**、**ADB 调试**、**原厂设置**、**默认设置（默认桌面 + 权限自检）**、**系统诊断**、**重启车机**、**诊断日志**、关于；未接入入口显示占位页 |
 | 壁纸 | 9 张预设风景（随日夜换色调）、默认日夜壁纸、自定义静态日/夜图、视频壁纸日/夜、预设轮播（15 秒 / 30 秒 / 1 分钟 / 5 分钟）、在线壁纸库（下载 → 校验 → 设为日间 / 夜间） |
 
-通用交互：左右滑翻页（y∈[84,972] 设计带内，2 页不循环）、胶囊点击切页、浮层打开时禁用翻页、返回键「先关浮层→再回场景页→场景页不退出」、HOME 键「关浮层并回场景页」、1 秒 ticker 推进媒体进度与时钟。
+通用交互：左右滑翻页（y∈[84,984] 设计带内，2 页不循环；第二页内嵌地图区域不拦截横滑，留给高德拖地图，翻页走右侧媒体卡 / 顶部胶囊 / Dock 主页）、胶囊点击切页、浮层打开时禁用翻页、返回键「先关浮层→再回场景页→场景页不退出」、HOME 键「关浮层并回场景页」、1 秒 ticker 推进媒体进度与时钟。
 
 细节（设计坐标、命中区、状态机、平台口径、Prefs 键、最近任务接口）见 [docs/接口文档.md](docs/接口文档.md)。
 
@@ -119,24 +120,24 @@ e03-launcher/
 ├─ app/
 │  ├─ build.gradle.kts（三 buildType、平台签名配置、回落告警）
 │  └─ src/
-│     ├─ main/AndroidManifest.xml（HOME+LAUNCHER+DEFAULT、singleTask、landscape、service、4 项任务权限）
-│     ├─ system/AndroidManifest.xml（sharedUserId=android.uid.system）
+│     ├─ main/AndroidManifest.xml（HOME+LAUNCHER+DEFAULT、singleTask、landscape、service、4 项任务权限、REQUEST_IGNORE_BATTERY_OPTIMIZATIONS）
+│     ├─ system/AndroidManifest.xml（sharedUserId=android.uid.system + 状态栏/输入/网络/诊断系统权限）
 │     ├─ main/res/（strings/colors/styles/ic_launcher.xml，纯 XML 无位图）
 │     ├─ main/kotlin/com/e03/launcher/
 │     │  ├─ MainActivity.kt
-│     │  ├─ core/（Design、Palette、DeskState、PlatformProfile、Prefs、RecentTasks、
+│     │  ├─ core/（Design、Palette、DeskState、PlatformProfile、Prefs、RecentTasks、HomeGuard、SystemPolicy、
 │     │  │        Wallpapers/CustomWallpaper/VideoWallpaper/VideoSpec/VideoProbe/WallpaperCarousel、
 │     │  │        wallpaperstore/WallpaperStore、SystemOps、SystemSettingsCatalog、
 │     │  │        HotspotController、AdbBridge/AdbDebug/AdbAutoStart、log/、net/LanServer、
 │     │  │        key/、live/、media/）
 │     │  ├─ service/LauncherBackendService.kt（前台保活 + 方控/360/媒体桥）
 │     │  └─ ui/（Ui、Icons、AppIcons、CarTop、LauncherView、
-│     │          widget/BackgroundView、WallpaperRenderer、VideoFrameLuma、
+│     │          widget/BackgroundView、MapEmbed、WallpaperRenderer、VideoFrameLuma、
 │     │          shell/ShellStatusBar、PageDotsView、DockBarView、
 │     │          pages/ScenePage、NavPage、DrawerPage、RecentsPage、ClimatePage、
 │     │                LibraryPickerPage、SettingsCenter、MockMap）
 │     └─ test/java/com/e03/launcher/core/（DeskStateTest、PlatformRulesTest、RecentTasksTest、NewFeaturesTest 共 7 个测试类 40 条）
-├─ docs/（README、配置.md、接口文档.md、调研案例.md、验收对照.md、evidence/v0.1.0..v0.6.0）
+├─ docs/（README、配置.md、接口文档.md、调研案例.md、验收对照.md、evidence/v0.1.0..v0.7.0）
 ├─ README.md / CHANGELOG.md
 ```
 
@@ -151,11 +152,12 @@ e03-launcher/
 | Java / Kotlin 目标 | Java 8 / `jvmTarget = "1.8"` | `app/build.gradle.kts` |
 | JDK | 17（`org.gradle.java.home`） | `gradle.properties` |
 | Gradle / AGP / Kotlin | 8.3 / 8.1.0 / 1.8.22 | wrapper / `build.gradle.kts` |
-| 版本 | `0.6.0` / `6` | `version.properties` |
+| 版本 | `0.7.0` / `7` | `version.properties` |
 | 平台密钥 | `-PplatformKeyDir` > `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform`；缺失回落 debug 并告警 | `app/build.gradle.kts` |
 | 平台密钥文件 | `platform-key/platform.jks`（AOSP testkey，alias/password `platform`，SHA-256 `c8a2e9bc…192ab8`，公开测试密钥） | 本机文件，不入库 |
 | system 变体 | `initWith(release)` + `versionNameSuffix="-system"` + `src/system/AndroidManifest.xml` | `app/build.gradle.kts` |
 | 任务权限 | `GET_TASKS` / `REAL_GET_TASKS` / `REMOVE_TASKS` / `REORDER_TASKS` | `app/src/main/AndroidManifest.xml` |
+| system 特权权限（v0.7.0） | 新增 `CHANGE_NETWORK_STATE`、`INJECT_EVENTS`、`INTERNAL_SYSTEM_WINDOW`、`STATUS_BAR_SERVICE`、`STATUS_BAR`、`EXPAND_STATUS_BAR`、`SET_APPOP`、`READ_LOGS`、`MANAGE_USB` | `app/src/system/AndroidManifest.xml` |
 | 运行时依赖 | 无（仅 `testImplementation junit:4.13.2`） | `app/build.gradle.kts` |
 
 每一项配置的完整说明见 [docs/配置.md](docs/配置.md)。
@@ -166,11 +168,11 @@ e03-launcher/
 
 | 文档 | 内容 |
 |------|------|
-| [docs/README.md](docs/README.md) | 文档索引、证据清单（v0.1.0..v0.6.0）、已交付/未交付范围 |
+| [docs/README.md](docs/README.md) | 文档索引、证据清单（v0.1.0..v0.7.0）、已交付/未交付范围 |
 | [docs/配置.md](docs/配置.md) | 每个配置分节：SDK/Gradle/JDK、平台签名密钥（含 AOSP testkey）、构建变体与命令、平台识别与覆盖、MuMu 与 AVD 模拟器（含 AOSP default 镜像与端口占用坑）、Manifest 与权限、依赖、发版步骤 |
-| [docs/接口文档.md](docs/接口文档.md) | 分层结构、2 页 + Dock + 浮层 + 最近任务 + 设置中心的坐标与命中区、手势/按键语义、状态模型、最近任务接口（含任务快照两条转换路径）、平台接口、壁纸与系统能力接口、局域网服务、Prefs、后台服务 |
-| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论 + 60 个 GitHub 调研项目 + 历轮补充参考（图一 LynkDesk/cardesk、最近任务与平台签名、v0.5.0 壁纸/热点/ADB、v0.6.0 媒体/最近任务/LAN）+ 横向取舍 + 许可声明 |
-| [docs/验收对照.md](docs/验收对照.md) | 需求逐条对照、自动化检查、v0.6.0 真实化实测（媒体 / 最近任务 / 车辆 / 局域网）、历轮实测轨迹、debug 降级、API 29 / API 28 AVD 兼容轨迹、真机验收清单、已修复问题、已知限制 |
+| [docs/接口文档.md](docs/接口文档.md) | 分层结构、2 页 + Dock + 浮层 + 最近任务 + 设置中心的坐标与命中区、手势/按键语义、状态模型、HomeGuard / SystemPolicy / MapEmbed / RecentTasks（含任务快照转换）、平台接口、壁纸与系统能力接口、局域网服务、Prefs、后台服务 |
+| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论 + 60 个 GitHub 调研项目 + 历轮补充参考（图一 LynkDesk/cardesk、最近任务与平台签名、v0.5.0 壁纸/热点/ADB、v0.6.0 媒体/最近任务/LAN、v0.7.0 Dock/默认桌面/内嵌高德/状态栏）+ 横向取舍 + 许可声明 |
+| [docs/验收对照.md](docs/验收对照.md) | 需求逐条对照（v0.7.0 七条 + 权限）、自动化检查、v0.7.0 实测（音乐/任务/第二页/默认桌面/状态栏/Dock/权限）、历轮实测轨迹、debug 降级、API 29 / API 28 AVD 兼容轨迹、真机验收清单、已修复问题、已知限制 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 
 ---
@@ -185,8 +187,13 @@ e03-launcher/
 
 ---
 
-## 已知限制（v0.6.0 范围外）
+## 已知限制（v0.7.0 范围外）
 
+- 第二页内嵌高德（`MapEmbed`）依赖已安装高德车机版（优先真车诊断包 `com.autonavi.amapautp.yh`，其次 `com.autonavi.amapauto`，`MainMapActivity` 全名 `com.autonavi.amapauto.MainMapActivity`）与 `system` 包（uid 1000 + `INJECT_EVENTS`）：自建 `VirtualDisplay` + `TextureView` 镜像，API 32 触摸走 `InputManager.injectInputEvent` + `setDisplayId`，API 28/29 优先 `createInputForwarder`；未装高德 / 普通包建屏失败时回退原静态占位 + 「打开高德地图」按钮。高德任务被最近任务关闭/清空后，再切回导航页或收起浮层会自动重新拉起；高德自身升级若改包名或主 Activity 类名需同步 `MapEmbed`。
+- 默认桌面强制接管（`HomeGuard`，`force_default_home` 默认 true）启动时会把本桌面设为系统默认 HOME；需要还原原桌面时关闭设置页开关后执行 `cmd package set-home-activity <原桌面组件>`。普通 `debug` 包无权限时如实失败并走 `RoleManager` / 系统设置页降级。
+- 隐藏状态栏默认开启（`hide_status` 默认 true）：同时写 `policy_control immersive.status=*` 与反射 `StatusBarManager.disable(0xC)`（需 system 权限 `STATUS_BAR_SERVICE` / `WRITE_SECURE_SETTINGS`）；个别深度定制 ROM 可能对第三方应用忽略 `disable`，以实车为准。
+- Dock 高度为 96 设计像素（原 108），v0.7.0 按截图红框调整的是**底部 Dock**，顶部 `ShellStatusBar` 仍为 84。
+- 内嵌高德运行在独立虚拟屏上：触摸注入后需要 `restoreLauncherFocus` 把系统焦点抢回主屏；如果车机系统对 `setFocusedTask/setFocusedRootTask` 限制不同，焦点回收效果需实车验证。
 - 360 画面由原车 AVM/PAC 窗口显示：桌面假 360 页已删除，Dock 360 键直接调原车 360；无车控时只提示，不画模拟全景。车机挡位只通过 `CarSignalManager` 反射读取，模拟器用“模拟挡位/模拟雷达”验证策略。
 - 车辆数据（续航 / 燃料 / 总里程 / 空调 / 驾驶模式）依赖 ECARX AdaptAPI，胎压依赖 TPMS 通道；模拟器无该 SDK，**所有数值显示「—」并标注来源**，不伪造。真车接入后自动转为实测值。空调页在未连接实车时只改本地状态（页面底部如实提示）。
 - 媒体控制依赖播放器发布 `MediaSession`：模拟器自带音乐不发布会话，需安装 QQ 音乐车机版 / 网易云音乐等；无会话时卡片显示「暂无播放 / 未连接播放器」，点击打开已配置播放器。`system` 包才能用 `MediaSessionManager.getActiveSessions(null)` 读取全部会话，debug 包需手动授予通知使用权。

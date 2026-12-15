@@ -190,10 +190,29 @@ class RecentTasks(
         /** 任务快照缩略图（uni-launcher 同款隐藏 API；拿不到返回 null）。 */
         override fun thumbnail(taskId: Int): Bitmap? {
             return try {
-                val service = ActivityManager::class.java.getMethod("getService").invoke(null) ?: return null
-                val snapshot = Class.forName("android.app.IActivityManager")
-                    .getMethod("getTaskSnapshot", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                    .invoke(service, taskId, true) ?: return null
+                // Android 10+ getTaskSnapshot 在 IActivityTaskManager；Android 9 在 IActivityManager
+                val services = listOfNotNull(
+                    runCatching { Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) }.getOrNull(),
+                    runCatching { ActivityManager::class.java.getMethod("getService").invoke(null) }.getOrNull(),
+                )
+                var snapshot: Any? = null
+                for (service in services) {
+                    val method3 = service.javaClass.methods.firstOrNull {
+                        it.name == "getTaskSnapshot" && it.parameterTypes.size == 3
+                    }
+                    val method2 = service.javaClass.methods.firstOrNull {
+                        it.name == "getTaskSnapshot" && it.parameterTypes.size == 2
+                    }
+                    snapshot = runCatching {
+                        when {
+                            method3 != null -> method3.invoke(service, taskId, true, true)
+                            method2 != null -> method2.invoke(service, taskId, true)
+                            else -> null
+                        }
+                    }.getOrNull()
+                    if (snapshot != null) break
+                }
+                if (snapshot == null) return null
                 bitmapOfSnapshot(snapshot)
             } catch (t: Throwable) {
                 // 有的 ROM 没有快照或隐藏 API 被拦：退回应用图标即可，但要能在日志里看到原因

@@ -21,6 +21,7 @@ import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
+import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.InstalledApp
 import com.e03.launcher.core.InstalledApps
@@ -59,6 +60,7 @@ import com.e03.launcher.ui.shell.DockBarView
 import com.e03.launcher.ui.shell.PageDotsView
 import com.e03.launcher.ui.shell.ShellStatusBar
 import com.e03.launcher.ui.widget.BackgroundView
+import com.e03.launcher.ui.widget.MapEmbed
 import java.io.File
 import kotlin.math.abs
 
@@ -95,6 +97,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
     private lateinit var scene: ScenePage
     private lateinit var nav: NavPage
+    private lateinit var mapEmbed: MapEmbed
     private val status = ShellStatusBar(context, state)
     private val dots: PageDotsView
     private lateinit var dock: DockBarView
@@ -161,6 +164,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         addChild(scene, 0, 0, Design.W, Design.H)
         addChild(nav, 0, 0, Design.W, Design.H)
         nav.visibility = View.INVISIBLE
+        mapEmbed = MapEmbed(context).also { embed ->
+            addChild(embed, 68, 124, 1180, 804)
+            embed.visibility = View.GONE
+            embed.onFailed = { if (page == PAGE_NAV) embed.visibility = View.GONE }
+            Logx.i(LogTags.NAV_UI, "第二页高德嵌入", "available" to embed.available)
+        }
 
         status.apply {
             onSettings = { openSettings() }
@@ -206,7 +215,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             }
             onQuickSlot = { index -> onQuickSlot(index) }
         }
-        addChild(dock, 0, 972, Design.W, 108)
+        addChild(dock, 0, 984, Design.W, 96)
 
         applyDockQuickApps()
         applyWallpaper()
@@ -258,6 +267,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** Activity.onResume 调用：重新采集平台 / 默认桌面 / 签名等系统事实。 */
     fun onResume() {
+        if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
         refreshPlatform()
         WeatherBridge.refresh(context)
         applyUiPrefs()
@@ -272,6 +282,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
             mediaLaunchTried = true
             mediaBridge.applyDefaultSource(context)
             mediaBridge.launchDefaultIfNeeded(context)
+            // 普通包没有 MEDIA_CONTENT_CONTROL 时必须开通知使用权，否则读不到任何歌曲（只提示一次）
+            if (!mediaBridge.canEnumerate(context) && !prefs.flag("asked_notification_access")) {
+                prefs.setFlag("asked_notification_access", true)
+                handler.postDelayed({
+                    if (!mediaBridge.canEnumerate(context)) {
+                        toast("请开启通知使用权，桌面才能显示音乐与歌词")
+                        mediaBridge.openNotificationAccess(context)
+                    }
+                }, 1200L)
+            }
         }
     }
 
@@ -421,6 +441,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         outgoing.visibility = View.INVISIBLE
 
         page = next
+        mapEmbed.visibility = if (next == PAGE_NAV && mapEmbed.available && !mapEmbed.failed) View.VISIBLE else View.GONE
         incoming.animate().cancel()
         incoming.visibility = View.VISIBLE
         incoming.alpha = 0f
@@ -444,8 +465,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         view.animate().cancel()
         if (immediate) {
             content.removeView(view)
+            if (page == PAGE_NAV) mapEmbed.post { mapEmbed.ensureAlive() }
         } else {
-            view.animate().alpha(0f).setDuration(120L).withEndAction { content.removeView(view) }.start()
+            view.animate().alpha(0f).setDuration(120L).withEndAction {
+                content.removeView(view)
+                if (page == PAGE_NAV) mapEmbed.post { mapEmbed.ensureAlive() }
+            }.start()
         }
     }
 
@@ -726,10 +751,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (!mediaBridge.openPlayer(context)) toast("没有可用的播放器应用")
     }
 
-    /** 导航页空态：拉起高德车机版。 */
+    /** 导航页空态：拉起高德车机版（真车诊断包优先，其次模拟器/其它车型包）。 */
     private fun openMap() {
-        val pkg = "com.autonavi.amapauto"
-        val intent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+        val pm = context.packageManager
+        val intent = listOf("com.autonavi.amapautp.yh", "com.autonavi.amapauto")
+            .firstNotNullOfOrNull { pkg -> runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() }
         if (intent == null) {
             toast("未安装高德地图车机版")
             return
@@ -863,7 +889,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (scale <= 0f) return false
         val topOffset = (height - Design.H * scale) / 2f
         val yDesign = (yPx - topOffset) / scale
-        return yDesign in 84f..972f
+        return yDesign in 84f..984f
+    }
+
+    /** 第二页地图卡内嵌高德时，地图区域不拦截横滑（留给高德拖地图），翻页仍可点胶囊或从右侧滑。 */
+    private fun inEmbeddedMapArea(xPx: Float, yPx: Float): Boolean {
+        if (page != PAGE_NAV || !mapEmbed.available || mapEmbed.failed || mapEmbed.visibility != View.VISIBLE) return false
+        val sx = content.scaleX.takeIf { it > 0f } ?: 1f
+        val sy = content.scaleY.takeIf { it > 0f } ?: 1f
+        val dx = (xPx - content.translationX) / sx
+        val dy = (yPx - content.translationY) / sy
+        return dx in 48f..1268f && dy in 104f..948f
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -873,7 +909,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
-                trackingSwipe = pageBandContains(ev.y)
+                trackingSwipe = pageBandContains(ev.y) && !inEmbeddedMapArea(ev.x, ev.y)
                 swiping = false
                 return false
             }

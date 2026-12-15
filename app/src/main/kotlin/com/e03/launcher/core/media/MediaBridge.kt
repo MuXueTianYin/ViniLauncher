@@ -36,7 +36,7 @@ data class MediaSnapshot(
     val lyricPending: Boolean = false,
 )
 
-/** 标准 MediaSession + QQ/网易云车机版专用通道；无会话/无权限时由桌面回落本地模拟媒体。 */
+/** 标准 MediaSession + QQ/网易云车机版专用通道；无会话/无权限时显示空态，不再用本地模拟媒体。 */
 object MediaBridge {
     private var app: Context? = null
     private var prefs: Prefs? = null
@@ -44,6 +44,7 @@ object MediaBridge {
     private var listener: ComponentName? = null
     private var controller: MediaController? = null
     private var qqPayload: QqBridge.Payload? = null
+    private var lastPkg: String = ""
     private val main = Handler(Looper.getMainLooper())
 
     fun get(): MediaBridge = this
@@ -52,6 +53,7 @@ object MediaBridge {
         val application = context.applicationContext
         app = application
         prefs = Prefs(application)
+        lastPkg = prefs?.stringValue("last_media_pkg", "") ?: ""
         listener = ComponentName(application, MediaNotificationListener::class.java)
         manager = application.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
         QqBridge.start(application) { payload -> qqPayload = payload }
@@ -101,6 +103,7 @@ object MediaBridge {
         val artist = meta.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString().orEmpty()
         if (title.isBlank() && artist.isBlank()) return null
         val pkg = c.packageName.orEmpty()
+        rememberPackage(pkg)
         val sourceId = MediaSources.resolveSourceId(MediaSources.idForPackage(pkg), selectedId)
         val duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf { it > 0L } ?: 0L
         val state = c.playbackState
@@ -290,12 +293,22 @@ object MediaBridge {
     fun currentPackage(): String = controller?.packageName.orEmpty()
 
     /**
-     * 拉起播放器：先当前媒体源，再默认媒体源，最后退到**任意已安装**的音乐源。
+     * 拉起播放器：先正在播放 / 上次播放过的播放器包，再按当前源 / 默认源 / **任意已安装**的音乐源退底。
      * 供媒体卡空态的「打开播放器」使用（9 个来源里有哪个装了就用哪个）。
      */
     fun openPlayer(context: Context): Boolean {
         val ctx = context.applicationContext
         val p = prefs ?: Prefs(ctx).also { prefs = it }
+        // 先正在播放的会话，再最近一次真实播放过的播放器包，最后当前绑定会话（可能是空闲态）
+        val playing = controller?.takeIf { it.playbackState?.state == PlaybackState.STATE_PLAYING }?.packageName.orEmpty()
+        val packages = listOf(playing, lastPkg, currentPackage()).filter { it.isNotBlank() }.distinct()
+        for (pkg in packages) {
+            val intent = runCatching { ctx.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
+            if (runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+                Logx.d(LogTags.MEDIA, "打开播放器", "pkg" to pkg)
+                return true
+            }
+        }
         val candidates = buildList {
             add(p.musicSource)
             add(p.defaultMusicSource)
@@ -309,5 +322,20 @@ object MediaBridge {
             }
         }
         return false
+    }
+
+    private fun rememberPackage(pkg: String) {
+        if (pkg.isBlank() || pkg == lastPkg) return
+        lastPkg = pkg
+        prefs?.setStringValue("last_media_pkg", pkg)
+    }
+
+    /** 当前能否枚举媒体会话：system 包有 MEDIA_CONTENT_CONTROL，普通包需通知使用权。 */
+    fun canEnumerate(context: Context): Boolean {
+        val granted = runCatching {
+            context.checkSelfPermission("android.permission.MEDIA_CONTENT_CONTROL") ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        return granted || notificationAccessGranted(context)
     }
 }
