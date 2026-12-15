@@ -2,6 +2,26 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.4.0] - 2026-12-15
+
+对齐 cardesk 桌面功能（独立重写，不复制源码/资源）：Dock 上一首/下一首、三行真实歌词 + 联网兜底、固定 9 媒体源与 QQ 音乐车机版适配、空调吹风/MAX 与车控编码修正、360 环影策略与设置、双栏设置中心、按键增强/Home 双击/方控仪表、隐藏原车状态栏/Dock。
+
+### 新增
+
+- 媒体：`MediaSources`（9 源/包名映射）、`Lyrics`（LRC 解析/时间轴）、`OnlineLyrics`（网易→QQ→酷狗兜底）、`QqBridge`（广播取歌名/歌词、URI action=20 控制、开门）、`MediaBridge` 支持网易云定向按键、QQ 广播/URI 与来源偏好；`DeskState` 增加歌词时间轴/来源字段。
+- 界面：场景页三行歌词（当前句按行时间高亮）、导航页三行歌词、Dock 上一首/播放/下一首与真实封面。
+- 空调：`ClimateState` 温度上限 31℃、吹风模式/最大风量；`VehicleBridge` 修正风量/循环编码并增加 `BLOWING/TEMP_DUAL/SEAT_*` 写入；`ClimatePage` 增加 7 个吹风胶囊与最大风量按钮。
+- 360：`Camera360.kt`（策略/去重/模拟挡位与雷达/CarSignalManager 挡位读取）、`VehicleBridge.set360/select360View/schedule360View`、设置页 360 环影。
+- 设置：`SettingsCenter` 双栏 Canvas 设置（启动与开机、按键增强、方控仪表、媒体源、歌词、360 环影、Dock 与导航栏、默认设置、关于；其余入口占位）；`Prefs` 扩展启动/媒体/按键/系统栏/360/驾驶模式等键。
+- 按键/系统：`InputHub`、`HomeKeyRuntime`、`RecentsSuppressor`、`KeyRuntime`/`OemKeyReceiver`、`InstrumentBridge`、`SystemPolicy`；Manifest 增加 OEM 按键接收器，`system` Manifest 增加 `WRITE_SECURE_SETTINGS`/`CHANGE_COMPONENT_ENABLED_STATE`。
+
+### 验证
+
+- 单测 39 条全部通过（新增 Lyrics / Camera360Policy / SystemPolicy / MediaSources；原 30 条保持通过）。
+- 三变体 `assembleDebug/Release/System` 成功。
+- MuMu `system`（Android 12 / API 32，uid 1000）：Dock 下一首切换网易云歌曲；桌面三行歌词（含联网兜底）；模拟 QQ 广播显示 QQ音乐/测试QQ歌曲/三行歌词；媒体源下拉切换；Home 双击自测打开最近任务；按键自测记录最近按键；隐藏状态栏写入 `immersive.status=*` 并恢复 `null`；360/空调/方控仪表/默认设置/关于页正常；无 crash。
+- API 29 / API 28 AVD debug 包回归见 `docs/验收对照.md`。
+
 ## [0.3.0] - 2026-12-15
 
 接入真实系统能力：已安装应用搜索/启动、标准媒体会话读取与控制、前台服务与开机自启、高德导航广播、定位+网络天气、ECARX AdaptAPI 车控桥；不复制 cardesk 的画中画 / ActivityView / VirtualDisplay 代码。

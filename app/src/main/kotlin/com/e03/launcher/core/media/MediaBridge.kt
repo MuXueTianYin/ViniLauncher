@@ -4,13 +4,19 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
+import com.e03.launcher.core.LrcParser
+import com.e03.launcher.core.LyricTimeline
+import com.e03.launcher.core.Prefs
 
 data class MediaSnapshot(
     val title: String,
@@ -21,22 +27,33 @@ data class MediaSnapshot(
     val durationMs: Long,
     val artwork: Bitmap?,
     val pkg: String,
+    val sourceId: String = MediaSources.GENERIC_ID,
+    val lyrics: LyricTimeline? = null,
+    val lyricIndex: Int = -1,
+    val lyricWipe: Float = 0f,
+    val lyricPending: Boolean = false,
 )
 
-/** 标准 MediaSession 桥接：有通知使用权或 MEDIA_CONTENT_CONTROL 时读取真实会话并下发控制。 */
+/** 标准 MediaSession + QQ/网易云车机版专用通道；无会话/无权限时由桌面回落本地模拟媒体。 */
 object MediaBridge {
     private var app: Context? = null
+    private var prefs: Prefs? = null
     private var manager: MediaSessionManager? = null
     private var listener: ComponentName? = null
     private var controller: MediaController? = null
+    private var qqPayload: QqBridge.Payload? = null
     private val main = Handler(Looper.getMainLooper())
 
     fun get(): MediaBridge = this
 
     fun start(context: Context) {
-        app = context.applicationContext
-        listener = ComponentName(app!!, MediaNotificationListener::class.java)
-        manager = app!!.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+        val application = context.applicationContext
+        app = application
+        prefs = Prefs(application)
+        listener = ComponentName(application, MediaNotificationListener::class.java)
+        manager = application.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+        QqBridge.start(application) { payload -> qqPayload = payload }
+        if (prefs?.musicSource == "qq") QqBridge.openSendDoor(application)
         invalidate()
     }
 
@@ -50,46 +67,206 @@ object MediaBridge {
             }.getOrElse {
                 runCatching { msm.getActiveSessions(null) }.getOrDefault(emptyList())
             }
-            controller = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-                ?: sessions.firstOrNull { !it.metadata?.getText(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() }
+            val preferred = preferredPackage()
+            controller = sessions.firstOrNull { preferred != null && it.packageName == preferred && usable(it) }
+                ?: sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING && usable(it) }
+                ?: sessions.firstOrNull { usable(it) }
                 ?: sessions.firstOrNull()
         }
     }
 
+    private fun usable(c: MediaController): Boolean {
+        val meta = c.metadata ?: return false
+        return !meta.getText(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
+    }
+
+    private fun preferredPackage(): String? {
+        val ctx = app ?: return null
+        val source = MediaSources.byId(prefs?.musicSource)
+        return MediaSources.installedPackage(ctx, source)
+    }
+
     fun snapshot(): MediaSnapshot? {
-        val c = controller ?: return null
+        if (app == null) return null
+        val selectedId = prefs?.musicSource ?: MediaSources.GENERIC_ID
+        val c = controller
+        val qq = qqPayload
+        val useQq = selectedId == "qq" && qq != null
+        if (useQq && qq != null) return qqSnapshot(qq, selectedId)
+        if (c == null) return null
         val meta = c.metadata ?: return null
         val title = meta.getText(MediaMetadata.METADATA_KEY_TITLE)?.toString().orEmpty()
         val artist = meta.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString().orEmpty()
         if (title.isBlank() && artist.isBlank()) return null
-        val state = c.playbackState
         val pkg = c.packageName.orEmpty()
-        val label = app?.packageManager?.let { pm ->
-            runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
-        } ?: pkg
+        val sourceId = MediaSources.resolveSourceId(MediaSources.idForPackage(pkg), selectedId)
+        val duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf { it > 0L } ?: 0L
+        val state = c.playbackState
+        val base = state?.position?.coerceAtLeast(0L) ?: 0L
+        val elapsed = if (state?.state == PlaybackState.STATE_PLAYING) {
+            (SystemClock.uptimeMillis() - state.lastPositionUpdateTime).coerceAtLeast(0L)
+        } else 0L
+        val position = if (duration > 0L) (base + elapsed).coerceAtMost(duration) else base + elapsed
+        val embedded = embeddedLyric(meta)
+        val lyrics = LrcParser.parse(embedded) ?: OnlineLyrics.cached(title, artist)
+        val onlineAllowed = prefs?.onlineLyricEnabled != false
+        if (lyrics == null && onlineAllowed && title.isNotBlank()) {
+            OnlineLyrics.request(title, artist) { invalidate() }
+        }
+        val index = lyrics?.indexAt(position) ?: -1
         return MediaSnapshot(
             title = title,
             artist = artist,
-            source = label.ifEmpty { pkg },
+            source = MediaSources.byId(sourceId).label,
             playing = state?.state == PlaybackState.STATE_PLAYING,
-            positionMs = state?.position?.takeIf { it >= 0L } ?: 0L,
-            durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf { it > 0L } ?: 0L,
+            positionMs = position,
+            durationMs = duration,
             artwork = runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) }.getOrNull(),
             pkg = pkg,
+            sourceId = sourceId,
+            lyrics = lyrics,
+            lyricIndex = index,
+            lyricWipe = if (lyrics != null && index >= 0) lyrics.wipeFraction(position, index, duration) else 0f,
+            lyricPending = lyrics == null && onlineAllowed && OnlineLyrics.isPending(title, artist),
         )
     }
 
-    fun playPause() {
-        val c = controller ?: return
-        if (snapshot()?.playing == true) c.transportControls.pause() else c.transportControls.play()
+    private fun qqSnapshot(qq: QqBridge.Payload, selectedId: String): MediaSnapshot {
+        val lyrics = LrcParser.parse(qq.lyric) ?: OnlineLyrics.cached(qq.title, qq.artist)
+        val onlineAllowed = prefs?.onlineLyricEnabled != false
+        if (lyrics == null && onlineAllowed && qq.title.isNotBlank()) {
+            OnlineLyrics.request(qq.title, qq.artist) { invalidate() }
+        }
+        val index = lyrics?.indexAt(qq.positionMs) ?: -1
+        return MediaSnapshot(
+            title = qq.title.ifBlank { "QQ音乐" },
+            artist = qq.artist,
+            source = MediaSources.byId(MediaSources.resolveSourceId(selectedId, selectedId)).label,
+            playing = qq.playing,
+            positionMs = qq.positionMs,
+            durationMs = qq.durationMs,
+            artwork = null,
+            pkg = QqBridge.PACKAGE,
+            sourceId = "qq",
+            lyrics = lyrics,
+            lyricIndex = index,
+            lyricWipe = if (lyrics != null && index >= 0) lyrics.wipeFraction(qq.positionMs, index, qq.durationMs) else 0f,
+            lyricPending = lyrics == null && onlineAllowed && OnlineLyrics.isPending(qq.title, qq.artist),
+        )
     }
 
-    fun next() {
-        controller?.transportControls?.skipToNext()
+    private fun embeddedLyric(meta: MediaMetadata): String? {
+        val keys = arrayOf("lyric", "lyrics", "lrc", "lyric_text", "current_lyric", "caption", "subtitles", "android.media.metadata.LYRIC")
+        for (key in keys) {
+            val value = runCatching { meta.getString(key) }.getOrNull()
+                ?: runCatching { meta.getText(key)?.toString() }.getOrNull()
+            if (!value.isNullOrBlank()) return value
+        }
+        return null
     }
 
-    fun prev() {
-        controller?.transportControls?.skipToPrevious()
+    fun playPause() = transport(if (isPlaying()) "pause" else "play")
+
+    fun play() = transport("play")
+
+    fun pause() = transport("pause")
+
+    fun controlAction(action: String): Boolean {
+        when (action) {
+            "play", "pause", "next", "previous" -> transport(action)
+            else -> return false
+        }
+        return true
+    }
+
+    fun next() = transport("next")
+
+    fun prev() = transport("previous")
+
+    fun selectSource(context: Context, id: String, launch: Boolean = false) {
+        val ctx = context.applicationContext
+        prefs?.musicSource = id
+        val source = MediaSources.byId(id)
+        if (id == "qq") QqBridge.openSendDoor(ctx)
+        if (launch) {
+            MediaSources.launchIntent(ctx, source)?.let { runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        }
+        invalidate()
+    }
+
+    fun applyDefaultSource(context: Context) {
+        val ctx = context.applicationContext
+        val p = prefs ?: Prefs(ctx).also { prefs = it }
+        val id = p.defaultMusicSource
+        p.musicSource = id
+        if (id == "qq") QqBridge.openSendDoor(ctx)
+        invalidate()
+    }
+
+    fun launchDefaultIfNeeded(context: Context) {
+        val ctx = context.applicationContext
+        val p = prefs ?: Prefs(ctx).also { prefs = it }
+        if (!p.autoLaunchMediaApp) return
+        val source = MediaSources.byId(p.defaultMusicSource)
+        if (source.id == MediaSources.GENERIC_ID) return
+        val intent = MediaSources.launchIntent(ctx, source) ?: return
+        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        main.postDelayed({ transport("play") }, 1500L)
+    }
+
+    private fun isPlaying(): Boolean {
+        val qq = qqPayload
+        if ((prefs?.musicSource == "qq") && qq != null) return qq.playing
+        return controller?.playbackState?.state == PlaybackState.STATE_PLAYING
+    }
+
+    private fun transport(action: String) {
+        val ctx = app ?: return
+        val selectedId = prefs?.musicSource ?: MediaSources.GENERIC_ID
+        val c = controller
+        val qqActive = selectedId == "qq" && (QqBridge.isInstalled(ctx) || qqPayload != null)
+        if (qqActive) {
+            if (QqBridge.sendControl(ctx, action, foreground = false)) return
+            if (action == "play" && QqBridge.sendControl(ctx, action, foreground = true)) return
+        }
+        if (c == null) {
+            dispatchGlobal(action)
+            return
+        }
+        val pkg = c.packageName.orEmpty()
+        val netease = pkg == MediaSources.NETEASE_PACKAGE
+        if (netease && action != "play") {
+            val key = when (action) {
+                "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                else -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            }
+            val now = SystemClock.uptimeMillis()
+            c.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0))
+            c.dispatchMediaButtonEvent(KeyEvent(now, now + 1, KeyEvent.ACTION_UP, key, 0))
+            return
+        }
+        when (action) {
+            "play" -> c.transportControls.play()
+            "pause" -> c.transportControls.pause()
+            "next" -> c.transportControls.skipToNext()
+            "previous" -> c.transportControls.skipToPrevious()
+        }
+    }
+
+    private fun dispatchGlobal(action: String) {
+        val ctx = app ?: return
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val key = when (action) {
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> return
+        }
+        val now = SystemClock.uptimeMillis()
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(now, now + 1, KeyEvent.ACTION_UP, key, 0))
     }
 
     fun notificationAccessGranted(context: Context): Boolean {
@@ -105,5 +282,4 @@ object MediaBridge {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
     }
-
 }

@@ -1,6 +1,7 @@
 package com.e03.launcher.ui.shell
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Path
 import android.view.MotionEvent
@@ -24,7 +25,9 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     var onRecents: (() -> Unit)? = null
     var on360: (() -> Unit)? = null
     var onMediaTap: (() -> Unit)? = null
+    var onPrev: (() -> Unit)? = null
     var onPlayPause: (() -> Unit)? = null
+    var onNext: (() -> Unit)? = null
     var onPower: (() -> Unit)? = null
     var onTemp: ((Boolean, Float) -> Unit)? = null
     var onClimate: (() -> Unit)? = null
@@ -61,7 +64,9 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         Ui.fillRound(canvas, Ui.rect(556f, 85f, 752f, 88f), 1.5f, Ui.withAlpha(ink, 0x24))
         val frac = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
         if (frac > 0f) Ui.fillRound(canvas, Ui.rect(556f, 85f, 556f + 196f * frac, 88f), 1.5f, p.accentLight)
-        Icons.draw(canvas, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, 837f, cy, 34f, ink)
+        Icons.draw(canvas, Icons.Kind.PREV, 772f, cy, 22f, ink)
+        Icons.draw(canvas, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, 814f, cy, 28f, ink)
+        Icons.draw(canvas, Icons.Kind.NEXT, 856f, cy, 22f, ink)
 
         Ui.line(canvas, 882f, 22f, 882f, 86f, p.stroke, 1.5f)
 
@@ -93,8 +98,13 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         c.save()
         val clip = Path().apply { addRoundRect(r, 10f, 10f, Path.Direction.CW) }
         c.clipPath(clip)
-        Ui.fillGradientRound(c, r, 0f, 0xFFE9B37C.toInt(), 0xFFB9637F.toInt())
-        Ui.text(c, title.take(1), r.centerX(), r.centerY(), 22f, 0xF2FFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+        val artwork = state.media.artwork as? Bitmap
+        if (artwork != null) {
+            c.drawBitmap(artwork, null, r, null)
+        } else {
+            Ui.fillGradientRound(c, r, 0f, 0xFFE9B37C.toInt(), 0xFFB9637F.toInt())
+            Ui.text(c, title.take(1), r.centerX(), r.centerY(), 22f, 0xF2FFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+        }
         c.restore()
     }
 
@@ -138,7 +148,9 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
             hit(x, y, 364f, 52f, 34f) -> onRecents?.invoke()
             hit(x, y, 476f, 52f, 36f) -> on360?.invoke()
             x in 544f..762f && y in 14f..98f -> onMediaTap?.invoke()
-            hit(x, y, 837f, 52f, 34f) -> onPlayPause?.invoke()
+            hit(x, y, 772f, 52f, 24f) -> onPrev?.invoke()
+            hit(x, y, 814f, 52f, 26f) -> onPlayPause?.invoke()
+            hit(x, y, 856f, 52f, 24f) -> onNext?.invoke()
             hit(x, y, 963f, 52f, 34f) -> onPower?.invoke()
             hit(x, y, 1015f, 52f, 26f) -> onTemp?.invoke(true, -ClimateState.TEMP_STEP)
             hit(x, y, 1136f, 52f, 26f) -> onTemp?.invoke(true, ClimateState.TEMP_STEP)

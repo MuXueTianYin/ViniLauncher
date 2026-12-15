@@ -62,6 +62,21 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".core.key.OemKeyReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter android:priority="2147483647">
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_RVOICEASSIST_EVENT" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_CUSTOM_EVENT" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_RSRC_EVENT" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_RCALL_EVENT" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_RMULTIFUNCTION_EVENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

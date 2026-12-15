@@ -6,8 +6,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.key.HomeKeyRuntime
+import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.service.LauncherBackendService
 import com.e03.launcher.ui.LauncherView
@@ -64,8 +68,22 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // HOME 键再次拉起（singleTask）：关闭浮层并回到场景页
-        launcher?.onHomeIntent()
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            when (HomeKeyRuntime.onHomeIntent(Prefs(this))) {
+                HomeKeyRuntime.Action.SHOW_RECENTS -> launcher?.showRecentsFromHome()
+                else -> launcher?.onHomeIntent()
+            }
+        } else {
+            launcher?.onHomeIntent()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+            if (KeyRuntime.onKeyEvent(this, event)) return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     @Deprecated("Deprecated in Java")

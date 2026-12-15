@@ -39,6 +39,15 @@ class ClimatePage(
     private val passengerHeatRect = Ui.rect(passengerCx - 160f, 636f, passengerCx + 160f, 696f)
 
     private val chipLabels = listOf("A/C", "AUTO", "内循环", "SYNC", "前除霜", "后除霜")
+    private val blowingLabels = listOf("吹脸", "吹脚", "脸+脚", "吹窗", "脸+窗", "脚+窗", "全吹")
+    private val maxFanRect = Ui.rect(1180f, 262f, 1320f, 314f)
+    private fun blowingRect(index: Int): RectF {
+        val width = 96f
+        val gap = 10f
+        val total = 7 * width + 6 * gap
+        val left = panel.centerX() - total / 2f + index * (width + gap)
+        return Ui.rect(left, 804f, left + width, 854f)
+    }
     private val fanStartX = 792f
     private val fanBarW = 36f
     private val fanGap = 14f
@@ -106,6 +115,9 @@ class ClimatePage(
             val active = cl.power && i < cl.fan
             Ui.fillRound(canvas, bar, 9f, if (active) p.accent else p.surfaceSoft)
         }
+        val maxOn = cl.power && cl.fan >= ClimateState.FAN_MAX
+        Ui.pill(canvas, maxFanRect, if (maxOn) p.accentSoft else p.surfaceSoft, if (maxOn) p.accent else p.stroke)
+        Ui.text(canvas, "最大风量", maxFanRect.centerX(), maxFanRect.centerY(), 19f, if (maxOn) p.accentLight else if (cl.power) p.text else p.textDim, bold = maxOn, align = Ui.Align.CENTER)
 
         // 中间列：功能胶囊
         val chipRects = chipRects()
@@ -130,7 +142,24 @@ class ClimatePage(
             )
         }
 
-        Ui.text(canvas, "所有空调操作均为本地模拟，不发送任何车辆指令", panel.centerX(), 898f, 19f, p.textDim, align = Ui.Align.CENTER)
+        for (i in 0 until 7) {
+            val rect = blowingRect(i)
+            val mask = i + 1
+            val selected = cl.power && cl.blowingMask == mask
+            Ui.pill(canvas, rect, if (selected) p.accent else p.surfaceSoft, if (selected) null else p.stroke)
+            Ui.text(
+                canvas,
+                blowingLabels[i],
+                rect.centerX(),
+                rect.centerY(),
+                17f,
+                if (selected) p.accentInk else if (cl.power) p.text else p.textDim,
+                bold = selected,
+                align = Ui.Align.CENTER,
+            )
+        }
+
+        Ui.text(canvas, "空调操作会尝试写入车控通道；未连接车辆时仅更新本地模拟状态", panel.centerX(), 898f, 19f, p.textDim, align = Ui.Align.CENTER)
     }
 
     private fun drawDial(c: Canvas, cl: ClimateState, label: String, temp: Float, cx: Float, tint: Int) {
@@ -217,13 +246,23 @@ class ClimatePage(
             driverHeatRect.contains(x, y) -> state.climate = cl.cycleDriverHeat()
             driverVentRect.contains(x, y) -> state.climate = cl.cycleDriverVent()
             passengerHeatRect.contains(x, y) -> state.climate = cl.cyclePassengerHeat()
+            maxFanRect.contains(x, y) -> state.climate = cl.toggleMaxFan()
             else -> {
                 var handled = false
-                for (i in 0 until ClimateState.FAN_MAX) {
-                    if (fanHitRect(i).contains(x, y)) {
-                        state.climate = cl.setFan(i + 1)
+                for (i in 0 until 7) {
+                    if (blowingRect(i).contains(x, y)) {
+                        state.climate = cl.setBlowingMask(i + 1)
                         handled = true
                         break
+                    }
+                }
+                if (!handled) {
+                    for (i in 0 until ClimateState.FAN_MAX) {
+                        if (fanHitRect(i).contains(x, y)) {
+                            state.climate = cl.setFan(i + 1)
+                            handled = true
+                            break
+                        }
                     }
                 }
                 if (!handled) {

@@ -22,9 +22,14 @@ import com.e03.launcher.core.Platforms
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.RecentTasks
 import com.e03.launcher.core.Skin
+import com.e03.launcher.core.SystemPolicy
+import com.e03.launcher.core.key.HomeKeyRuntime
+import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.AmapNavBridge
+import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.live.WeatherBridge
+import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
@@ -32,7 +37,7 @@ import com.e03.launcher.ui.pages.NavPage
 import com.e03.launcher.ui.pages.PanoPage
 import com.e03.launcher.ui.pages.RecentsPage
 import com.e03.launcher.ui.pages.ScenePage
-import com.e03.launcher.ui.pages.SettingsPanel
+import com.e03.launcher.ui.pages.SettingsCenter
 import com.e03.launcher.ui.shell.DockBarView
 import com.e03.launcher.ui.shell.PageDotsView
 import com.e03.launcher.ui.shell.ShellStatusBar
@@ -60,6 +65,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private val recentTasks by lazy { RecentTasks(context) }
     private val mediaBridge = MediaBridge.get()
     private var installedApps: List<InstalledApp> = emptyList()
+    private var mediaLaunchTried = false
 
     private val background = BackgroundView(context)
     private val content = FrameLayout(context)
@@ -97,6 +103,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
         mediaBridge.start(context)
         WeatherBridge.start(context)
         VehicleBridge.start(context)
+        Camera360Link.start(context, prefs)
+        HomeKeyRuntime.onGoHome = { onHomeIntent() }
+        HomeKeyRuntime.onShowRecents = { showRecentsFromHome() }
+        KeyRuntime.onToggle360 = { toggleCam360() }
 
         addView(background, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(content, LayoutParams(Design.W, Design.H))
@@ -115,6 +125,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onNext = { nextTrack() }
         }
         pano = PanoPage(context, state)
+        applyUiPrefs()
         addChild(scene, 0, 0, Design.W, Design.H)
         addChild(nav, 0, 0, Design.W, Design.H)
         addChild(pano, 0, 0, Design.W, Design.H)
@@ -142,15 +153,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
             }
             onDrawer = { openDrawer() }
             onRecents = { openRecents() }
-            on360 = {
-                closeOverlay(immediate = true)
-                showPage(PAGE_PANO)
-            }
+            on360 = { toggleCam360() }
             onMediaTap = {
                 closeOverlay(immediate = true)
                 showPage(PAGE_NAV)
             }
+            onPrev = { prevTrack() }
             onPlayPause = { togglePlay() }
+            onNext = { nextTrack() }
             onPower = {
                 state.climate = state.climate.togglePower()
                 invalidateClimate()
@@ -198,6 +208,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         AmapNavBridge.start(context)
+        HomeKeyRuntime.start(context, prefs)
         handler.removeCallbacks(ticker)
         handler.postDelayed(ticker, 1000L)
     }
@@ -214,12 +225,46 @@ class LauncherView(context: Context) : FrameLayout(context) {
     fun onResume() {
         refreshPlatform()
         WeatherBridge.refresh(context)
+        applyUiPrefs()
+        applySystemPolicy()
+        if (!mediaLaunchTried) {
+            mediaLaunchTried = true
+            mediaBridge.applyDefaultSource(context)
+            mediaBridge.launchDefaultIfNeeded(context)
+        }
     }
 
     /** Activity.onNewIntent（HOME 键拉起）调用：关浮层、回场景页。 */
     fun onHomeIntent() {
         closeOverlay()
         showPage(PAGE_SCENE)
+    }
+
+    fun showRecentsFromHome() {
+        closeOverlay(immediate = true)
+        showPage(PAGE_SCENE)
+        openRecents()
+    }
+
+    private fun applyUiPrefs() {
+        scene.lyricEnabled = prefs.sceneLyricEnabled
+        scene.lyricScale = prefs.sceneLyricScalePct / 100f
+    }
+
+    private fun applySystemPolicy() {
+        SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
+    }
+
+    private fun toggleCam360() {
+        if (VehicleBridge.isReal) {
+            val on = !VehicleBridge.is360On
+            if (VehicleBridge.set360(on) && on && prefs.camera360Enabled && prefs.camera360KeyView >= 0) {
+                VehicleBridge.schedule360View(prefs.camera360KeyView, prefs.camera360DelayMs)
+            }
+        } else {
+            closeOverlay(immediate = true)
+            showPage(PAGE_PANO)
+        }
     }
 
     /** Activity.onBackPressed 或 Dock 返回键调用：先关浮层，再回场景页；已在场景页则不做任何事（不退出桌面）。 */
@@ -334,18 +379,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun openSettings() {
         if (overlay != null) return
         val (versionName, versionCode) = packageVersion
-        val panel = SettingsPanel(
+        val panel = SettingsCenter(
             context = context,
             prefs = prefs,
+            state = state,
             initialProfile = profile ?: Platforms.probe(context, prefs.platformOverride),
             versionName = versionName,
             versionCode = versionCode,
-            sourceLines = listOf(
-                "媒体：${state.mediaSource}",
-                "导航：${state.navSource}",
-                "天气：${state.weatherSource}",
-                "车辆：${state.vehicleSource}",
-            ),
             onNightChange = { dark ->
                 prefs.nightMode = dark
                 Skin.pal = Palettes.of(dark)
@@ -355,6 +395,18 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 prefs.platformOverride = value
                 refreshPlatform()
             },
+            onSourceChanged = { id ->
+                mediaBridge.selectSource(context, id, launch = false)
+                refreshAll()
+            },
+            onSessionBridgeChanged = { enabled ->
+                if (enabled) {
+                    InstrumentBridge.setEnabled(context, true) { action -> mediaBridge.controlAction(action) }
+                } else {
+                    InstrumentBridge.stop()
+                }
+            },
+            onUiPrefsChanged = { applyUiPrefs() },
             onClose = { closeOverlay() },
         )
         showOverlay(panel)
@@ -363,7 +415,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun refreshPlatform() {
         val info = Platforms.probe(context, prefs.platformOverride)
         profile = info
-        (overlay as? SettingsPanel)?.profile = info
+        (overlay as? SettingsCenter)?.profile = info
         refreshAll()
     }
 
@@ -399,7 +451,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 previous.copy(
                     playing = snapshot.playing,
                     positionMs = snapshot.positionMs,
+                    source = snapshot.source,
+                    sourceId = snapshot.sourceId,
                     artwork = snapshot.artwork,
+                    lyrics = snapshot.lyrics,
+                    lyricIndex = snapshot.lyricIndex,
+                    lyricWipe = snapshot.lyricWipe,
+                    lyricPending = snapshot.lyricPending,
                 )
             } else {
                 MediaState(
@@ -409,12 +467,27 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     source = snapshot.source,
                     real = true,
                     artwork = snapshot.artwork,
+                    sourceId = snapshot.sourceId,
+                    lyrics = snapshot.lyrics,
+                    lyricIndex = snapshot.lyricIndex,
+                    lyricWipe = snapshot.lyricWipe,
+                    lyricPending = snapshot.lyricPending,
                 )
             }
             state.mediaSource = "系统媒体会话 · ${snapshot.pkg}"
+            InstrumentBridge.update(
+                title = snapshot.title,
+                artist = snapshot.artist,
+                album = "",
+                duration = snapshot.durationMs,
+                position = snapshot.positionMs,
+                playing = snapshot.playing,
+                available = true,
+            )
         } else {
             state.tick(1000L)
             state.mediaSource = "本地模拟媒体"
+            InstrumentBridge.update("", "", "", 0L, 0L, false, false)
         }
 
         val nav = AmapNavBridge.consume()

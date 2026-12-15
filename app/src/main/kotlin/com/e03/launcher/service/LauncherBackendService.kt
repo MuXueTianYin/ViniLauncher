@@ -5,20 +5,34 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import com.e03.launcher.MainActivity
 import com.e03.launcher.R
+import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.key.HomeKeyRuntime
+import com.e03.launcher.core.live.Camera360Link
+import com.e03.launcher.core.live.VehicleBridge
+import com.e03.launcher.core.media.InstrumentBridge
+import com.e03.launcher.core.media.MediaBridge
 
-/** 桌面后台服务：前台保活；车控 / 媒体 / 天气桥接由桌面视图按需启动。 */
+/** 桌面后台服务：前台保活，同时承载方控、360 联动与原车媒体桥（Activity 不在时也保持）。 */
 class LauncherBackendService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, buildNotification())
+        val prefs = Prefs(this)
+        MediaBridge.get().start(this)
+        VehicleBridge.start(this)
+        Camera360Link.start(this, prefs)
+        HomeKeyRuntime.start(this, prefs)
+        if (prefs.startSwitchEnabled) VehicleBridge.applyDriveMode(prefs.startSwitchMode)
+        if (prefs.sessionBridgeEnabled) {
+            InstrumentBridge.setEnabled(this, true) { action -> MediaBridge.get().controlAction(action) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -26,6 +40,13 @@ class LauncherBackendService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         runCatching { startForegroundService(Intent(this, LauncherBackendService::class.java)) }
+    }
+
+    override fun onDestroy() {
+        Camera360Link.stop()
+        HomeKeyRuntime.stop(this, Prefs(this))
+        InstrumentBridge.stop()
+        super.onDestroy()
     }
 
     private fun buildNotification(): Notification {

@@ -3,7 +3,7 @@
 领克 03（E03 车机）纯 Kotlin 车机桌面：**自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）**。
 
 - 工程：`e03-launcher`（`com.e03.launcher`）
-- 版本：`0.3.0`（`versionCode 3`）
+- 版本：`0.4.0`（`versionCode 4`）
 - 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；MuMu 模拟器（Android 12 / API 32）以平台签名 `system` 包实测
 - 更新：2026-12-15
 
@@ -15,12 +15,29 @@
 | [配置.md](./配置.md) | 每一项配置分开写：应用标识/SDK、Gradle/JDK/工具链、平台签名密钥（含 AOSP testkey）、构建类型与命令、平台识别与覆盖、模拟器（MuMu 与 AVD）、Manifest 与权限、依赖策略、版本与发版步骤 |
 | [接口文档.md](./接口文档.md) | 分层结构、设计坐标与缩放、调色板、3 页 + Dock + 浮层 + 最近任务的坐标与命中区、手势/按键/HOME 语义、状态模型、RecentTasks 接口、平台接口、Prefs、权限与后台服务 |
 | [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、v0.2.0 补充参考（图一 / cardesk / 最近任务 / 平台签名）与横向结论、许可声明 |
-| [验收对照.md](./验收对照.md) | 需求逐条对照、自动化检查（30 条单测/三变体/元数据/签名）、v0.3.0 真实系统能力实测、MuMu Android 12 实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.3.0 / 0.2.0 / 0.1.0） |
+| [验收对照.md](./验收对照.md) | 需求逐条对照、自动化检查（39 条单测/三变体/元数据/签名）、v0.4.0 功能实测、v0.3.0 真实系统能力实测、MuMu Android 12 实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
 
 ## 证据目录（`docs/evidence/`）
 
-### v0.3.0（`docs/evidence/v0.3.0/`，本轮）
+### v0.4.0（`docs/evidence/v0.4.0/`，本轮）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v040.txt` | 39 条单测 / 三变体构建、MuMu 歌词/下一首/QQ 广播/媒体源/按键/Home/隐藏状态栏/360/空调验证、API 29/28 回归 |
+| `01-mumu-scene-lyrics.png` | 桌面三行真实歌词 + Dock 三键（上一首/播放/下一首） |
+| `02-mumu-qq-broadcast.png` | 模拟 QQ 音乐广播后的来源/歌名/歌手/歌词 |
+| `03-mumu-media-sources.png` | 媒体源设置页（默认源、自动播放、9 个来源状态） |
+| `04-mumu-keys.png` | 按键增强页面（启用后单击/双击/长按 + Home 键） |
+| `05-mumu-home-recents.png` | Home 双击自测打开最近任务 |
+| `06-mumu-p360.png` | 360 环影设置页（模拟挡位 R） |
+| `07-mumu-climate.png` | 空调页（吹风模式/最大风量/温环） |
+| `08-mumu-cluster.png` | 方控仪表设置页 |
+| `09-mumu-about.png` | 关于页（v0.4.0 / 平台 / 数据来源） |
+| `10-mumu-native.png` | 默认设置页（默认桌面入口） |
+| `11-api29-scene.png` | Android 10（API 29）AVD 场景页 |
+
+### v0.3.0（`docs/evidence/v0.3.0/`，上一轮）
 
 | 文件 | 内容 |
 |------|------|
@@ -71,15 +88,15 @@
 
 已交付：
 
-- **core**（纯 Kotlin 状态与平台规则，可 JVM 单测）：`Design`、`Palette`/`Skin`、`DeskState`/`MediaState`/`ClimateState`/`NavState`/`WeatherState`/`VehicleState`/`MockData`、`PlatformProfile`、`Prefs`、`RecentTasks`；Android 侧新增 `InstalledApps`、`core/media/MediaBridge`、`core/live/{AmapNavBridge,WeatherBridge,VehicleBridge}`
-- **ui**（纯 Kotlin 自定义 View / Canvas）：`Ui` 绘制辅助（玻璃卡）、`Icons`（28 个线性图标）、`AppIcons`、`CarTop`、`BackgroundView`（分层风景）、`ShellStatusBar`、`PageDotsView`（三页胶囊）、`DockBarView`（108 高通栏 + 后台管理键）、`ScenePage`、`NavPage`、`PanoPage`、`MockMap`、`DrawerPage`、`RecentsPage`、`ClimatePage`、`SettingsPanel`、`LauncherView`（3 页切换/浮层/手势/返回/HOME/ticker/最近任务）
-- **入口与后台**：`MainActivity`（定位权限申请、前台服务拉起）、`LauncherBackendService`（前台保活）、`BootReceiver`（开机自启）、`MediaNotificationListener`
+- **core**（纯 Kotlin 状态与平台规则，可 JVM 单测）：`Design`、`Palette`/`Skin`、`DeskState`/`MediaState`/`ClimateState`/`NavState`/`WeatherState`/`VehicleState`/`MockData`、`Lyrics`/`LrcParser`、`PlatformProfile`、`Prefs`、`RecentTasks`、`SystemPolicy`；Android 侧 `InstalledApps`、`core/media/{MediaSources,MediaBridge,QqBridge,OnlineLyrics,InstrumentBridge}`、`core/live/{AmapNavBridge,WeatherBridge,VehicleBridge,Camera360}`、`core/key/{InputHub,HomeKey,KeyRuntime}`
+- **ui**（纯 Kotlin 自定义 View / Canvas）：`Ui`、`Icons`、`AppIcons`、`CarTop`、`BackgroundView`、`ShellStatusBar`、`PageDotsView`、`DockBarView`（三键媒体 + 真实封面）、`ScenePage`（三行歌词）、`NavPage`、`PanoPage`、`MockMap`、`DrawerPage`、`RecentsPage`、`ClimatePage`（吹风/MAX）、`SettingsCenter`（双栏多页）、`LauncherView`
+- **入口与后台**：`MainActivity`（定位权限、KeyEvent/Home 处理）、`LauncherBackendService`（前台保活 + 方控/360/媒体桥）、`BootReceiver`（可开关开机启动）、`MediaNotificationListener`、`OemKeyReceiver`
 - **构建**：`debug` / `release` / `system`（`sharedUserId=android.uid.system`，可配置平台密钥，本机 `platform-key/platform.jks` 为 AOSP testkey）
-- **测试**：JVM 单测 30 条（DeskState 16 + PlatformRules 11 + RecentTasks 3），全部通过
-- **模拟器实测**：MuMu Android 12（`system` 包 uid 1000）全功能含最近任务真实流程；MuMu debug、API 29、API 28（后两者 debug 包）兼容与降级
+- **测试**：JVM 单测 39 条（DeskState 16 + PlatformRules 11 + RecentTasks 3 + 新增 9），全部通过
+- **模拟器实测**：MuMu Android 12（`system` 包 uid 1000）真实媒体/歌词/QQ 广播/媒体源/按键/Home 双击/隐藏状态栏/360/空调/设置中心；API 29、API 28 debug 包回归
 - **文档与工具**：本目录全部文档 + `tools/install_device.sh`
 
-未交付（v0.3.0 范围外，详见 `验收对照.md` §8）：
+未交付（v0.4.0 范围外，详见 `验收对照.md` §8）：
 
 - 360 四路画面仍为本地模拟；车控只读取 AdaptAPI 实际提供的续航/油量/里程并下发空调写入，其余字段与探测失败时仍为模拟数据
 - 真实媒体控制需通知使用权或 `MEDIA_CONTENT_CONTROL`；无会话时回落模拟媒体；高德导航广播与定位天气在模拟器无数据源时回落模拟值

@@ -120,19 +120,38 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         Ui.text(c, Ui.fitText(t.artist, 24f, 352f), 1496f, 290f, 24f, p.textDim)
         Ui.text(c, if (m.real) "系统媒体会话 · 已连接" else "模拟媒体 · 第 ${m.index + 1}/${m.tracks.size} 首", 1496f, 332f, 18f, p.textDim)
 
-        // 歌词两行（主行逐字高亮）
+        // 歌词（真实时间轴：上句 / 当前句 / 下句；无歌词时显示占位）
         val midX = mediaCard.centerX()
-        Ui.text(c, Ui.fitText(t.prevLine, 26f, 500f), midX, 452f, 26f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
+        val timeline = m.lyrics
+        val idx = m.lyricIndex
+        var prevText = t.prevLine
+        var mainText = t.mainLine
+        var nextText = ""
+        var fraction = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
+        if (timeline != null && idx >= 0) {
+            prevText = timeline.prev(idx)
+            mainText = timeline.current(idx)
+            nextText = timeline.next(idx)
+            fraction = m.lyricWipe
+        } else if (m.real) {
+            prevText = ""
+            mainText = if (m.lyricPending) "歌词加载中…" else "暂无歌词"
+            nextText = ""
+            fraction = 0f
+        }
+        Ui.text(c, Ui.fitText(prevText, 26f, 500f), midX, 436f, 26f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
         val mainSize = 38f
-        val mainText = Ui.fitText(t.mainLine, mainSize, 500f, bold = true)
-        val fullW = Ui.textWidth(mainText, mainSize, bold = true)
-        Ui.text(c, mainText, midX, 520f, mainSize, p.text, bold = true, align = Ui.Align.CENTER)
-        val fraction = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
-        if (fraction > 0f && t.mainLine.isNotEmpty()) {
+        val shownMain = Ui.fitText(mainText, mainSize, 500f, bold = true)
+        val fullW = Ui.textWidth(shownMain, mainSize, bold = true)
+        Ui.text(c, shownMain, midX, 514f, mainSize, if (mainText == "暂无歌词" || mainText == "歌词加载中…") p.textDim else p.text, bold = mainText != "暂无歌词" && mainText != "歌词加载中…", align = Ui.Align.CENTER)
+        if (fraction > 0f && mainText.isNotEmpty()) {
             c.save()
-            c.clipRect(midX - fullW / 2f, 490f, midX - fullW / 2f + fullW * fraction, 552f)
-            Ui.text(c, mainText, midX, 520f, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            c.clipRect(midX - fullW / 2f, 484f, midX - fullW / 2f + fullW * fraction, 546f)
+            Ui.text(c, shownMain, midX, 514f, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
             c.restore()
+        }
+        if (nextText.isNotEmpty()) {
+            Ui.text(c, Ui.fitText(nextText, 26f, 500f), midX, 576f, 26f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
         }
 
         // 进度条

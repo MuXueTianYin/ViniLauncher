@@ -1,0 +1,107 @@
+e03-launcher v0.4.0 verification
+================================
+
+Build / tests
+-------------
+$ ./gradlew :app:testDebugUnitTest --offline
+BUILD SUCCESSFUL (39 tests: DeskState 16 + PlatformRules 11 + RecentTasks 3 + Lyrics 2 + Camera360Policy 4 + SystemPolicy 2 + MediaSources 1)
+
+$ ./gradlew :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL
+
+Version metadata
+----------------
+versionCode=4
+versionName=0.4.0
+system versionName=0.4.0-system
+
+MuMu Android 12 / API 32 (127.0.0.1:16384, system APK)
+------------------------------------------------------
+$ adb -s 127.0.0.1:16384 install -r app/build/outputs/apk/system/app-system.apk
+Success
+$ adb -s 127.0.0.1:16384 shell "dumpsys package com.e03.launcher | grep -E 'versionName=|userId=|REAL_GET_TASKS|WRITE_SECURE_SETTINGS'"
+versionName=0.4.0-system
+userId=1000
+REAL_GET_TASKS: granted=true
+WRITE_SECURE_SETTINGS: granted=true
+
+Default launcher unchanged:
+  com.lynkdesk/.launcher.MainActivity (isDefault=true)
+
+Media / lyrics:
+  - Dock minimedia shows real cover + previous / play-pause / next.
+  - Tap next:
+      before: description=句号, state=PlaybackState state=2 (or 3 depending timing)
+      after : description=静音恋人 (两颗缠绕的心), state=PlaybackState state=3
+  - Scene page shows 3-line real lyrics; NetEase lyric fetched via online fallback:
+      作词 : ... / 作词 : ... etc. visible in 01-mumu-scene-lyrics.png.
+
+QQ music adaptation (synthetic broadcast while desktop running):
+  $ adb shell am broadcast -a com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD \
+      --es com.tencent.qqmusiccar.EXTRA_COMMAND_DATA '<json>'
+  Scene page then shows: source 网易云? -> after selecting default source QQ:
+    source = QQ音乐
+    title  = 测试QQ歌曲
+    artist = 测试歌手
+    lyrics = 第一句测试 / 第二句测试 ...
+  Evidence: 02-mumu-qq-broadcast.png.
+
+Media sources:
+  - Settings -> 媒体源 shows default source dropdown, auto-play switch, 9 fixed sources
+    (QQ音乐/网易云音乐/酷狗音乐/酷我音乐/汽水音乐/多媒体/通用音乐/蓝牙音乐/USB音乐).
+  - Selecting 网易云音乐 shows 已安装/当前; selecting QQ shows 当前 even when not installed.
+  Evidence: 03-mumu-media-sources.png.
+
+Keys / Home:
+  - Settings -> 按键增强 enabled: single/double/long rows, target drive mode row when action is drive mode,
+    recent key row, self-test, Home section.
+  - Click self-test 单击 updates 最近按键 to "单击 #200231 · selftest · 放行/已处理".
+  - Click Home 双击 self-test opens Recents overlay (最近任务 3 个 + memory + 清空).
+  Evidence: 04-mumu-keys.png, 05-mumu-home-recents.png.
+
+360:
+  - Settings -> 360 环影: master switch, delay, key/reverse/R->D/D view counters, N/P close, radar trigger,
+    simulated gear P/R/N/D and simulated radar. Selecting R works; with reverse view = -1 360 switch stays
+    closed per Camera360Policy rule; policy unit tests pass.
+  Evidence: 06-mumu-p360.png.
+
+Climate:
+  - Settings -> climate hidden on MuMu: 31C max, 7 blowing modes, max fan button, 6 functional chips,
+    seat heat/vent. Evidence: 07-mumu-climate.png.
+  - VehicleBridge writes corrected fan raw (FAN_SPEED+level), circulation (CIRCULATION=CIRC_INNER/CIRC_OUTSIDE),
+    BLOWING, TEMP_DUAL, defrost, seats when AdaptAPI function handle exists.
+
+Settings center pages:
+  - 方控仪表: toggle + status (未启用 / 不可用), evidence 08-mumu-cluster.png.
+  - 默认设置: current default home status + 打开系统默认桌面 / 打开系统设置 buttons, evidence 10-mumu-native.png.
+  - 关于: v0.4.0-system(4), platform, system uid, media authorization, source lines, evidence 09-mumu-about.png.
+
+Hide system bar / original dock:
+  - Settings -> Dock 与导航栏: 隐藏原车状态栏 ON:
+      $ adb shell settings get global policy_control
+      immersive.status=*
+  - Toggle OFF:
+      policy_control = null
+  - Page shows permission 可用 on system APK; debug shows unavailable.
+
+Crash check:
+  $ adb -s 127.0.0.1:16384 logcat -b crash -d
+  (empty)
+
+Android 10 / API 29 AVD (emulator-5554, debug APK)
+--------------------------------------------------
+sdk=29
+Installed app-debug.apk, granted ACCESS_COARSE_LOCATION, started MainActivity;
+scene rendered, logcat crash empty. Evidence: 11-api29-scene.png.
+
+Android 9 / API 28 AVD (emulator-5556, debug APK)
+--------------------------------------------------
+sdk=28
+Installed app-debug.apk, granted ACCESS_COARSE_LOCATION, started MainActivity;
+scene rendered, logcat crash empty. Evidence: 12-api28-scene.png.
+
+Known emulator degradations
+---------------------------
+- No AUTONAVI broadcast / no ECARX AdaptAPI / no MediaCenter SDK / no ecarx.recents package:
+  navigation, vehicle writes, instrument bridge and original recents suppression stay in fallback/simulated state.
+- Google APIs AVDs cannot install platform-signed system APK; debug APKs used for API 28/29.

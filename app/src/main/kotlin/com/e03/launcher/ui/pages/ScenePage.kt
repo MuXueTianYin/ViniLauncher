@@ -28,6 +28,8 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     var onPlayPause: (() -> Unit)? = null
     var onClimateChanged: (() -> Unit)? = null
     var onQuickApp: ((AppItem) -> Unit)? = null
+    var lyricEnabled = true
+    var lyricScale = 1f
 
     private val quickRect = Ui.rect(48f, 804f, 422f, 948f)
     private val musicRect = Ui.rect(438f, 804f, 830f, 948f)
@@ -66,6 +68,39 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         Ui.text(c, timeFormat.format(now), 960f, 224f, 122f, p.text, bold = true, align = Ui.Align.CENTER)
 
         val m = state.media
+        val timeline = m.lyrics
+        if (timeline != null) {
+            if (!lyricEnabled) return
+            val idx = m.lyricIndex
+            if (idx < 0) {
+                Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 500f, 28f, p.textDim, align = Ui.Align.CENTER)
+                return
+            }
+            val scale = lyricScale.coerceIn(0.7f, 1.4f)
+            val neighborColor = Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99)
+            val prev = Ui.fitText(timeline.prev(idx), 30f * scale, 1200f)
+            val current = Ui.fitText(timeline.current(idx), 42f * scale, 1300f, bold = true)
+            val next = Ui.fitText(timeline.next(idx), 30f * scale, 1200f)
+            Ui.text(c, prev, 960f, 420f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
+            val size = 42f * scale
+            val fullW = Ui.textWidth(current, size, bold = true)
+            val left = 960f - fullW / 2f
+            Ui.text(c, current, 960f, 504f, size, p.text, bold = true, align = Ui.Align.CENTER)
+            if (m.lyricWipe > 0f) {
+                c.save()
+                c.clipRect(left, 470f, left + fullW * m.lyricWipe, 540f)
+                Ui.text(c, current, 960f, 504f, size, p.accentLight, bold = true, align = Ui.Align.CENTER)
+                c.restore()
+            }
+            Ui.text(c, next, 960f, 588f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
+            return
+        }
+        if (m.real) {
+            if (lyricEnabled) {
+                Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 500f, 28f, p.textDim, align = Ui.Align.CENTER)
+            }
+            return
+        }
         val track = m.track
         if (track.mainLine.isEmpty()) return
         Ui.text(c, track.prevLine, 960f, 440f, 30f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)

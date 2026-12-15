@@ -19,6 +19,11 @@ data class MediaState(
     val source: String = "网易云音乐",
     val real: Boolean = false,
     var artwork: Any? = null,
+    var sourceId: String = "generic",
+    var lyrics: LyricTimeline? = null,
+    var lyricIndex: Int = -1,
+    var lyricWipe: Float = 0f,
+    var lyricPending: Boolean = false,
 ) {
     val track: MediaTrack get() = tracks[index.coerceIn(0, tracks.lastIndex)]
 
@@ -82,6 +87,8 @@ data class ClimateState(
     val driverHeat: Int = 0,
     val passengerHeat: Int = 0,
     val driverVent: Int = 0,
+    val blowingMask: Int = 3,
+    val fanAuto: Boolean = false,
 ) {
     fun adjustTemp(driver: Boolean, delta: Float): ClimateState {
         if (!power) return this
@@ -93,7 +100,16 @@ data class ClimateState(
         else copy(passengerTemp = clampTemp(passengerTemp + delta))
     }
 
-    fun setFan(level: Int): ClimateState = if (!power) this else copy(fan = level.coerceIn(FAN_MIN, FAN_MAX))
+    fun setFan(level: Int): ClimateState = if (!power) this else copy(fan = level.coerceIn(FAN_MIN, FAN_MAX), fanAuto = false)
+
+    fun setBlowingMask(mask: Int): ClimateState =
+        if (!power || mask <= 0) this else copy(blowingMask = mask.coerceIn(1, 7))
+
+    fun toggleMaxFan(): ClimateState {
+        if (!power) return this
+        val target = if (fan >= FAN_MAX) FAN_DEFAULT else FAN_MAX
+        return copy(fan = target, fanAuto = false)
+    }
 
     fun togglePower(): ClimateState = copy(power = !power)
 
@@ -133,7 +149,7 @@ data class ClimateState(
 
     companion object {
         const val TEMP_MIN = 16f
-        const val TEMP_MAX = 30f
+        const val TEMP_MAX = 31f
         const val TEMP_STEP = 0.5f
         const val FAN_MIN = 1
         const val FAN_MAX = 7
