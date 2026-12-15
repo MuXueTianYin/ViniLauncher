@@ -522,11 +522,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 }
             },
             onUiPrefsChanged = { applyUiPrefs() },
-            onWallpaperChanged = { applyWallpaper(); refreshAll() },
-            onCardsChanged = {
-                cardLayout = cardStore.load() ?: CardLayout.DEFAULT
-                scene.setCardLayout(cardLayout)
-                applyCardStyle()
+            onWallpaperChanged = {
+                videoFailedFor = null
+                applyWallpaper()
                 refreshAll()
             },
             onPickImage = { night -> (context as? MainActivity)?.startWallpaperImport(night) },

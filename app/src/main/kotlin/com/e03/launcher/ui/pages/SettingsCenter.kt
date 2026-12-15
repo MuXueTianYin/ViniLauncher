@@ -8,19 +8,39 @@ import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Toast
+import com.e03.launcher.core.AdbBridge
+import com.e03.launcher.core.AdbController
+import com.e03.launcher.core.AdbDiagnostics
+import com.e03.launcher.core.AdbOutcome
+import com.e03.launcher.core.AdbState
+import com.e03.launcher.core.AdbSupport
+import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.PlatformInfo
 import com.e03.launcher.core.PlatformRules
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.Skin
+import com.e03.launcher.core.SystemOps
 import com.e03.launcher.core.SystemPolicy
+import com.e03.launcher.core.SystemSettingsCatalog
+import com.e03.launcher.core.VideoSpec
+import com.e03.launcher.core.VideoWallpaper
+import com.e03.launcher.core.WallpaperCarousel
+import com.e03.launcher.core.Wallpapers
 import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.RecentsSuppressor
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
+import com.e03.launcher.core.log.Diagnostics
+import com.e03.launcher.core.log.LogLevel
+import com.e03.launcher.core.log.LogTools
+import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
+import com.e03.launcher.core.wallpaperstore.OnlineWallpaperEntry
+import com.e03.launcher.core.wallpaperstore.WallpaperStore
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
 import java.util.Locale
@@ -39,6 +59,10 @@ class SettingsCenter(
     private val onSourceChanged: (String) -> Unit,
     private val onSessionBridgeChanged: (Boolean) -> Unit,
     private val onUiPrefsChanged: () -> Unit,
+    private val onWallpaperChanged: () -> Unit,
+    private val onPickImage: (Boolean) -> Unit,
+    private val onPickVideo: (Boolean) -> Unit,
+    private val onReprobe: () -> Unit,
     private val onClose: () -> Unit,
 ) : View(context) {
     var profile: PlatformInfo = initialProfile
@@ -52,7 +76,17 @@ class SettingsCenter(
     private val closeRect = Ui.rect(1816f, 86f, 1868f, 138f)
     private val hits = ArrayList<Hit>()
     private val pickerHits = ArrayList<Hit>()
+    private val onlineHits = ArrayList<Hit>()
     private var pickerOpen = false
+    private var onlineOpen = false
+    private var onlineBusy = false
+    private var onlineNote = ""
+    private var onlineItems: List<OnlineWallpaperEntry> = emptyList()
+    private var restartArmed = false
+    private var adbLast = ""
+    private var adbState: AdbState? = null
+    private var adbSupport: AdbSupport? = null
+    private var caps: List<Pair<SystemOps.Capability, Boolean>>? = null
     private var selectedKey = "boot"
     private var downX = 0f
     private var downY = 0f
@@ -103,6 +137,7 @@ class SettingsCenter(
         val p = Skin.pal
         hits.clear()
         pickerHits.clear()
+        onlineHits.clear()
         navHits.clear()
         canvas.drawRect(0f, 64f, 1920f, 1080f, bgPaint(p.scrim))
         Ui.card(canvas, leftPanel, 28f, strong = true)
@@ -112,6 +147,7 @@ class SettingsCenter(
         drawPage(canvas)
         drawClose(canvas)
         if (pickerOpen) drawSourcePicker(canvas)
+        if (onlineOpen) drawOnlineWallpapers(canvas)
     }
 
     private fun bgPaint(color: Int) = android.graphics.Paint().apply {
@@ -159,6 +195,13 @@ class SettingsCenter(
             "native" -> drawNative(c)
             "about" -> drawAbout(c)
             "daynight" -> drawDayNight(c)
+            "wallpaper" -> drawWallpaper(c)
+            "oemsettings" -> drawOemSettings(c)
+            "diagnostics" -> drawDiagnostics(c)
+            "restart" -> drawRestart(c)
+            "logs" -> drawLogs(c)
+            "hotspot" -> drawHotspot(c)
+            "adb" -> drawAdb(c)
             else -> drawPlaceholder(c)
         }
     }
@@ -541,6 +584,499 @@ class SettingsCenter(
         }
     }
 
+    // ---------------------------------------------------------------- 壁纸
+
+    private fun drawWallpaper(c: Canvas) {
+        val p = Skin.pal
+        val hasDayCustom = CustomWallpaper.hasDay(context)
+        val hasNightCustom = CustomWallpaper.hasNight(context)
+        val hasCustom = hasDayCustom || hasNightCustom
+        val hasDayVideo = VideoWallpaper.hasDay(context)
+        val hasNightVideo = VideoWallpaper.hasNight(context)
+        val hasVideo = hasDayVideo || hasNightVideo
+        val usingVideo = prefs.videoWallpaperEnabled && hasVideo
+        val usingCustom = !usingVideo && prefs.wallpaperCustom && hasCustom
+        val usingDefault = !usingVideo && !usingCustom && prefs.wallpaperDefaultDayNight
+        val spec = Wallpapers.spec(prefs.wallpaper)
+
+        section(c, "当前壁纸", 170f)
+        valueRow(c, 212f, "当前生效", when {
+            usingVideo -> "动态视频壁纸" + when {
+                hasDayVideo && hasNightVideo -> "（日夜双片）"
+                hasNightVideo -> "（夜间版）"
+                else -> "（日间版）"
+            }
+            usingCustom -> "自定义静态壁纸（" + when {
+                hasDayCustom && hasNightCustom -> "日夜双图"
+                hasNightCustom -> "夜间图"
+                else -> "日间图"
+            } + "）"
+            usingDefault -> "默认日夜壁纸 · ${spec.name}"
+            else -> "${spec.name} · ${spec.desc}"
+        })
+        switchRow(c, 258f, "默认日夜壁纸（随日夜模式自动切换）", prefs.wallpaperDefaultDayNight) { on ->
+            prefs.wallpaperDefaultDayNight = on
+            if (on) usePresetWallpaper(keepDefaultDayNight = true)
+            onWallpaperChanged()
+            invalidate()
+        }
+
+        section(c, "预设风景（9 张）", 306f)
+        chipRow(
+            c,
+            350f,
+            "点选切换",
+            Wallpapers.NAMES,
+            if (usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
+        ) { idx ->
+            prefs.wallpaper = idx
+            usePresetWallpaper(keepDefaultDayNight = false)
+            onWallpaperChanged()
+            invalidate()
+        }
+
+        section(c, "自定义静态壁纸", 402f)
+        if (hasCustom && !usingCustom && !usingVideo) {
+            button(c, 1636f, 374f, "使用自定义壁纸", 220f) {
+                prefs.wallpaperCustom = true
+                prefs.wallpaperDefaultDayNight = false
+                prefs.videoWallpaperEnabled = false
+                prefs.videoWallpaper = false
+                onWallpaperChanged()
+                invalidate()
+            }
+        }
+        actionRow(c, 446f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
+            add("导入" to { onPickImage(false) })
+            if (hasDayCustom) {
+                add("删除" to {
+                    CustomWallpaper.resetDay(context)
+                    if (!CustomWallpaper.has(context)) prefs.wallpaperCustom = false
+                    onWallpaperChanged()
+                    invalidate()
+                })
+            }
+        })
+        actionRow(c, 492f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
+            add("导入" to { onPickImage(true) })
+            if (hasNightCustom) {
+                add("删除" to {
+                    CustomWallpaper.resetNight(context)
+                    if (!CustomWallpaper.has(context)) prefs.wallpaperCustom = false
+                    onWallpaperChanged()
+                    invalidate()
+                })
+            }
+        })
+
+        section(c, "动态视频壁纸", 544f)
+        switchRow(c, 586f, "启用视频壁纸", usingVideo) { on ->
+            if (on && !hasVideo) {
+                toast("请先导入视频壁纸")
+                return@switchRow
+            }
+            prefs.videoWallpaperEnabled = on
+            prefs.videoWallpaper = on
+            if (on) {
+                prefs.wallpaperCustom = false
+                prefs.wallpaperDefaultDayNight = false
+            }
+            onWallpaperChanged()
+            invalidate()
+        }
+        actionRow(
+            c,
+            632f,
+            "日间视频",
+            if (hasDayVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.sizeBytes(context))}" else "未导入",
+            buildList {
+                add("导入" to { onPickVideo(false) })
+                if (hasDayVideo) {
+                    add("删除" to {
+                        VideoWallpaper.delete(context)
+                        if (!VideoWallpaper.has(context)) {
+                            prefs.videoWallpaperEnabled = false
+                            prefs.videoWallpaper = false
+                        }
+                        onWallpaperChanged()
+                        invalidate()
+                    })
+                }
+            },
+        )
+        actionRow(
+            c,
+            678f,
+            "夜间视频",
+            if (hasNightVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
+            buildList {
+                add("导入" to { onPickVideo(true) })
+                if (hasNightVideo) {
+                    add("删除" to {
+                        VideoWallpaper.deleteNight(context)
+                        if (!VideoWallpaper.has(context)) {
+                            prefs.videoWallpaperEnabled = false
+                            prefs.videoWallpaper = false
+                        }
+                        onWallpaperChanged()
+                        invalidate()
+                    })
+                }
+            },
+        )
+
+        section(c, "壁纸轮播", 730f)
+        switchRow(c, 772f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
+            prefs.wallpaperCarousel = it
+            invalidate()
+        }
+        chipRow(
+            c,
+            818f,
+            "轮播间隔",
+            WallpaperCarousel.INTERVAL_SECONDS.map { if (it >= 60) "${it / 60} 分钟" else "$it 秒" },
+            WallpaperCarousel.INTERVAL_SECONDS.indexOf(prefs.wallpaperCarouselIntervalSec),
+        ) { idx ->
+            prefs.wallpaperCarouselIntervalSec = WallpaperCarousel.INTERVAL_SECONDS[idx]
+            invalidate()
+        }
+
+        section(c, "在线壁纸", 870f)
+        button(c, 460f, 894f, "浏览在线壁纸", 220f) { openOnlineWallpapers() }
+        Ui.text(c, "从在线壁纸库下载并设为日间 / 夜间壁纸（静态图或动态视频）。", 700f, 918f, 18f, p.textDim)
+    }
+
+    /** 切回预设风景壁纸：关掉自定义静态与视频壁纸（[keepDefaultDayNight] 时保留「默认日夜壁纸」标记）。 */
+    private fun usePresetWallpaper(keepDefaultDayNight: Boolean) {
+        prefs.wallpaperCustom = false
+        prefs.videoWallpaperEnabled = false
+        prefs.videoWallpaper = false
+        prefs.wallpaperDefaultDayNight = keepDefaultDayNight
+    }
+
+    private fun openOnlineWallpapers() {
+        onlineOpen = true
+        onlineBusy = false
+        onlineItems = emptyList()
+        onlineNote = "正在拉取在线壁纸清单…"
+        invalidate()
+        Thread({
+            val result = WallpaperStore.fetchIndex(context.applicationContext)
+            post {
+                when (result) {
+                    is WallpaperStore.FetchResult.Ok -> {
+                        onlineItems = result.index.items
+                        onlineNote = if (onlineItems.isEmpty()) {
+                            "在线壁纸库暂无内容"
+                        } else {
+                            "共 ${onlineItems.size} 项 · 点「日间 / 夜间」下载并应用"
+                        }
+                    }
+                    is WallpaperStore.FetchResult.Failed -> onlineNote = "清单拉取失败：${result.reason}"
+                }
+                invalidate()
+            }
+        }, "online-wallpaper-index").apply { isDaemon = true }.start()
+    }
+
+    private fun applyOnlineWallpaper(entry: OnlineWallpaperEntry, night: Boolean) {
+        if (onlineBusy) return
+        onlineBusy = true
+        onlineNote = "正在下载「${entry.name}」…"
+        invalidate()
+        Thread({
+            val app = context.applicationContext
+            val file = WallpaperStore.download(app, entry)
+            val result = if (file == null) {
+                WallpaperStore.ApplyResult.Failed("下载失败（网络异常或校验不通过）")
+            } else {
+                WallpaperStore.applyDownloaded(app, entry, file, asNightVideo = night)
+            }
+            post {
+                onlineBusy = false
+                val slot = if (night) "夜间" else "日间"
+                when (result) {
+                    is WallpaperStore.ApplyResult.StaticApplied -> {
+                        prefs.wallpaperDefaultDayNight = false
+                        prefs.wallpaperCustom = true
+                        prefs.videoWallpaperEnabled = false
+                        prefs.videoWallpaper = false
+                        onlineNote = "已设为${slot}静态壁纸"
+                        onWallpaperChanged()
+                    }
+                    is WallpaperStore.ApplyResult.VideoApplied -> {
+                        prefs.videoWallpaperEnabled = true
+                        prefs.videoWallpaper = true
+                        prefs.wallpaperCustom = false
+                        prefs.wallpaperDefaultDayNight = false
+                        onlineNote = "已设为${slot}动态壁纸" + (result.warning?.let { "（$it）" } ?: "")
+                        onWallpaperChanged()
+                    }
+                    is WallpaperStore.ApplyResult.Failed -> onlineNote = "失败：${result.reason}"
+                }
+                invalidate()
+            }
+        }, "online-wallpaper-apply").apply { isDaemon = true }.start()
+    }
+
+    private fun drawOnlineWallpapers(c: Canvas) {
+        val p = Skin.pal
+        val panel = Ui.rect(520f, 120f, 1860f, 900f)
+        Ui.card(c, panel, 24f, strong = true)
+        Ui.text(c, "在线壁纸", panel.left + 28f, 160f, 26f, p.text, bold = true)
+        Ui.text(c, Ui.fitText(onlineNote, 18f, 900f), panel.right - 28f, 160f, 18f, p.textDim, align = Ui.Align.RIGHT)
+        val shown = onlineItems.take(13)
+        shown.forEachIndexed { i, entry ->
+            val y = 216f + i * 50f
+            val row = Ui.rect(panel.left + 16f, y - 23f, panel.right - 16f, y + 23f)
+            if (i % 2 == 0) Ui.fillRound(c, row, 14f, p.surfaceSoft)
+            Ui.text(c, Ui.fitText(entry.name, 20f, 600f), panel.left + 40f, y, 20f, p.text)
+            Ui.text(c, "${entry.kind.label} · ${VideoSpec.formatBytes(entry.size)}", panel.left + 680f, y, 17f, p.textDim)
+            val nightRect = Ui.rect(panel.right - 160f, y - 19f, panel.right - 40f, y + 19f)
+            val dayRect = Ui.rect(nightRect.left - 132f, y - 19f, nightRect.left - 12f, y + 19f)
+            for ((rect, label, night) in listOf(
+                Triple(dayRect, "日间", false),
+                Triple(nightRect, "夜间", true),
+            )) {
+                Ui.pill(c, rect, p.accentSoft, p.accent)
+                Ui.text(c, label, rect.centerX(), rect.centerY(), 17f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+                onlineHits.add(Hit(rect) { applyOnlineWallpaper(entry, night) })
+            }
+        }
+        if (onlineItems.size > shown.size) {
+            Ui.text(c, "仅显示前 ${shown.size} 项，共 ${onlineItems.size} 项", panel.left + 40f, 868f, 16f, p.textFaint)
+        }
+    }
+
+    // ---------------------------------------------------------------- 原厂设置
+
+    private fun drawOemSettings(c: Canvas) {
+        val p = Skin.pal
+        SystemSettingsCatalog.warmAsync(context)
+        val entries = SystemSettingsCatalog.entries()
+        button(c, 1420f, 92f, "重新扫描", 160f) {
+            SystemSettingsCatalog.invalidate()
+            SystemSettingsCatalog.warmAsync(context)
+            toast("正在重新扫描原厂设置入口…")
+            postDelayed({ invalidate() }, 800L)
+        }
+        button(c, 1596f, 92f, "系统设置", 200f) { openSystemSettings() }
+        section(c, "原厂设置入口", 178f)
+        if (entries.isEmpty()) {
+            val warmed = SystemSettingsCatalog.isWarmed()
+            Ui.text(
+                c,
+                if (warmed) "这台车机没有解析到原厂设置入口（原厂设置包可能未安装或被禁用）" else "正在扫描原厂设置入口…",
+                460f,
+                222f,
+                20f,
+                p.textDim,
+            )
+            if (!warmed) postDelayed({ invalidate() }, 600L)
+            return
+        }
+        val shown = entries.take(38)
+        shown.forEachIndexed { i, entry ->
+            val left = 460f + (i % 2) * 700f
+            val y = 222f + (i / 2) * 42f
+            Ui.text(c, Ui.fitText(entry.label, 20f, 400f), left, y, 20f, p.text)
+            Ui.text(c, Ui.fitText(entry.source, 15f, 220f), left + 660f, y, 15f, p.textDim, align = Ui.Align.RIGHT)
+            hit(Ui.rect(left - 12f, y - 20f, left + 672f, y + 20f)) {
+                if (!SystemSettingsCatalog.open(context, entry)) toast("打不开：${entry.label}")
+            }
+        }
+        if (entries.size > shown.size) {
+            Ui.text(c, "仅显示前 ${shown.size} 项，共 ${entries.size} 项", 460f, 1024f, 16f, p.textFaint)
+        }
+    }
+
+    // ---------------------------------------------------------------- 系统诊断
+
+    private fun drawDiagnostics(c: Canvas) {
+        val p = Skin.pal
+        val info = profile
+        section(c, "设备与平台", 170f)
+        valueRow(c, 212f, "系统", "Android ${PlatformRules.androidName(info.sdkInt)}（API ${info.sdkInt}） · ${info.abi.ifEmpty { "—" }}")
+        valueRow(c, 254f, "屏幕", "${info.screenWidth}×${info.screenHeight} · ${info.densityDpi}dpi · 缩放 ${String.format(Locale.US, "%.3f", info.designScale)}")
+        valueRow(c, 296f, "平台", "${info.platform.label}（${if (info.overridden) "手动指定" else "自动识别"}）")
+        valueRow(c, 338f, "签名", "平台签名 ${if (info.platformSigned) "是" else "否"} · 系统 UID ${if (info.systemUid) "是（1000）" else "否"}")
+        valueRow(c, 380f, "车控通道", VehicleBridge.source)
+        button(c, 460f, 410f, "重新探测", 160f) {
+            caps = null
+            onReprobe()
+        }
+        section(c, "系统能力", 486f)
+        val list = caps ?: SystemOps.capabilityReport(context).also { caps = it }
+        list.forEachIndexed { i, (capability, ok) ->
+            val left = 460f + (i % 2) * 700f
+            val y = 528f + (i / 2) * 40f
+            Ui.text(c, capability.label, left, y, 19f, p.text)
+            val pill = Ui.rect(left + 520f, y - 16f, left + 660f, y + 16f)
+            Ui.pill(c, pill, if (ok) p.accentSoft else p.surfaceSoft, if (ok) null else p.stroke)
+            Ui.text(
+                c,
+                if (ok) "可用" else "不可用",
+                pill.centerX(),
+                pill.centerY(),
+                15f,
+                if (ok) p.accentLight else p.textDim,
+                bold = ok,
+                align = Ui.Align.CENTER,
+            )
+        }
+        Ui.text(c, "「不可用」表示当前包没有对应权限；system 包（平台签名 + uid 1000）才会全部可用。", 460f, 800f, 17f, p.textFaint)
+    }
+
+    // ---------------------------------------------------------------- 重启车机
+
+    private fun drawRestart(c: Canvas) {
+        val p = Skin.pal
+        section(c, "重启车机", 170f)
+        Ui.text(c, "将关闭所有应用并重新启动系统，约需 40 秒。行驶中请勿操作。", 460f, 222f, 20f, p.textDim)
+        Ui.text(c, "需要 REBOOT 权限（system 包）或 root；无权限时会如实提示失败。", 460f, 258f, 17f, p.textFaint)
+        valueRow(
+            c,
+            306f,
+            "重启能力",
+            if (SystemOps.isAvailable(context, SystemOps.Capability.REBOOT)) "可用" else "不可用（需 system 包）",
+        )
+        if (!restartArmed) {
+            button(c, 460f, 350f, "立即重启", 220f) {
+                restartArmed = true
+                invalidate()
+            }
+        } else {
+            button(c, 460f, 350f, "确认重启车机", 260f) { reboot() }
+            button(c, 740f, 350f, "取消", 140f) {
+                restartArmed = false
+                invalidate()
+            }
+            Ui.text(c, "再点一次「确认重启车机」才会真正重启。", 460f, 432f, 18f, p.warn)
+        }
+    }
+
+    private fun reboot() {
+        restartArmed = false
+        invalidate()
+        toast("正在下发重启指令…")
+        Thread({
+            val ok = runCatching { SystemOps.reboot(context.applicationContext) }.getOrDefault(false)
+            post { toast(if (ok) "重启指令已下发" else "重启失败：没有 REBOOT 权限且 su 不可用") }
+        }, "e03-reboot").apply { isDaemon = true }.start()
+    }
+
+    // ---------------------------------------------------------------- 诊断日志
+
+    private fun drawLogs(c: Canvas) {
+        val p = Skin.pal
+        val levels = listOf(LogLevel.ERROR, LogLevel.WARN, LogLevel.INFO, LogLevel.DEBUG)
+        section(c, "日志级别", 170f)
+        chipRow(c, 214f, "落盘级别", listOf("仅错误", "错误+警告", "错误+警告+信息", "全部（含调试）"), levels.indexOf(Logx.level())) { idx ->
+            Logx.setLevel(levels[idx])
+            invalidate()
+        }
+        valueRow(c, 262f, "当前占用", Diagnostics.humanBytes(Logx.totalBytes()))
+        valueRow(c, 304f, "导出目录", "Download/E03Launcher/")
+        buttonRow(c, 336f, listOf(
+            "导出诊断包" to { LogTools.export(context) { msg -> LogTools.toast(context, msg) } },
+            "导出并分享" to { LogTools.exportAndShare(context) { msg -> if (msg.isNotEmpty()) LogTools.toast(context, msg) } },
+            "清空日志" to {
+                LogTools.clear(context) { msg ->
+                    LogTools.toast(context, msg)
+                    invalidate()
+                }
+            },
+        ))
+        section(c, "最近日志", 426f)
+        LogTools.preview(16).split('\n').filter { it.isNotBlank() }.forEachIndexed { i, text ->
+            Ui.text(c, Ui.fitText(text, 16f, 1390f), 460f, 468f + i * 28f, 16f, p.textDim)
+        }
+    }
+
+    // ---------------------------------------------------------------- 自动热点
+
+    private fun drawHotspot(c: Canvas) {
+        val p = Skin.pal
+        section(c, "自动热点", 170f)
+        switchRow(c, 214f, "开机 / 进桌面自动开启热点", prefs.hotspotAuto) {
+            prefs.hotspotAuto = it
+            invalidate()
+        }
+        section(c, "当前状态", 268f)
+        val state = HotspotController.getApState(context)
+        val ssid = HotspotController.readSsid(context)
+        valueRow(c, 310f, "热点状态", HotspotController.stateLabel(state) + if (ssid.isNullOrEmpty()) "" else " · $ssid")
+        valueRow(c, 352f, "最近自动执行", prefs.stringValue(HotspotController.KEY_AUTO_LAST_RESULT, "").ifEmpty { "尚未执行" })
+        section(c, "手动控制", 406f)
+        chipRow(c, 450f, "立即操作", listOf("开启热点", "关闭热点"), -1) { idx ->
+            HotspotController.setEnabledAsync(context, idx == 0, "设置页手动操作") { res ->
+                toast(res.message)
+                invalidate()
+            }
+        }
+        Ui.text(c, "需要 system 包与 TETHER_PRIVILEGED / NETWORK_SETTINGS 权限；普通包只能查看状态。", 460f, 520f, 17f, p.textFaint)
+        Ui.text(c, "自动热点带 10 分钟冷却：手动关闭后不会立刻被自动拉起。", 460f, 552f, 17f, p.textFaint)
+    }
+
+    // ---------------------------------------------------------------- ADB 调试
+
+    private fun drawAdb(c: Canvas) {
+        val p = Skin.pal
+        val state = adbState ?: AdbBridge.AdbRuntime.state(context).also { adbState = it }
+        val support = adbSupport ?: AdbBridge.AdbRuntime.support(context).also { adbSupport = it }
+        section(c, "当前状态", 170f)
+        valueRow(c, 212f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台签名")
+        valueRow(c, 254f, "开发者选项", AdbDiagnostics.settingLabel(state.devSetting))
+        valueRow(c, 296f, "USB 调试", AdbDiagnostics.settingLabel(state.adbSetting))
+        valueRow(c, 338f, "ADB 服务", state.adbdService.ifEmpty { "<空>" })
+        valueRow(c, 380f, "无线端口", state.wirelessPort.ifEmpty { "未配置" })
+        valueRow(c, 422f, "本机 5555", if (state.portOpen) "接受连接" else "未接受连接")
+        valueRow(c, 464f, "本机 IPv4", state.localIp)
+        valueRow(c, 506f, "恢复记录", state.restoreSummary)
+        valueRow(c, 548f, "前置检查", support.reason)
+        section(c, "自动开关", 598f)
+        switchRow(c, 640f, "开机自动开启 USB 调试", prefs.adbAuto) { on ->
+            prefs.adbAuto = on
+            if (on) runAdbAction("自动 ADB") { it.enableDebug() }
+            invalidate()
+        }
+        switchRow(c, 686f, "开机自动开启无线 ADB（5555）", prefs.adbWirelessAuto) { on ->
+            prefs.adbWirelessAuto = on
+            if (on) runAdbAction("无线 ADB 自启") { it.enableWirelessSession() }
+            invalidate()
+        }
+        section(c, "操作", 736f)
+        buttonRow(c, 764f, listOf(
+            "开启 USB 调试" to { runAdbAction("开启 USB 调试") { it.enableUsbSession() } },
+            "开启无线 ADB" to { runAdbAction("开启无线 ADB") { it.enableWirelessSession() } },
+            "恢复全部设置" to { runAdbAction("恢复全部设置") { it.restoreAll() } },
+            "开发者选项" to {
+                if (!AdbBridge.AdbRuntime.openDevSettings(context)) toast("打不开原生开发者选项页")
+            },
+        ))
+        if (adbLast.isNotEmpty()) {
+            Ui.text(c, Ui.fitText(adbLast, 17f, 1390f), 460f, 846f, 17f, p.accentLight)
+        }
+        Ui.text(c, "无线 ADB 开启期间，同网段任何设备都能连上车机；不用时请「恢复全部设置」。", 460f, 880f, 17f, p.textFaint)
+        Ui.text(c, "需要 system 包（平台签名 + uid 1000）；普通包只能查看状态。", 460f, 912f, 17f, p.textFaint)
+    }
+
+    private fun runAdbAction(action: String, block: (AdbController) -> AdbOutcome) {
+        toast("$action…")
+        Thread({
+            val outcome = runCatching { block(AdbBridge.AdbRuntime.controller(context.applicationContext)) }
+                .getOrElse { AdbOutcome(false, "$action 失败", AdbDiagnostics.describe(it)) }
+            AdbBridge.AdbRuntime.logOutcome(action, outcome)
+            post {
+                adbState = null
+                adbSupport = null
+                adbLast = if (outcome.detail.isEmpty()) outcome.title else "${outcome.title} — ${outcome.detail}"
+                toast(outcome.title)
+                invalidate()
+            }
+        }, "adb-action").apply { isDaemon = true }.start()
+    }
+
     // ---------------------------------------------------------------- 控件 helper
 
     private fun section(c: Canvas, text: String, y: Float) {
@@ -586,6 +1122,38 @@ class SettingsCenter(
         hit(rect, onClick)
     }
 
+    /** 一行并排按钮（从左往右按文字宽度排）。 */
+    private fun buttonRow(c: Canvas, y: Float, actions: List<Pair<String, () -> Unit>>) {
+        var x = 460f
+        for ((label, action) in actions) {
+            val width = Ui.textWidth(label, 19f, bold = true) + 44f
+            button(c, x, y, label, width, action)
+            x += width + 14f
+        }
+    }
+
+    /** 一行「标签 + 右侧状态 + 右侧若干操作按钮」。 */
+    private fun actionRow(
+        c: Canvas,
+        y: Float,
+        label: String,
+        status: String,
+        actions: List<Pair<String, () -> Unit>>,
+    ) {
+        val p = Skin.pal
+        Ui.text(c, label, 460f, y, 20f, p.text)
+        var x = 1856f
+        for ((text, action) in actions.asReversed()) {
+            val width = Ui.textWidth(text, 17f, bold = true) + 34f
+            val rect = Ui.rect(x - width, y - 21f, x, y + 21f)
+            Ui.pill(c, rect, p.accentSoft, p.accent)
+            Ui.text(c, text, rect.centerX(), rect.centerY(), 17f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            hit(rect, action)
+            x -= width + 12f
+        }
+        Ui.text(c, Ui.fitText(status, 18f, x - 640f), x - 12f, y, 18f, p.textDim, align = Ui.Align.RIGHT)
+    }
+
     private fun chipRow(
         c: Canvas,
         y: Float,
@@ -629,6 +1197,17 @@ class SettingsCenter(
     }
 
     private fun handleTap(x: Float, y: Float) {
+        if (onlineOpen) {
+            for (hit in onlineHits) {
+                if (hit.rect.contains(x, y)) {
+                    hit.action()
+                    return
+                }
+            }
+            onlineOpen = false
+            invalidate()
+            return
+        }
         if (pickerOpen) {
             for (hit in pickerHits) {
                 if (hit.rect.contains(x, y)) {
@@ -650,6 +1229,11 @@ class SettingsCenter(
                 if (rect.contains(x, y)) {
                     selectedKey = key
                     pickerOpen = false
+                    onlineOpen = false
+                    restartArmed = false
+                    caps = null
+                    adbState = null
+                    adbSupport = null
                     invalidate()
                     return
                 }
