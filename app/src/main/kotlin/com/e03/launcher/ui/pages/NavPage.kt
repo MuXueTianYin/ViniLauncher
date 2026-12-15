@@ -7,42 +7,130 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.min
 
-/** 第二页：导航 + 媒体（对照 cardesk s02 设计：左大地图卡内嵌指令浮层与车道提示，右音乐播放器大卡）。 */
+/**
+ * 第二页：导航 + 媒体（对照 cardesk s02 设计：左大地图卡内嵌指令浮层与车道提示，右音乐播放器大卡）。
+ * v0.8.0：外边距收窄到 20、卡间 12；左右卡宽度由可拖动分隔条决定（[splitRatio] 持久化），
+ * 音乐卡按实际宽度响应式排版，进度条支持点按/拖动 seek。
+ */
 class NavPage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
     var onPrev: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
     var onOpenMap: (() -> Unit)? = null
     var onOpenPlayer: (() -> Unit)? = null
+    var onSeek: ((Long) -> Unit)? = null
+    var onSplitChange: ((Float, Boolean) -> Unit)? = null
 
-    private val mapCard = Ui.rect(48f, 104f, 1268f, 948f)
-    private val mapInner = Ui.rect(68f, 124f, 1248f, 928f)
-    private val mediaCard = Ui.rect(1284f, 104f, 1872f, 948f)
-    private val mapOpenRect = Ui.rect(112f, 252f, 352f, 300f)
+    /** 内嵌高德已生效时不再画下面的静态地图与导航浮层。 */
+    var mapEmbedded: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
-    private val prevCx = 1440f
-    private val playCx = 1578f
-    private val nextCx = 1716f
-    private val controlCy = 784f
+    /** 地图卡占左右卡总宽度的比例（0..1，按最小宽度约束夹紧）。 */
+    var splitRatio: Float = DEFAULT_RATIO
+        set(value) {
+            val clamped = clampRatio(value)
+            if (field == clamped) return
+            field = clamped
+            invalidate()
+        }
 
     private var downX = 0f
     private var downY = 0f
+    private var scrubbing = false
+    private var scrubFraction = 0f
+    private var dividerDragging = false
+
+    // ---------------------------------------------------------------- 分屏尺寸计算
+
+    private fun cardsWidth(): Float = WIDTH - MARGIN * 2f - GAP
+
+    private fun clampRatio(r: Float): Float {
+        val total = cardsWidth()
+        val minR = MIN_MAP_W / total
+        val maxR = 1f - MIN_MEDIA_W / total
+        return r.coerceIn(minR, maxR)
+    }
+
+    fun mapCardRect(): RectF {
+        val mapW = cardsWidth() * splitRatio
+        return Ui.rect(MARGIN, CARD_TOP, MARGIN + mapW, CARD_BOTTOM)
+    }
+
+    fun mapInnerRect(): RectF {
+        val m = mapCardRect()
+        return Ui.rect(m.left + INNER_PAD, m.top + INNER_PAD, m.right - INNER_PAD, m.bottom - INNER_PAD)
+    }
+
+    fun mediaCardRect(): RectF {
+        val m = mapCardRect()
+        return Ui.rect(m.right + GAP, CARD_TOP, WIDTH - MARGIN, CARD_BOTTOM)
+    }
+
+    fun dividerCenterX(): Float = mapCardRect().right + GAP / 2f
+
+    /** 分隔条命中区（只在卡间原有空隙附近，不抢地图内的拖动）。 */
+    fun isDividerHit(x: Float, y: Float): Boolean =
+        y in CARD_TOP..CARD_BOTTOM && abs(x - dividerCenterX()) <= DIVIDER_HALF
+
+    /** 音乐卡里的进度条 / 控制键区域：横滑翻页不抢这些手势。 */
+    fun isMediaControlArea(x: Float, y: Float): Boolean {
+        val card = mediaCardRect()
+        val barHit = barHitRect(card)
+        if (barHit.contains(x, y)) return true
+        val cx = card.centerX()
+        val off = controlOffset(card)
+        val cy = card.top + CONTROL_Y_OFFSET
+        return dist(x, y, cx - off, cy) <= 58f || dist(x, y, cx, cy) <= 58f || dist(x, y, cx + off, cy) <= 58f
+    }
+
+    private fun controlOffset(card: RectF): Float = min(138f, card.width() * 0.24f)
+
+    private fun barRect(card: RectF): RectF {
+        val pad = if (card.width() < COMPACT_WIDTH) 22f else 24f
+        return Ui.rect(card.left + pad, card.top + BAR_Y_OFFSET, card.right - pad, card.top + BAR_Y_OFFSET + 8f)
+    }
+
+    private fun barHitRect(card: RectF): RectF {
+        val bar = barRect(card)
+        return Ui.rect(bar.left - 14f, bar.top - 18f, bar.right + 14f, bar.bottom + 18f)
+    }
 
     override fun onDraw(canvas: Canvas) {
         drawMapCard(canvas)
         drawMediaCard(canvas)
+        drawDivider(canvas)
+    }
+
+    private fun drawDivider(c: Canvas) {
+        val p = Skin.pal
+        val cx = dividerCenterX()
+        val cy = (CARD_TOP + CARD_BOTTOM) / 2f
+        val color = if (dividerDragging) p.accentLight else Ui.withAlpha(p.text, 0x40)
+        Ui.fillRound(c, Ui.rect(cx - 2.5f, cy - 56f, cx + 2.5f, cy + 56f), 2.5f, color)
+        // 上下两个小点，提示可拖动（macOS 分隔条观感）
+        Ui.circle(c, cx, cy - 76f, 2.4f, color)
+        Ui.circle(c, cx, cy + 76f, 2.4f, color)
     }
 
     private fun drawMapCard(c: Canvas) {
         val p = Skin.pal
+        val mapCard = mapCardRect()
+        val mapInner = mapInnerRect()
         Ui.card(c, mapCard, strong = true)
+        if (mapEmbedded) return
 
         c.save()
         val clip = Path().apply { addRoundRect(mapInner, 22f, 22f, Path.Direction.CW) }
@@ -53,30 +141,40 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
 
         if (!state.navActive) {
             // 没收到高德真实引导 → 明确「未在导航」，不再画假转向与假剩余里程
-            val panel = Ui.rect(88f, 144f, 730f, 300f)
+            val panelLeft = mapInner.left + 20f
+            val panel = Ui.rect(
+                panelLeft, mapInner.top + 20f,
+                min(mapInner.right - 20f, panelLeft + 662f), mapInner.top + 176f,
+            )
             Ui.card(c, panel, 24f, strong = true)
-            Ui.text(c, "未在导航", 112f, 190f, 34f, p.text, bold = true)
-            Ui.text(c, "打开高德地图开始导航后，这里会同步真实转向、剩余里程与到达时间。", 112f, 226f, 19f, p.textDim)
-            Ui.pill(c, mapOpenRect, p.accentSoft, p.accent)
-            Ui.text(c, "打开高德地图", mapOpenRect.centerX(), mapOpenRect.centerY(), 19f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            val simRect = Ui.rect(1116f, 854f, 1228f, 900f)
+            Ui.text(c, "未在导航", panel.left + 24f, panel.top + 46f, 34f, p.text, bold = true)
+            Ui.text(c, "打开高德地图开始导航后，这里会同步真实转向、剩余里程与到达时间。", panel.left + 24f, panel.top + 82f, 19f, p.textDim)
+            val openRect = Ui.rect(panel.left + 24f, panel.top + 108f, panel.left + 264f, panel.top + 156f)
+            Ui.pill(c, openRect, p.accentSoft, p.accent)
+            Ui.text(c, "打开高德地图", openRect.centerX(), openRect.centerY(), 19f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            val simRect = Ui.rect(mapInner.right - 132f, mapInner.bottom - 74f, mapInner.right - 20f, mapInner.bottom - 28f)
             Ui.pill(c, simRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
             Ui.text(c, "静态底图", simRect.centerX(), simRect.centerY(), 19f, p.textDim, align = Ui.Align.CENTER)
             return
         }
 
         // 下一步指令浮层
-        val panel = Ui.rect(88f, 144f, 816f, 272f)
+        val panelLeft = mapInner.left + 20f
+        val panel = Ui.rect(
+            panelLeft, mapInner.top + 20f,
+            min(mapInner.right - 20f, panelLeft + 748f), mapInner.top + 168f,
+        )
         Ui.card(c, panel, 24f, strong = true)
-        Ui.fillRound(c, Ui.rect(104f, 160f, 184f, 240f), 18f, p.accent)
-        Icons.draw(c, Icons.Kind.TURN_RIGHT, 144f, 200f, 50f, p.accentInk)
-        Ui.text(c, state.nav.distanceText, 204f, 184f, 26f, p.textDim)
-        Ui.text(c, Ui.fitText(state.nav.instruction, 40f, 590f, bold = true), 204f, 228f, 40f, p.text, bold = true)
+        Ui.fillRound(c, Ui.rect(panel.left + 16f, panel.top + 16f, panel.left + 96f, panel.top + 96f), 18f, p.accent)
+        Icons.draw(c, Icons.Kind.TURN_RIGHT, panel.left + 56f, panel.top + 56f, 50f, p.accentInk)
+        Ui.text(c, state.nav.distanceText, panel.left + 116f, panel.top + 40f, 26f, p.textDim)
+        Ui.text(c, Ui.fitText(state.nav.instruction, 40f, panel.width() - 140f, bold = true), panel.left + 116f, panel.top + 84f, 40f, p.text, bold = true)
 
         // 车道提示（右转走最右车道）
-        val laneTop = 140f
+        val laneTop = mapInner.top + 16f
+        val laneStart = mapInner.right - 232f
         for (i in 0 until 3) {
-            val left = 1016f + i * 76f
+            val left = laneStart + i * 76f
             val box = Ui.rect(left, laneTop, left + 64f, laneTop + 84f)
             val selected = i == 2
             Ui.fillRound(c, box, 16f, if (selected) p.accentSoft else Ui.withAlpha(p.surface, 0xF2))
@@ -99,11 +197,11 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         // 底部信息胶囊
         val info = "剩余 ${state.nav.remainText} · ${state.nav.remainMin} 分钟 · ${state.nav.eta} 到达"
         val infoWidth = Ui.textWidth(info, 24f) + 52f
-        val infoRect = Ui.rect(96f, 848f, 96f + infoWidth, 904f)
+        val infoRect = Ui.rect(mapInner.left + 28f, mapInner.bottom - 80f, min(mapInner.right - 150f, mapInner.left + 28f + infoWidth), mapInner.bottom - 24f)
         Ui.pill(c, infoRect, Ui.withAlpha(p.surface, 0xF2), p.stroke)
-        Ui.text(c, info, infoRect.left + 26f, infoRect.centerY(), 24f, p.text)
+        Ui.text(c, Ui.fitText(info, 24f, infoRect.width() - 40f), infoRect.left + 26f, infoRect.centerY(), 24f, p.text)
 
-        val liveRect = Ui.rect(1116f, 854f, 1228f, 900f)
+        val liveRect = Ui.rect(mapInner.right - 132f, mapInner.bottom - 74f, mapInner.right - 20f, mapInner.bottom - 28f)
         Ui.pill(c, liveRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
         Ui.text(c, "高德实时", liveRect.centerX(), liveRect.centerY(), 17f, p.accentLight, bold = true, align = Ui.Align.CENTER)
     }
@@ -112,91 +210,130 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         val p = Skin.pal
         val m = state.media
         val t = m.track
-        Ui.card(c, mediaCard, strong = true)
+        val card = mediaCardRect()
+        Ui.card(c, card, strong = true)
+        val compact = card.width() < COMPACT_WIDTH
+        val pad = if (compact) 22f else 24f
 
         // 来源行
-        val srcX = 1324f
-        val srcY = 158f
+        val srcX = card.left + pad
+        val srcY = card.top + 52f
         Ui.fillRound(c, Ui.rect(srcX, srcY - 9f, srcX + 18f, srcY + 9f), 4f, 0xFFE5352B.toInt())
         Ui.circle(c, srcX + 6f, srcY + 6.5f, 2.4f, 0xFFFFFFFF.toInt())
         Ui.line(c, srcX + 8f, srcY + 6f, srcX + 8f, srcY - 5f, 0xFFFFFFFF.toInt(), 1.8f)
         Ui.line(c, srcX + 8f, srcY - 5f, srcX + 13f, srcY - 3.5f, 0xFFFFFFFF.toInt(), 1.8f)
-        Ui.text(c, m.source, srcX + 26f, srcY, 22f, p.text)
-        val srcW = Ui.textWidth(m.source, 22f)
+        val sourceMaxW = card.width() - pad * 2f - 52f
+        val shownSource = Ui.fitText(m.source, if (compact) 19f else 22f, sourceMaxW)
+        Ui.text(c, shownSource, srcX + 26f, srcY, if (compact) 19f else 22f, p.text)
+        val srcW = Ui.textWidth(shownSource, if (compact) 19f else 22f)
         Ui.strokePath(c, p.textDim, 2.4f) { path ->
-            val cx = srcX + 26f + srcW + 14f
+            val cx = (srcX + 26f + srcW + 14f).coerceAtMost(card.right - pad - 6f)
             path.moveTo(cx - 5f, srcY - 3.5f)
             path.lineTo(cx, srcY + 3f)
             path.lineTo(cx + 5f, srcY - 3.5f)
         }
 
-        // 封面
-        val cover = Ui.rect(1324f, 198f, 1474f, 348f)
-        drawArt(c, cover, t.title)
+        // 封面 + 标题
+        val coverSize = if (compact) 132f else 150f
+        val coverTop = card.top + 92f
+        val cover = Ui.rect(card.left + pad, coverTop, card.left + pad + coverSize, coverTop + coverSize)
+        drawArt(c, cover, t.title, if (compact) 20f else 24f)
+        val textX = cover.right + if (compact) 16f else 22f
+        val maxW = (card.right - pad - textX).coerceAtLeast(80f)
         val title = if (m.hasTrack) t.title else "暂无播放"
+        val titleSize = if (compact) 30f else 36f
         val artist = if (m.hasTrack) t.artist else "点击打开播放器"
-        Ui.text(c, Ui.fitText(title, 38f, 352f, bold = m.hasTrack), 1496f, 242f, 38f, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
-        Ui.text(c, Ui.fitText(artist, 24f, 352f), 1496f, 290f, 24f, p.textDim)
-        Ui.text(c, if (m.real) "系统媒体会话 · 已连接" else "未连接播放器", 1496f, 332f, 18f, p.textDim)
+        val artistSize = if (compact) 21f else 24f
+        val metaSize = if (compact) 16f else 18f
+        Ui.text(c, Ui.fitText(title, titleSize, maxW, bold = m.hasTrack), textX, card.top + 138f, titleSize, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
+        Ui.text(c, Ui.fitText(artist, artistSize, maxW), textX, card.top + 182f, artistSize, p.textDim)
+        Ui.text(c, Ui.fitText(if (m.real) "系统媒体会话 · 已连接" else "未连接播放器", metaSize, maxW), textX, card.top + 222f, metaSize, p.textDim)
 
         // 歌词（真实时间轴：上句 / 当前句 / 下句；无歌词时显示占位）
-        val midX = mediaCard.centerX()
+        val midX = card.centerX()
         val timeline = m.lyrics
         val idx = m.lyricIndex
         var prevText = ""
         var mainText = ""
         var nextText = ""
-        var fraction = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
+        var wipe = 0f
         if (timeline != null && idx >= 0) {
             prevText = timeline.prev(idx)
             mainText = timeline.current(idx)
             nextText = timeline.next(idx)
-            fraction = m.lyricWipe
+            wipe = m.lyricWipe
         } else if (m.real && m.hasTrack) {
             mainText = if (m.lyricPending) "歌词加载中…" else "暂无歌词"
-            fraction = 0f
         }
-        Ui.text(c, Ui.fitText(prevText, 26f, 500f), midX, 436f, 26f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
-        val mainSize = 38f
-        val shownMain = Ui.fitText(mainText, mainSize, 500f, bold = true)
+        val neighborSize = if (compact) 22f else 26f
+        val mainSize = if (compact) 32f else 38f
+        val lyricMaxW = (card.width() - 44f).coerceAtLeast(120f)
+        Ui.text(c, Ui.fitText(prevText, neighborSize, lyricMaxW), midX, card.top + 332f, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
+        val shownMain = Ui.fitText(mainText, mainSize, lyricMaxW, bold = true)
         val fullW = Ui.textWidth(shownMain, mainSize, bold = true)
-        Ui.text(c, shownMain, midX, 514f, mainSize, if (mainText == "暂无歌词" || mainText == "歌词加载中…") p.textDim else p.text, bold = mainText != "暂无歌词" && mainText != "歌词加载中…", align = Ui.Align.CENTER)
-        if (fraction > 0f && mainText.isNotEmpty()) {
+        val mainPlaceholder = mainText == "暂无歌词" || mainText == "歌词加载中…"
+        Ui.text(c, shownMain, midX, card.top + 410f, mainSize, if (mainPlaceholder) p.textDim else p.text, bold = !mainPlaceholder, align = Ui.Align.CENTER)
+        if (wipe > 0f && mainText.isNotEmpty()) {
             c.save()
-            c.clipRect(midX - fullW / 2f, 484f, midX - fullW / 2f + fullW * fraction, 546f)
-            Ui.text(c, shownMain, midX, 514f, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            c.clipRect(midX - fullW / 2f, card.top + 380f, midX - fullW / 2f + fullW * wipe, card.top + 442f)
+            Ui.text(c, shownMain, midX, card.top + 410f, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
             c.restore()
         }
         if (nextText.isNotEmpty()) {
-            Ui.text(c, Ui.fitText(nextText, 26f, 500f), midX, 576f, 26f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
+            Ui.text(c, Ui.fitText(nextText, neighborSize, lyricMaxW), midX, card.top + 472f, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
         }
 
-        // 进度条
-        val bar = Ui.rect(1324f, 660f, 1832f, 668f)
+        // 进度条（可拖动 seek）
+        val duration = t.durationMs
+        val progress = when {
+            scrubbing -> scrubFraction
+            duration > 0L && m.hasTrack -> (m.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        val bar = barRect(card)
         Ui.fillRound(c, bar, 4f, p.surfaceSoft)
-        if (fraction > 0f) Ui.fillRound(c, Ui.rect(1324f, 660f, 1324f + 508f * fraction, 668f), 4f, p.accent)
-        Ui.text(c, formatTime(m.positionMs), 1324f, 692f, 18f, p.textDim)
-        Ui.text(c, formatTime(t.durationMs), 1832f, 692f, 18f, p.textDim, align = Ui.Align.RIGHT)
+        if (progress > 0f) Ui.fillRound(c, Ui.rect(bar.left, bar.top, bar.left + bar.width() * progress, bar.bottom), 4f, p.accent)
+        if (m.hasTrack && duration > 0L) {
+            val tx = bar.left + bar.width() * progress
+            if (scrubbing) {
+                Ui.circle(c, tx, bar.centerY(), 10f, Ui.withAlpha(p.accent, 0x33))
+                Ui.circle(c, tx, bar.centerY(), 7f, p.accentLight)
+            } else {
+                Ui.circle(c, tx, bar.centerY(), 5f, p.accent)
+            }
+        }
+        val shownPos = if (scrubbing && duration > 0L) (scrubFraction * duration).toLong() else m.positionMs
+        Ui.text(c, formatTime(shownPos), card.left + pad, card.top + 588f, 18f, if (scrubbing) p.accentLight else p.textDim)
+        Ui.text(c, formatTime(duration), card.right - pad, card.top + 588f, 18f, p.textDim, align = Ui.Align.RIGHT)
 
         // 控制键
-        Icons.draw(c, Icons.Kind.PREV, prevCx, controlCy, 40f, p.text)
-        Ui.circle(c, playCx, controlCy, 42f, p.accent)
-        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 3f), controlCy, 34f, p.accentInk)
-        Icons.draw(c, Icons.Kind.NEXT, nextCx, controlCy, 40f, p.text)
+        val off = controlOffset(card)
+        val prevCx = midX - off
+        val playCx = midX
+        val nextCx = midX + off
+        val controlCy = card.top + CONTROL_Y_OFFSET
+        val playR = if (compact) 38f else 42f
+        Icons.draw(c, Icons.Kind.PREV, prevCx, controlCy, if (compact) 36f else 40f, p.text)
+        Ui.circle(c, playCx, controlCy, playR, p.accent)
+        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 3f), controlCy, if (compact) 30f else 34f, p.accentInk)
+        Icons.draw(c, Icons.Kind.NEXT, nextCx, controlCy, if (compact) 36f else 40f, p.text)
         Ui.text(
             c,
-            if (m.real) "已连接系统媒体会话 · 控制将下发到播放器" else "未连接播放器 · 点击卡片打开播放器",
+            Ui.fitText(
+                if (m.real) "已连接系统媒体会话 · 控制将下发到播放器" else "未连接播放器 · 点击卡片打开播放器",
+                18f, card.width() - pad * 2f,
+            ),
             midX,
-            900f,
+            card.top + 796f,
             18f,
             p.textDim,
             align = Ui.Align.CENTER,
         )
     }
 
-    private fun drawArt(c: Canvas, r: RectF, title: String) {
+    private fun drawArt(c: Canvas, r: RectF, title: String, radius: Float) {
         c.save()
-        val clip = Path().apply { addRoundRect(r, 24f, 24f, Path.Direction.CW) }
+        val clip = Path().apply { addRoundRect(r, radius, radius, Path.Direction.CW) }
         c.clipPath(clip)
         val artwork = state.media.artwork as? Bitmap
         if (artwork != null) {
@@ -213,10 +350,10 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                 p.lineTo(r.right, r.bottom)
                 p.close()
             }
-            Ui.text(c, title.take(1), r.centerX(), r.centerY() + 4f, 52f, 0xF2FFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+            Ui.text(c, title.take(1), r.centerX(), r.centerY() + 4f, r.width() * 0.35f, 0xF2FFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
         }
         c.restore()
-        Ui.strokeRound(c, r, 24f, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
+        Ui.strokeRound(c, r, radius, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
     }
 
     private fun formatTime(ms: Long): String {
@@ -225,23 +362,87 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val card = mediaCardRect()
+        val bar = barRect(card)
+        val barHit = barHitRect(card)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
+                scrubbing = false
+                dividerDragging = false
+                val duration = state.media.track.durationMs
+                if (barHit.contains(event.x, event.y) && state.media.hasTrack && duration > 0L) {
+                    scrubbing = true
+                    scrubFraction = ((event.x - bar.left) / bar.width()).coerceIn(0f, 1f)
+                    (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
+                    invalidate()
+                    return true
+                }
+                if (isDividerHit(event.x, event.y)) {
+                    dividerDragging = true
+                    (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
+                    invalidate()
+                    return true
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (scrubbing) {
+                    scrubFraction = ((event.x - bar.left) / bar.width()).coerceIn(0f, 1f)
+                    invalidate()
+                    return true
+                }
+                if (dividerDragging) {
+                    val ratio = ((event.x - MARGIN) / cardsWidth()).coerceIn(0f, 1f)
+                    splitRatio = ratio
+                    onSplitChange?.invoke(splitRatio, false)
+                    invalidate()
+                    return true
+                }
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (scrubbing) {
+                    scrubbing = false
+                    val duration = state.media.track.durationMs
+                    if (duration > 0L) onSeek?.invoke((scrubFraction * duration).toLong())
+                    invalidate()
+                    return true
+                }
+                if (dividerDragging) {
+                    dividerDragging = false
+                    onSplitChange?.invoke(splitRatio, true)
+                    invalidate()
+                    return true
+                }
                 if (abs(event.x - downX) < 24f && abs(event.y - downY) < 24f) {
                     val x = event.x
                     val y = event.y
+                    val midX = card.centerX()
+                    val off = controlOffset(card)
+                    val cy = card.top + CONTROL_Y_OFFSET
                     when {
-                        !state.navActive && mapOpenRect.contains(x, y) -> onOpenMap?.invoke()
-                        dist(x, y, prevCx, controlCy) <= 46f -> onPrev?.invoke()
-                        dist(x, y, playCx, controlCy) <= 50f -> onPlayPause?.invoke()
-                        dist(x, y, nextCx, controlCy) <= 46f -> onNext?.invoke()
-                        !state.media.hasTrack && mediaCard.contains(x, y) -> onOpenPlayer?.invoke()
+                        !state.navActive && !mapEmbedded && mapInnerRect().let { r ->
+                            Ui.rect(r.left + 44f, r.top + 128f, r.left + 284f, r.top + 176f).contains(x, y)
+                        } -> onOpenMap?.invoke()
+                        dist(x, y, midX - off, cy) <= 58f -> onPrev?.invoke()
+                        dist(x, y, midX, cy) <= 60f -> onPlayPause?.invoke()
+                        dist(x, y, midX + off, cy) <= 58f -> onNext?.invoke()
+                        !state.media.hasTrack && card.contains(x, y) -> onOpenPlayer?.invoke()
                     }
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (scrubbing) {
+                    scrubbing = false
+                    invalidate()
+                }
+                if (dividerDragging) {
+                    dividerDragging = false
+                    onSplitChange?.invoke(splitRatio, true)
+                    invalidate()
                 }
                 return true
             }
@@ -253,5 +454,21 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         val dx = x - cx
         val dy = y - cy
         return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+
+    private companion object {
+        const val WIDTH = 1920f
+        const val MARGIN = 20f
+        const val GAP = 12f
+        const val CARD_TOP = 104f
+        const val CARD_BOTTOM = 948f
+        const val INNER_PAD = 20f
+        const val MIN_MAP_W = 1000f
+        const val MIN_MEDIA_W = 420f
+        const val DIVIDER_HALF = 34f
+        const val DEFAULT_RATIO = 0.74f
+        const val COMPACT_WIDTH = 520f
+        const val CONTROL_Y_OFFSET = 680f
+        const val BAR_Y_OFFSET = 556f
     }
 }

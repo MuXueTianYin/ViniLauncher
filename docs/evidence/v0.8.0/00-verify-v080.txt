@@ -1,0 +1,152 @@
+e03-launcher v0.8.0 验证记录
+============================
+
+版本：0.8.0（versionCode 8） / system 变体 0.8.0-system
+日期：2026-12-16
+设备：
+  - Android 12（API 32，MuMu，emulator-5560，1600x900，设计缩放 0.8333）system 包，uid 1000
+    已装网易云音乐 com.netease.cloudmusic.iot、QQ音乐车机版 com.tencent.qqmusiccar、高德车机版 V9.5.0 com.autonavi.amapauto
+  - Android 10（API 29，e03_api29 AVD，emulator-5554，1920x1080）system 包，uid 1000
+  - Android 9（API 28，e03_api28 AVD，emulator-5580，1920x1080）system 包，uid 1000
+
+1. 构建与单测
+--------------
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --console=plain --offline -q
+  exit = 0，BUILD_OK
+单测：40 条全部通过（failures=0 errors=0）
+产物：
+  app-debug.apk   3,568,961 B  versionCode=8 versionName=0.8.0
+  app-release.apk 2,880,008 B  versionCode=8 versionName=0.8.0
+  app-system.apk  2,880,436 B  versionCode=8 versionName=0.8.0-system
+  aapt2 badging：package='com.e03.launcher' compileSdk=29 minSdk=28 targetSdk=29
+  apksigner：release/system 平台证书 SHA-256=c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+
+2. 需求 1：打开内嵌高德时屏幕旋转 90°
+-------------------------------------
+根因（日志实证）：
+  a) 虚拟屏刚创建时 WMS 会先给一帧竖屏配置（bounds 670x1118, mRotation=ROTATION_90），几十毫秒后才转回横屏；
+     高德声明 screenOrientation=user，若在竖屏配置期间启动它的 task，MuMu 的 RecentTaskMonitor /
+     VAddressShellNotifier#notifyOpenTab（player/tab，displayId=虚拟屏）会带着竖屏方向建标签页，
+     宿主窗口跟着转 90°，表现为桌面被横向旋转（用户截图）。
+  b) 之前注入触摸后系统焦点停在虚拟屏（FocusedDisplayId=虚拟屏 id），HOME/翻页/按键会落到虚拟屏。
+修复：
+  - MapEmbed.ensureDisplay：建屏后先 lockDisplayOrientation(displayId)（反射
+    setIgnoreOrientationRequest(displayId, true)，失败再试 1 参），再 dontOverrideDisplayInfo(displayId)；
+    然后 waitLandscapeThenLaunch：延迟 180ms 并检查虚拟屏 DisplayMetrics 为横屏后才 launch 高德。
+  - ensureAlive() 在 launchPendingId>0 或距上次启动 <2500ms 时不再抢跑 launch（避免绕过横屏等待）。
+  - 焦点回收：缓存 ATMS 的 setFocusedTask/setFocusedRootTask 方法与本桌面 taskId/rootTaskId；
+    DOWN/UP 后 40ms 与 180ms 各回收一次，优先 setFocusedTask（leaf taskId），再 setFocusedRootTask(rootId)。
+  - API 32 的 updateTapExcludeRegion(IWindow, Region) 实测调用后主屏矩形变成「无触摸窗口」导致点地图被丢弃
+    （InputDispatcher: Dropping event because there is no touchable window at ... in display 0），已回退为只在
+    6 参旧签名（Android 9/10）登记，Android 12 改由焦点回收解决。
+冷启动实测（force-stop 桌面与高德后重新启动并进入第二页；logcat）：
+  03:17:29.667 E03/NavUI: 高德嵌入虚拟屏就绪 display=17 size=1123x670 density=200 view=1348x804
+  03:17:29.679 WindowManager: Override config changes=... port ... mBounds 670x898 ... mRotation=ROTATION_90 for displayId=17
+  03:17:29.704 E03/NavUI: 高德嵌入锁定虚拟屏方向 display=17 params=2
+  03:17:29.706 E03/NavUI: 高德嵌入 dontOverrideDisplayInfo ok=true
+  03:17:29.717 WindowManager: Override config changes=... land ... mBounds 1123x670 ... mRotation=ROTATION_0 for displayId=17
+  03:17:29.887 E03/NavUI: 高德嵌入启动时机 waits=0 landscape=true
+  03:17:29.895 E03/NavUI: 高德嵌入已启动 display=17
+  → 高德 task 在虚拟屏横屏配置生效约 180ms 后才启动，notifyOpenTab 不再发生在竖屏窗口期。
+  cmd window get-ignore-orientation-request -d 17 → true；最终 display 17：real 1123x670 rotation 0。
+  触摸地图/点击搜索框后：dumpsys input → FocusedDisplayId: 0；topDisplayFocusedRootTask=桌面 home 任务。
+
+3. 需求 2：内嵌高德性能优化
+----------------------------
+改动：
+  - 虚拟屏改为按实际物理像素建屏：size = 视图设计像素 × 屏幕缩放（1348x804 → 1123x670），密度同比 200dpi，
+    TextureView 用 setTransform 放大铺满（物理像素 1:1，不再按 1180x804 设计像素超采样再缩）；
+  - 触摸转发缓存 injectInputEvent / setDisplayId 反射方法，MotionEvent 缩放副本（支持多指）；
+  - 焦点回收缓存 ATMS 方法与桌面 taskId（不再每个事件 getRunningTasks IPC + getMethods 数组扫描），
+    且只在 DOWN/UP 调度回收（拖动 MOVE 不再反复 remove/post）；
+  - TextureView 设 isOpaque=true；
+  - NavPage 在 mapEmbedded=true 时跳过底层 MockMap/导航浮层重绘；LauncherView ticker 只刷新当前可见页。
+实测（MuMu emulator-5560，3 次 1.2s 地图拖动，dumpsys SurfaceFlinger --latency 统计 SurfaceView 帧）：
+  优化前基线：81 帧 / 3.53s ≈ 22.9 fps（旧实现 1180x804 虚拟屏）
+  优化后：81 帧 / 3.53s ≈ 22.9 fps；额外实验把虚拟屏降到 699x402（0.6x）仍 ≈ 23 fps
+  → 该模拟器虚拟屏出帧约 23fps 上限，像素量不是当前瓶颈；优化保留了 1:1 物理清晰度（恢复 1.0x），
+    同时降低了每事件反射/GC/焦点 IPC 开销与无效重绘。
+
+4. 需求 3 / 4：第二页间隙缩小 + 可拖动分屏（记忆）
+--------------------------------------------------
+  - NavPage：外边距 48 → 20（左右），卡间 16 → 12；卡片最小宽度约束 MAP≥1000 / MEDIA≥420。
+  - 分屏比例 splitRatio（默认 0.74，Prefs key nav_split_ratio）可拖动分隔条调整：
+    分隔条在卡间居中（高亮竖条+上下点），命中宽 ±34，拖动时实时改布局（MapEmbed 预览拉伸），
+    松手保存比例并只做一次 VirtualDisplay.resize。
+  - 音乐卡按实际宽度响应式：封面 150→132、字号/歌名/歌词/进度条/控制键/文案全部随 card.width()
+    计算（<520 进入紧凑档），最窄 420 宽下歌词与按钮不重叠。
+实测：
+  - 默认：logcat `高德嵌入虚拟屏就绪 display=17 size=1123x670 density=200 view=1348x804`（ratio 0.7435）。
+  - 拖动分隔条：`E03/NavUI 第二页分屏比例 ratio=0.7696945 map=1397x804` → `虚拟屏改尺寸 size=1164x670`；
+    再拖回 ratio≈0.747 → view=1355x804（虚拟屏随之 resize）；截图 04 / 05。
+  - force-stop 桌面进程重进第二页：`虚拟屏就绪 ... view=1397x804`（重启后仍为上次拖动保存的比例）。
+  - 拖动分隔条/进度条时页面不翻页；从音乐卡歌词区横滑仍可返回首页（实测 v8-swipeback）。
+
+5. 需求 5：进度条拖动 seek + 启动自动播放默认播放器
+---------------------------------------------------
+  - MediaBridge.seekTo(ms)：controller.transportControls.seekTo(ms)，日志 `E03/Media 媒体控制 action=seek 包名=... 位置=...`。
+  - NavPage 进度条命中带高 36、支持点按与拖动：拖动中隐藏跟随、放大高亮滑块并显示预览时间，松手回调 onSeek；
+    LauncherView.seekMedia 乐观更新 state.media 位置与歌词索引；进度条/上一首/播放/下一首区域不再被横滑翻页拦截。
+  - 实测（网易云音乐 4:11 曲目）：motionevent DOWN 30% → MOVE 70% 截图显示预览 2:55/4:11 与高亮滑块（06）；
+    UP 后 logcat `E03/Media 媒体控制 action=seek 包名=com.netease.cloudmusic.iot 位置=175664`，
+    dumpsys media_session 位置同步更新为 177449 且 state=3（播放中），页面保持第二页未翻回首页。
+  - 启动自动拉起默认播放器：Prefs.auto_launch_media_app 默认 false → true；
+    MediaBridge.launchDefaultIfNeeded 优先默认媒体源，源为 generic 时退回上次真实播放的播放器（last_media_pkg）；
+    拉起 1.8s 后 invalidate + transport("play")。设置中心开关文案改为「启动后自动启动并播放」。
+  - 实测（force-stop 桌面后启动）：logcat
+      `E03/Media 启动默认播放器 from=com.netease.cloudmusic.iot ok=true`
+      `E03/Media 媒体控制 action=play 包名=com.netease.cloudmusic.iot 来源=generic`
+    网易云被自动打开并播放（首页/导航/Dock 同步真实封面/歌词/进度）。
+
+6. 需求 6 / 8：Dock 改造 + 快捷应用卡可编辑持久化
+------------------------------------------------
+  - DockBarView：删除右侧两个「+」快捷槽（及相关 quickApps/quickIcons/onQuickSlot 代码）；
+    空位新增「分屏」胶囊（图标+文字，位于 x 1748..1852，命中 1740..1860 × 24..72），
+    点击在首页/第二页间切换，当前在第二页时高亮（accentSoft/accent）。
+    调研依据：理想/小鹏/蔚来/鸿蒙座舱好评点均为底部常驻高频直达；领克 LYNK OS N 支持 Dock 自定义；
+    用户明确不要音量（方向盘已有），改为分屏入口。
+  - 需求 7：Icons.Kind.RECENTS 重绘为「前后叠放任务卡」（后卡右上露出 + 前卡完整圆角矩形），
+    与新增 SPLIT 图标（方框+竖分隔线）明显区分；截图 08。
+  - ScenePage 快捷应用卡（首页左下 4 格）：
+    · 右上新增「编辑 / 完成」胶囊（76x28 设计像素）；
+    · 编辑态：点格子 → 打开全部应用选择器（DrawerPage pick 模式，标题「选择快捷应用（第 N 格）」，
+      含「清空该格」）；拖动格子到另一格 → 交换位置（绘制跟随浮标与目标高亮）；
+    · 非编辑态：点已有应用启动；点空槽（「+ 添加」）直接打开选择器；空槽可清空显示「添加」；
+    · 交换逻辑：Prefs.setSceneQuickSlot 若所选应用已在其它格则两格交换（避免重复占用），
+      Prefs.swapSceneQuickSlots 用于拖拽交换；列表 scene_quick_apps 4 项持久化。
+  - 实测：选 QQ音乐到第 3 格 → 与第 2 格「嘟嘟桌面」自动交换；拖第 1 格到第 4 格交换成功；
+    清空第 1 格显示「+ 添加」toast「已清空第 1 格」；从选择器滚动选「高德地图」→ 第 1 格显示真实高德图标 +
+    toast「已设为第 1 格：高德地图」；force-stop 桌面重启后快捷卡仍为 [高德地图, 嘟嘟桌面, QQ音乐, Lawnchair]；
+    编辑态下在快捷卡上拖动不触发翻页。
+
+7. 需求 9：全部应用抽屉显示全部
+--------------------------------
+  - DrawerPage 去掉 `index >= cols * 2 break` 的 12 项硬截断；改为 6 列网格纵向滚动
+    （clip 区域 84..1840 × 224..892，scrollY 0..maxScroll，拖动 + 轻量惯性 fling + 右侧滚动条），
+    超出一屏时 footer 提示「共 N 个匹配应用 · 上下滑动查看更多」。
+  - 支持 pick 模式（pickTitle/showClear/onPick）供快捷应用选择器复用；搜索逻辑保持不变。
+  - 实测：打开全部应用 → 共 13 个，向上滑动可见第 3 行「高德地图 com.autonavi.amapauto」（截图 07）；
+    选择器同样可滚到高德地图并选中。
+
+8. Android 9 / 10 AVD 回归（0.8.0-system）
+------------------------------------------
+  Android 10（emulator-5554）：versionName=0.8.0-system；首页正常（快捷卡默认 Calendar/Clock/Contacts/Email + 编辑按钮、
+  Dock 分屏键、新最近任务图标）；横滑第二页显示「未在导航 / 打开高德地图 / 静态底图」占位（新边距/新分屏比例下布局正常）；
+  logcat -b crash 中本应用 0 条。截图 11 / 12。
+  Android 9（emulator-5580）：versionName=0.8.0-system；首页与第二页占位正常；logcat -b crash 本应用 0 条。截图 09 / 10。
+
+9. 证据截图清单（docs/evidence/v0.8.0/）
+----------------------------------------
+01-home-quick-apps.png       首页：快捷应用卡（高德地图/嘟嘟桌面/QQ音乐/Lawnchair）+ 编辑胶囊 + 新 Dock（新最近任务图标、分屏键）
+02-quick-edit.png            快捷应用编辑态：完成胶囊高亮 + 提示 Toast「拖动图标可交换位置，点格子可更换应用」
+03-quick-picker.png          快捷应用选择器（第 1 格）：清空该格 / 关闭 / 13 个应用 / 滚动条
+03b-quick-picker-amap.png    选择器滚动到底部：高德地图可选中
+04-nav-split-default.png     第二页默认分屏（ratio≈0.74）：左卡真实高德内嵌（铺满 1:1）+ 右卡真实网易云音乐/歌词/进度条 + Dock 分屏高亮
+05-nav-split-dragged.png     拖动分隔条后（ratio≈0.773）：地图卡加宽、音乐卡缩窄，虚拟屏同步 resize
+06-nav-seek-drag.png         拖动进度条中：高亮滑块 + 预览时间 2:55/4:11（松手后下发 seek 175664ms）
+07-drawer-all-apps.png       全部应用滚动到底部：高德地图可见
+08-dock-recents-split.png    Dock 局部放大：新最近任务图标（叠放任务卡）与「分屏」胶囊
+09-api28-home.png            Android 9 首页
+10-api28-nav.png             Android 9 第二页静态占位（新边距/分屏比例）
+11-api29-home.png            Android 10 首页
+12-api29-nav.png             Android 10 第二页静态占位（新边距/分屏比例）

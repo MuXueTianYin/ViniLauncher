@@ -1,6 +1,7 @@
 package com.e03.launcher.ui.widget
 
 import android.content.Context
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
@@ -15,9 +16,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import com.e03.launcher.core.Design
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import java.lang.reflect.Method
+import kotlin.math.roundToInt
 
 /**
  * 第二页地图卡：把高德地图车机版嵌进桌面。
@@ -52,7 +55,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var amapPkg: String = ""
 
     private val texture: TextureView = TextureView(context).apply {
-        isOpaque = false
+        isOpaque = true
         isClickable = true
         background = null
     }
@@ -62,10 +65,34 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var displayId: Int = -1
     private var inputForwarder: Any? = null
     private var inputManager: Any? = null
+    private var injectMethod: Method? = null
+    private var setDisplayIdMethod: Method? = null
     private var launched = false
     private var lastVW = 0
     private var lastVH = 0
+    private var vdW = 0
+    private var vdH = 0
+    private var resizePreview = false
+    private var pendingViewW = 0
+    private var pendingViewH = 0
+    private var launcherTaskId = -1
+    private var launcherRootTaskId = -1
+    private var focusMethods: List<Method>? = null
     private val handler = Handler(Looper.getMainLooper())
+
+    /** 设计坐标 → 实际屏幕像素的缩放（与 LauncherView 的 content 缩放一致）。 */
+    private fun screenScale(): Float {
+        val dm = resources.displayMetrics
+        return Design.scaleFor(dm.widthPixels, dm.heightPixels).takeIf { it > 0f } ?: 1f
+    }
+
+    private fun densityForScreen(): Int =
+        (resources.displayMetrics.densityDpi * screenScale()).roundToInt().coerceAtLeast(120)
+
+    private fun physicalSize(viewW: Int, viewH: Int): Pair<Int, Int> {
+        val scale = screenScale()
+        return (viewW * scale).roundToInt().coerceAtLeast(1) to (viewH * scale).roundToInt().coerceAtLeast(1)
+    }
 
     init {
         amapPkg = resolvePackage()
@@ -146,6 +173,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             fail("拿不到 DisplayManager")
             return
         }
+        // 虚拟屏按实际屏幕像素建屏（不再是设计像素），密度同比缩放以保持 dp 布局一致
+        val (pw, ph) = physicalSize(w, h)
+        val dpi = densityForScreen()
         val vd = runCatching {
             val method = dm.javaClass.getMethod(
                 "createVirtualDisplay",
@@ -157,7 +187,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 Int::class.javaPrimitiveType,
             )
             method.invoke(
-                dm, "E03 高德地图", w, h, resources.displayMetrics.densityDpi,
+                dm, "E03 高德地图", pw, ph, dpi,
                 surface, FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY,
             ) as? VirtualDisplay
         }.onFailure {
@@ -175,11 +205,107 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }
         lastVW = w
         lastVH = h
-        Logx.i(LogTags.NAV_UI, "高德嵌入虚拟屏就绪", "display" to displayId, "size" to "${w}x$h")
+        vdW = pw
+        vdH = ph
+        applyTextureTransform()
+        Logx.i(LogTags.NAV_UI, "高德嵌入虚拟屏就绪", "display" to displayId, "size" to "${pw}x$ph", "density" to dpi, "view" to "${w}x$h")
+        // 先把虚拟屏锁成忽略方向请求（高德声明 screenOrientation=user，启动瞬间会把整块屏转成竖屏，
+        // MuMu 会跟着把窗口转 90°）；再告诉 WM 不要覆盖虚拟屏显示信息
+        lockDisplayOrientation(displayId)
         dontOverrideDisplayInfo(displayId)
         createInputForwarder(displayId)
-        launch(displayId)
-        scheduleMigrate()
+        // 虚拟屏刚创建时 WMS 会先按主屏方向给一帧竖屏配置（670x1118），异步切回横屏后再启动高德，
+        // 否则 MuMu 的标签页/任务监听会拿到竖屏配置把窗口转 90°（冷启动首次打开必现）
+        waitLandscapeThenLaunch(displayId)
+    }
+
+    private var launchPendingId = -1
+    private var launchWaits = 0
+    private var lastLaunchAt = 0L
+    private val launchPoll = Runnable { pollLaunch() }
+
+    private fun waitLandscapeThenLaunch(id: Int) {
+        launchPendingId = id
+        launchWaits = 0
+        // 给 WMS 约 180ms 把虚拟屏方向配置从创建初的竖屏翻转处理成横屏，再启动高德
+        handler.postDelayed(launchPoll, 180L)
+    }
+
+    private fun pollLaunch() {
+        val id = launchPendingId
+        if (id <= 0 || id != displayId || virtualDisplay == null) return
+        val dm = android.util.DisplayMetrics()
+        val landscape = runCatching {
+            val d = virtualDisplay!!.display
+            @Suppress("DEPRECATION")
+            d.getRealMetrics(dm)
+            dm.widthPixels >= dm.heightPixels
+        }.getOrDefault(false)
+        if (landscape || launchWaits >= 25) {
+            launchPendingId = -1
+            Logx.i(LogTags.NAV_UI, "高德嵌入启动时机", "waits" to launchWaits, "landscape" to landscape)
+            launch(id)
+            scheduleMigrate()
+            return
+        }
+        launchWaits++
+        handler.postDelayed(launchPoll, 20L)
+    }
+
+    /** 虚拟屏忽略 Activity 方向请求：避免高德启动瞬间把虚拟屏转成竖屏/触发外层窗口旋转。 */
+    private fun lockDisplayOrientation(id: Int) {
+        val services = listOfNotNull(
+            runCatching { Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) }.getOrNull(),
+            wmService(),
+        )
+        for (svc in services) {
+            val methods = runCatching { svc.javaClass.methods.filter { it.name == "setIgnoreOrientationRequest" } }.getOrDefault(emptyList())
+            for (m in methods) {
+                val ok = runCatching {
+                    m.isAccessible = true
+                    when (m.parameterTypes.size) {
+                        2 -> if (m.parameterTypes[0] == Int::class.javaPrimitiveType) m.invoke(svc, id, true) else m.invoke(svc, true, id)
+                        1 -> m.invoke(svc, true)
+                        else -> false
+                    }
+                    true
+                }.getOrDefault(false)
+                if (ok) {
+                    Logx.i(LogTags.NAV_UI, "高德嵌入锁定虚拟屏方向", "display" to id, "params" to m.parameterTypes.size)
+                    return
+                }
+            }
+        }
+        Logx.w(LogTags.NAV_UI, "高德嵌入锁定虚拟屏方向失败", "display" to id)
+    }
+
+    private fun wmService(): Any? {
+        for (name in WM_GLOBAL_CLASSES) {
+            val wm = runCatching {
+                Class.forName(name).getMethod("getWindowManagerService").invoke(null)
+            }.getOrNull()
+            if (wm != null) return wm
+        }
+        return null
+    }
+
+    /** 拖动分屏时分隔条时暂停虚拟屏 resize，松手再一次性 resize。 */
+    fun beginPreviewResize() {
+        resizePreview = true
+        pendingViewW = 0
+        pendingViewH = 0
+    }
+
+    /** 结束拖动预览：按最新视图尺寸做一次虚拟屏 resize。 */
+    fun endPreviewResize() {
+        if (!resizePreview) return
+        resizePreview = false
+        val w = pendingViewW
+        val h = pendingViewH
+        pendingViewW = 0
+        pendingViewH = 0
+        if (w > 0 && h > 0) resizeDisplay(w, h)
+        post { updateTapExcludeRegion() }
     }
 
     private val migrateDelays = longArrayOf(350, 800, 1500, 2500, 4000)
@@ -241,15 +367,50 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     private fun resizeDisplay(w: Int, h: Int) {
         val vd = virtualDisplay ?: return
-        if (w <= 0 || h <= 0 || (w == lastVW && h == lastVH)) return
+        if (w <= 0 || h <= 0) return
+        if (resizePreview) {
+            pendingViewW = w
+            pendingViewH = h
+            applyTextureTransform()
+            return
+        }
+        if (w == lastVW && h == lastVH) {
+            applyTextureTransform()
+            return
+        }
         lastVW = w
         lastVH = h
-        runCatching { vd.resize(w, h, resources.displayMetrics.densityDpi) }
-        Logx.d(LogTags.NAV_UI, "高德嵌入虚拟屏改尺寸", "size" to "${w}x$h")
+        val (pw, ph) = physicalSize(w, h)
+        vdW = pw
+        vdH = ph
+        applyTextureTransform()
+        runCatching { vd.resize(pw, ph, densityForScreen()) }
+        Logx.d(LogTags.NAV_UI, "高德嵌入虚拟屏改尺寸", "size" to "${pw}x$ph", "view" to "${w}x$h")
+    }
+
+    /**
+     * 虚拟屏按实际屏幕像素建屏（比设计像素小），TextureView 的缓冲按 1:1 视图像素绘制，
+     * 需要用 setTransform 把低分辨率纹理放大回视图尺寸，才能铺满且物理像素 1:1。
+     */
+    private fun applyTextureTransform() {
+        val vw = texture.width
+        val vh = texture.height
+        if (vw <= 0 || vh <= 0 || vdW <= 0 || vdH <= 0) {
+            texture.setTransform(null)
+            return
+        }
+        val sx = vw.toFloat() / vdW
+        val sy = vh.toFloat() / vdH
+        if (kotlin.math.abs(sx - 1f) < 0.002f && kotlin.math.abs(sy - 1f) < 0.002f) {
+            texture.setTransform(null)
+        } else {
+            texture.setTransform(Matrix().apply { setScale(sx, sy) })
+        }
     }
 
     private fun launch(displayId: Int) {
         if (launched) return
+        lastLaunchAt = android.os.SystemClock.uptimeMillis()
         val pm = context.packageManager
         // 直接用 MainMapActivity：走 launcher 的 UsbFillActivity 会把 MainMapActivity 落回主屏（实测）
         val main = android.content.ComponentName(amapPkg, MAIN_ACTIVITY)
@@ -286,12 +447,19 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         inputManager = runCatching {
             Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null)
         }.getOrNull()
+        // 反射方法只解析一次：之前每个 MOVE 事件都会 getMethods() 分配整个方法表，是拖动卡顿的来源之一
+        injectMethod = inputManager?.javaClass?.methods?.firstOrNull {
+            it.name == "injectInputEvent" && it.parameterTypes.size == 2
+        }?.also { it.isAccessible = true }
+        setDisplayIdMethod = runCatching {
+            MotionEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+        }.getOrNull()
         Logx.i(
             LogTags.NAV_UI,
             "高德嵌入触摸通道",
             "display" to id,
             "forwarder" to (forwarder != null),
-            "inject" to (inputManager != null),
+            "inject" to (injectMethod != null),
         )
     }
 
@@ -314,13 +482,16 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
             return true
         }
-        // Android 10+ 没有 createInputForwarder：复制事件 → setDisplayId(虚拟屏) → injectInputEvent
+        // Android 10+ 没有 createInputForwarder：按虚拟屏/视图尺寸比例换算事件 → setDisplayId → injectInputEvent
         val im = inputManager ?: return false
-        val copy = MotionEvent.obtain(event)
+        val inject = injectMethod ?: return false
+        val copy = scaledCopy(event)
         val displayOk = runCatching {
-            val setDisplay = copy.javaClass.getMethod("setDisplayId", Int::class.javaPrimitiveType)
-            setDisplay.isAccessible = true
-            setDisplay.invoke(copy, displayId)
+            setDisplayIdMethod?.invoke(copy, displayId) ?: runCatching {
+                val m = MotionEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType)
+                m.isAccessible = true
+                m.invoke(copy, displayId)
+            }.getOrThrow()
             true
         }.getOrElse {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -333,10 +504,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             return true
         }
         val ok = runCatching {
-            val inject = im.javaClass.methods.firstOrNull {
-                it.name == "injectInputEvent" && it.parameterTypes.size == 2
-            } ?: return@runCatching false
-            inject.isAccessible = true
             inject.invoke(im, copy, 0)
             true
         }.getOrDefault(false)
@@ -344,44 +511,97 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         if (event.actionMasked == MotionEvent.ACTION_DOWN && !ok) {
             Logx.d(LogTags.NAV_UI, "高德嵌入 injectInputEvent 失败")
         }
-        // 注入到虚拟屏后系统焦点会切到虚拟屏上的高德，把焦点抢回主屏桌面，否则 HOME/翻页/按键会失效
-        handler.removeCallbacks(focusRunnable)
-        handler.postDelayed(focusRunnable, 40L)
+        // 注入到虚拟屏后系统焦点可能切到虚拟屏上的高德：按下/抬起后抢回主屏桌面焦点
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
+            handler.removeCallbacks(focusRunnable)
+            handler.removeCallbacks(focusRunnable2)
+            handler.postDelayed(focusRunnable, 40L)
+            handler.postDelayed(focusRunnable2, 180L)
+        }
         return true
     }
 
-    private val focusRunnable = Runnable { restoreLauncherFocus() }
+    /** 视图坐标（设计像素）→ 虚拟屏物理像素的 MotionEvent 副本（支持多指缩放地图）。 */
+    private fun scaledCopy(event: MotionEvent): MotionEvent {
+        val vw = texture.width
+        val vh = texture.height
+        if (vw <= 0 || vh <= 0 || vdW <= 0 || vdH <= 0) return MotionEvent.obtain(event)
+        val sx = vdW.toFloat() / vw
+        val sy = vdH.toFloat() / vh
+        if (sx == 1f && sy == 1f) return MotionEvent.obtain(event)
+        val n = event.pointerCount
+        val props = Array(n) { MotionEvent.PointerProperties() }
+        val coords = Array(n) { MotionEvent.PointerCoords() }
+        for (i in 0 until n) {
+            event.getPointerProperties(i, props[i])
+            event.getPointerCoords(i, coords[i])
+            coords[i].x *= sx
+            coords[i].y *= sy
+        }
+        return MotionEvent.obtain(
+            event.downTime, event.eventTime, event.action, n, props, coords,
+            event.metaState, event.buttonState, event.xPrecision * sx, event.yPrecision * sy,
+            event.deviceId, event.edgeFlags, event.source, event.flags,
+        )
+    }
 
-    /** 把系统输入焦点切回主屏的桌面任务（setFocusedTask / setFocusedRootTask）。 */
+    private val focusRunnable = Runnable { restoreLauncherFocus() }
+    private val focusRunnable2 = Runnable { restoreLauncherFocus() }
+
+    /** 把系统输入焦点切回主屏的桌面任务（setFocusedTask / setFocusedRootTask）；任务 id 与方法列表缓存复用。 */
     private fun restoreLauncherFocus() {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
-        val tasks = runCatching {
-            @Suppress("DEPRECATION")
-            am.getRunningTasks(80)
-        }.getOrNull() ?: return
-        val own = tasks.firstOrNull { t ->
-            val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            (base?.packageName == context.packageName || top?.packageName == context.packageName)
-        } ?: return
-        val taskId = runCatching { own.javaClass.getField("taskId").getInt(own) }.getOrNull()
-            ?: runCatching { own.javaClass.getField("id").getInt(own) }.getOrNull() ?: return
         val svc = runCatching {
             Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
-        }.getOrNull() ?: return
-        val candidates = svc.javaClass.methods.filter {
-            it.name == "setFocusedTask" || it.name == "setFocusedRootTask"
+        }.getOrNull() ?: run {
+            Logx.d(LogTags.NAV_UI, "焦点回收跳过", "reason" to "ATMS 不可用")
+            return
         }
-        for (m in candidates) {
+        val methods = focusMethods ?: runCatching {
+            svc.javaClass.methods.filter { it.name == "setFocusedTask" || it.name == "setFocusedRootTask" }
+        }.getOrDefault(emptyList()).also { focusMethods = it }
+        if (methods.isEmpty()) {
+            Logx.d(LogTags.NAV_UI, "焦点回收跳过", "reason" to "无焦点方法")
+            return
+        }
+        var taskId = launcherTaskId
+        var rootId = launcherRootTaskId
+        if (taskId <= 0) {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
+            val tasks = runCatching {
+                @Suppress("DEPRECATION")
+                am.getRunningTasks(80)
+            }.getOrNull() ?: return
+            val own = tasks.firstOrNull { t ->
+                val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
+                val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
+                (base?.packageName == context.packageName || top?.packageName == context.packageName)
+            } ?: run {
+                Logx.d(LogTags.NAV_UI, "焦点回收跳过", "reason" to "未找到本桌面任务")
+                return
+            }
+            taskId = runCatching { own.javaClass.getField("taskId").getInt(own) }.getOrNull()
+                ?: runCatching { own.javaClass.getField("id").getInt(own) }.getOrNull() ?: return
+            rootId = runCatching { own.javaClass.getField("parentTaskId").getInt(own) }.getOrNull()?.takeIf { it > 0 } ?: taskId
+            launcherTaskId = taskId
+            launcherRootTaskId = rootId
+        }
+        for (m in methods.sortedBy { if (it.name == "setFocusedTask") 0 else 1 }) {
+            val id = if (m.name == "setFocusedRootTask") rootId else taskId
             val ok = runCatching {
                 m.isAccessible = true
                 when (m.parameterTypes.size) {
-                    1 -> m.invoke(svc, taskId)
-                    2 -> m.invoke(svc, taskId, 0)
+                    1 -> m.invoke(svc, id)
+                    2 -> {
+                        val second: Any = if (m.parameterTypes[1] == Boolean::class.javaPrimitiveType) true else 0
+                        m.invoke(svc, id, second)
+                    }
                     else -> return@runCatching false
                 }
                 true
-            }.getOrDefault(false)
+            }.getOrElse {
+                Logx.d(LogTags.NAV_UI, "焦点回收异常", "method" to m.name, "params" to m.parameterTypes.size, "reason" to "${it.javaClass.simpleName}: ${it.message}")
+                false
+            }
             if (ok) return
         }
     }
@@ -405,13 +625,24 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     }
 
     private fun releaseDisplay() {
+        handler.removeCallbacks(launchPoll)
+        launchPendingId = -1
         inputForwarder = null
+        inputManager = null
+        injectMethod = null
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         textureSurface?.let { runCatching { it.release() } }
         textureSurface = null
         displayId = -1
         launched = false
+        vdW = 0
+        vdH = 0
+        lastVW = 0
+        lastVH = 0
+        launcherTaskId = -1
+        launcherRootTaskId = -1
+        focusMethods = null
     }
 
     override fun onAttachedToWindow() {
@@ -422,7 +653,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (changed) post { updateTapExcludeRegion() }
+        if (changed && !resizePreview) post { updateTapExcludeRegion() }
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -450,6 +681,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             base?.packageName == amapPkg || top?.packageName == amapPkg
         }
         if (alive) return
+        // 首次建屏后还没到延迟启动时机 / 刚发起启动任务尚未出现：不要在这里抢先拉起（会绕过横屏等待）
+        if (launchPendingId > 0 || android.os.SystemClock.uptimeMillis() - lastLaunchAt < 2500L) return
         launched = false
         launch(displayId)
         scheduleMigrate()
@@ -469,8 +702,12 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             session = runCatching { Class.forName(name).getMethod("getWindowSession").invoke(null) }.getOrNull()
             if (session != null) break
         }
-        val m = session?.javaClass?.methods?.firstOrNull { it.name == "updateTapExcludeRegion" }
-        if (window == null || session == null || m == null) return
+        // Android 11+ 签名变成 (IWindow, Region)：实测调用后主屏该矩形变成「无触摸窗口」导致点地图被丢弃，
+        // 所以只在 6 参旧签名（Android 9/10）上登记，Android 12 靠 restoreLauncherFocus 回收焦点。
+        val m = session?.javaClass?.methods?.firstOrNull {
+            it.name == "updateTapExcludeRegion" && it.parameterTypes.size == 6
+        } ?: return
+        if (window == null) return
         val loc = IntArray(2)
         view.getLocationOnScreen(loc)
         val dm = resources.displayMetrics
@@ -479,24 +716,13 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val h = (view.height * scale).toInt()
         runCatching {
             m.isAccessible = true
-            if (m.parameterTypes.size == 2) {
-                // Android 11+：updateTapExcludeRegion(IWindow, Region)
-                val iWindow = runCatching { window.javaClass.getMethod("getIWindow").invoke(window) }.getOrNull()
-                if (iWindow != null) {
-                    val region = android.graphics.Region(loc[0], loc[1], loc[0] + w, loc[1] + h)
-                    m.invoke(session, iWindow, region)
-                }
-            } else {
-                // Android 9/10：updateTapExcludeRegion(Window|IBinder, hashCode, x, y, w, h)
-                val first: Any? = when {
-                    m.parameterTypes[0].isAssignableFrom(android.view.Window::class.java) -> window
-                    m.parameterTypes[0].isAssignableFrom(android.os.IBinder::class.java) ->
-                        runCatching { window.javaClass.getMethod("getWindowToken").invoke(window) }.getOrNull()
-                    else -> null
-                }
-                m.invoke(session, first, view.hashCode(), loc[0], loc[1], w, h)
+            val first: Any? = when {
+                m.parameterTypes[0].isAssignableFrom(android.view.Window::class.java) -> window
+                m.parameterTypes[0].isAssignableFrom(android.os.IBinder::class.java) ->
+                    runCatching { window.javaClass.getMethod("getWindowToken").invoke(window) }.getOrNull()
+                else -> null
             }
-            Unit
+            m.invoke(session, first, view.hashCode(), loc[0], loc[1], w, h)
         }
     }
 

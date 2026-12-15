@@ -6,13 +6,14 @@ import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import com.e03.launcher.core.AppItem
 import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.InstalledApp
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.AppIcons
 import com.e03.launcher.ui.CarTop
@@ -30,13 +31,28 @@ import kotlin.math.abs
 class ScenePage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
     var onClimateChanged: (() -> Unit)? = null
-    var onQuickApp: ((AppItem) -> Unit)? = null
+    var onQuickApp: ((InstalledApp) -> Unit)? = null
+    var onQuickToggleEdit: (() -> Unit)? = null
+    var onQuickPick: ((Int) -> Unit)? = null
+    var onQuickSwap: ((Int, Int) -> Unit)? = null
     var onOpenPlayer: (() -> Unit)? = null
     var lyricEnabled = true
     var lyricScale = 1f
 
-    /** 快捷应用的真实图标（与 `state.apps` 同序；为空或某项为 null 时退回程序化图标）。 */
-    var quickIcons: List<Drawable?> = emptyList()
+    /** 首页左下快捷应用卡 4 格（null = 空槽，显示「添加」）。 */
+    var quickApps: List<InstalledApp?> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** 快捷应用卡编辑态：点格子从全部应用选择，拖动格子交换位置。 */
+    var quickEditing: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
     private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
 
@@ -49,8 +65,17 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private var favorite = false
     private var downX = 0f
     private var downY = 0f
+    private var quickTouchMode = 0
+    private var quickDownSlot = -1
+    private var quickTargetSlot = -1
+    private var quickDrag = false
+    private var quickLastX = 0f
+    private var quickLastY = 0f
     private val dateFormat = SimpleDateFormat("yyyy年M月d日 · EEEE", Locale.CHINA)
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    /** 快捷应用卡矩形（设计坐标），供 LauncherView 在编辑/拖拽时屏蔽翻页手势。 */
+    fun quickCardRect(): RectF? = layoutRects()[CardLayout.QUICK]
 
     fun setCardLayout(layout: List<CardLayout.Slot>) {
         cardLayout = CardLayout.normalize(layout)
@@ -158,23 +183,62 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     // ---------------------------------------------------------------- 卡片：快捷应用
 
+    private fun quickEditRect(r: RectF): RectF = Ui.rect(r.right - 76f, r.top + 8f, r.right - 12f, r.top + 36f)
+
+    private fun quickSlotAt(r: RectF, x: Float, y: Float): Int {
+        if (!r.contains(x, y) || y < r.top + 28f) return -1
+        val pad = 18f
+        val slotW = (r.width() - pad * 2f) / 4f
+        return ((x - r.left - pad) / slotW).toInt().coerceIn(0, 3)
+    }
+
+    private fun drawQuickIcon(c: Canvas, tile: RectF, app: InstalledApp, index: Int) {
+        val drawable = app.icon?.constantState?.newDrawable()?.mutate() ?: app.icon
+        if (drawable != null) {
+            drawable.bounds = Rect(tile.left.toInt(), tile.top.toInt(), tile.right.toInt(), tile.bottom.toInt())
+            drawable.draw(c)
+        } else {
+            AppIcons.draw(c, tile, AppItem(app.label, app.pkg.hashCode()), index)
+        }
+    }
+
     private fun drawQuickCard(c: Canvas, r: RectF) {
         val p = Skin.pal
         Ui.card(c, r)
         val pad = 18f
         val slotW = (r.width() - pad * 2f) / 4f
-        val apps = state.apps.take(4)
-        for (i in apps.indices) {
+        val editRect = quickEditRect(r)
+        Ui.pill(c, editRect, if (quickEditing) p.accent else Ui.withAlpha(p.text, 0x22), if (quickEditing) null else p.stroke)
+        Ui.text(c, if (quickEditing) "完成" else "编辑", editRect.centerX(), editRect.centerY(), 15f, if (quickEditing) p.accentInk else p.textDim, bold = true, align = Ui.Align.CENTER)
+        for (i in 0 until 4) {
             val cx = r.left + pad + slotW * (i + 0.5f)
-            val tile = Ui.rect(cx - 21f, r.top + 37f, cx + 21f, r.top + 79f)
-            val icon = quickIcons.getOrNull(i)
-            if (icon != null) {
-                icon.bounds = Rect(tile.left.toInt(), tile.top.toInt(), tile.right.toInt(), tile.bottom.toInt())
-                icon.draw(c)
-            } else {
-                AppIcons.draw(c, tile, apps[i], i)
+            val app = quickApps.getOrNull(i)
+            val dragging = quickEditing && quickDrag && quickDownSlot == i
+            val target = quickEditing && quickDrag && quickTargetSlot == i && quickTargetSlot != quickDownSlot
+            if (quickEditing) {
+                val box = Ui.rect(cx - slotW * 0.46f, r.top + 32f, cx + slotW * 0.46f, r.bottom - 10f)
+                Ui.fillRound(c, box, 14f, if (target) p.accentSoft else Ui.withAlpha(p.text, 0x12))
+                if (target) Ui.strokeRound(c, box, 14f, p.accent, 1.6f)
             }
-            Ui.text(c, Ui.fitText(apps[i].name, 17f, slotW - 4f), cx, r.top + 100f, 17f, p.text, align = Ui.Align.CENTER)
+            if (app != null) {
+                if (!dragging) {
+                    val tile = Ui.rect(cx - 21f, r.top + 37f, cx + 21f, r.top + 79f)
+                    drawQuickIcon(c, tile, app, i)
+                    Ui.text(c, Ui.fitText(app.label, 17f, slotW - 4f), cx, r.top + 100f, 17f, p.text, align = Ui.Align.CENTER)
+                }
+            } else {
+                val tile = Ui.rect(cx - 21f, r.top + 37f, cx + 21f, r.top + 79f)
+                Ui.fillRound(c, tile, 12f, Ui.withAlpha(p.text, 0x14))
+                Ui.strokeRound(c, tile, 12f, p.stroke, 1.2f)
+                Icons.draw(c, Icons.Kind.PLUS, cx, tile.centerY(), 20f, p.textDim)
+                Ui.text(c, "添加", cx, r.top + 100f, 17f, p.textDim, align = Ui.Align.CENTER)
+            }
+        }
+        if (quickEditing && quickDrag && quickDownSlot in 0..3) {
+            val app = quickApps.getOrNull(quickDownSlot)
+            Ui.fillRound(c, Ui.rect(quickLastX - 30f, quickLastY - 30f, quickLastX + 30f, quickLastY + 30f), 16f, Ui.withAlpha(p.surface, 0xF2))
+            val tile = Ui.rect(quickLastX - 23f, quickLastY - 23f, quickLastX + 23f, quickLastY + 23f)
+            if (app != null) drawQuickIcon(c, tile, app, quickDownSlot) else Icons.draw(c, Icons.Kind.PLUS, quickLastX, quickLastY, 24f, p.text)
         }
     }
 
@@ -356,16 +420,79 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     // ---------------------------------------------------------------- 交互
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val quick = layoutRects()[CardLayout.QUICK]
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
+                quickTouchMode = 0
+                quickDownSlot = -1
+                quickTargetSlot = -1
+                quickDrag = false
+                if (quick != null && quick.contains(event.x, event.y)) {
+                    if (quickEditRect(quick).contains(event.x, event.y)) {
+                        quickTouchMode = 3
+                    } else {
+                        val idx = quickSlotAt(quick, event.x, event.y)
+                        if (idx >= 0) {
+                            quickTouchMode = 1
+                            quickDownSlot = idx
+                            if (quickEditing) (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (quickTouchMode == 1 && quickEditing) {
+                    if (!quickDrag && abs(event.x - downX) + abs(event.y - downY) > 24f) {
+                        quickDrag = true
+                        (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (quickDrag) {
+                        quickLastX = event.x
+                        quickLastY = event.y
+                        quickTargetSlot = quick?.let { quickSlotAt(it, event.x, event.y) } ?: -1
+                        invalidate()
+                    }
+                }
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (quickTouchMode != 0) {
+                    val moved = abs(event.x - downX) >= 24f || abs(event.y - downY) >= 24f
+                    when (quickTouchMode) {
+                        3 -> if (!moved) onQuickToggleEdit?.invoke()
+                        1 -> {
+                            if (quickDrag) {
+                                val target = quick?.let { quickSlotAt(it, event.x, event.y) } ?: -1
+                                if (target >= 0 && target != quickDownSlot) onQuickSwap?.invoke(quickDownSlot, target)
+                            } else if (!moved) {
+                                val slot = quickDownSlot
+                                val app = quickApps.getOrNull(slot)
+                                if (quickEditing || app == null) onQuickPick?.invoke(slot)
+                                else onQuickApp?.invoke(app)
+                            }
+                        }
+                    }
+                    quickTouchMode = 0
+                    quickDrag = false
+                    quickDownSlot = -1
+                    quickTargetSlot = -1
+                    invalidate()
+                    return true
+                }
                 if (abs(event.x - downX) < 24f && abs(event.y - downY) < 24f) {
                     handleTap(event.x, event.y)
                 }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                quickTouchMode = 0
+                quickDrag = false
+                quickDownSlot = -1
+                quickTargetSlot = -1
+                invalidate()
                 return true
             }
         }
@@ -389,15 +516,6 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             // 空态：点卡片任意位置拉起播放器
             if (!state.media.hasTrack && r.contains(x, y)) {
                 onOpenPlayer?.invoke()
-                return
-            }
-        }
-        rects[CardLayout.QUICK]?.let { r ->
-            if (r.contains(x, y)) {
-                val pad = 18f
-                val slotW = (r.width() - pad * 2f) / 4f
-                val idx = ((x - r.left - pad) / slotW).toInt().coerceIn(0, 3)
-                state.apps.getOrNull(idx)?.let { onQuickApp?.invoke(it) }
                 return
             }
         }

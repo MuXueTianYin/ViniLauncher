@@ -15,7 +15,6 @@ import android.widget.Toast
 import android.widget.VideoView
 import com.e03.launcher.MainActivity
 import com.e03.launcher.core.AdbAutoStart
-import com.e03.launcher.core.AppItem
 import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
@@ -117,8 +116,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             syncLiveState()
             checkWallpaperCarousel()
             status.invalidate()
-            scene.invalidate()
-            nav.invalidate()
+            // 只刷新当前可见页，避免第二页内嵌高德时还每秒重绘首页/隐藏页
+            if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
             dock.invalidate()
             handler.postDelayed(this, 1000L)
         }
@@ -149,25 +148,44 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onClimateChanged = { invalidateClimate() }
             onOpenPlayer = { openPlayer() }
             onQuickApp = { app ->
-                val target = installedApps.firstOrNull { it.label == app.name }
-                if (target == null || !InstalledApps.launch(context, target)) toast("无法打开「${app.name}」")
+                if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
+            }
+            onQuickToggleEdit = {
+                scene.quickEditing = !scene.quickEditing
+                if (scene.quickEditing) toast("拖动图标可交换位置，点格子可更换应用")
+                scene.invalidate()
+            }
+            onQuickPick = { slot -> openQuickPicker(slot) }
+            onQuickSwap = { from, to ->
+                ensureQuickAppsSaved()
+                prefs.swapSceneQuickSlots(from, to)
+                refreshSceneQuickApps()
             }
         }
         nav = NavPage(context, state).apply {
+            splitRatio = prefs.navSplitRatio
             onPlayPause = { togglePlay() }
             onPrev = { prevTrack() }
             onNext = { nextTrack() }
             onOpenPlayer = { openPlayer() }
             onOpenMap = { openMap() }
+            onSeek = { ms -> seekMedia(ms) }
+            onSplitChange = { ratio, final -> onNavSplitChanged(ratio, final) }
         }
         applyUiPrefs()
         addChild(scene, 0, 0, Design.W, Design.H)
         addChild(nav, 0, 0, Design.W, Design.H)
         nav.visibility = View.INVISIBLE
         mapEmbed = MapEmbed(context).also { embed ->
-            addChild(embed, 68, 124, 1180, 804)
+            val inner = nav.mapInnerRect()
+            addChild(embed, inner.left.toInt(), inner.top.toInt(), inner.width().toInt(), inner.height().toInt())
             embed.visibility = View.GONE
-            embed.onFailed = { if (page == PAGE_NAV) embed.visibility = View.GONE }
+            embed.onFailed = {
+                nav.mapEmbedded = false
+                if (page == PAGE_NAV) embed.visibility = View.GONE
+                nav.invalidate()
+            }
+            nav.mapEmbedded = embed.available && !embed.failed
             Logx.i(LogTags.NAV_UI, "第二页高德嵌入", "available" to embed.available)
         }
 
@@ -213,17 +231,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 state.climate = state.climate.toggleDefrostFront()
                 invalidateClimate()
             }
-            onQuickSlot = { index -> onQuickSlot(index) }
+            onSplitToggle = { togglePage() }
         }
         addChild(dock, 0, 984, Design.W, 96)
 
-        applyDockQuickApps()
+        refreshSceneQuickApps()
         applyWallpaper()
         refreshPlatform()
     }
-
-    /** 待配置的 Dock 快捷槽下标（-1 = 普通打开抽屉）。 */
-    private var pendingQuickSlot = -1
 
     private fun addChild(view: View, x: Int, y: Int, w: Int, h: Int) {
         val lp = LayoutParams(w, h)
@@ -441,7 +456,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
         outgoing.visibility = View.INVISIBLE
 
         page = next
+        if (next != PAGE_SCENE && scene.quickEditing) scene.quickEditing = false
         mapEmbed.visibility = if (next == PAGE_NAV && mapEmbed.available && !mapEmbed.failed) View.VISIBLE else View.GONE
+        dock.splitActive = next == PAGE_NAV
+        dock.invalidate()
         incoming.animate().cancel()
         incoming.visibility = View.VISIBLE
         incoming.alpha = 0f
@@ -449,6 +467,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
         incoming.animate().alpha(1f).translationX(0f).setDuration(180L).start()
 
         dots.index = next
+    }
+
+    private fun togglePage() {
+        showPage(if (page == PAGE_NAV) PAGE_SCENE else PAGE_NAV)
     }
 
     private fun showOverlay(view: View) {
@@ -476,57 +498,110 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private fun installedApps(): List<InstalledApp> {
         if (installedApps.isEmpty()) installedApps = InstalledApps.query(context)
-        state.apps = installedApps.take(4).map { AppItem(it.label, it.pkg.hashCode()) }
-        // 快捷应用用真实图标（没有图标时才退回程序化绘制）
-        scene.quickIcons = installedApps.take(4).map { it.icon }
         return installedApps
+    }
+
+    /** 首页左下快捷应用卡：读取持久化配置（未配置过时用已安装应用前 4 个兜底）。 */
+    private fun refreshSceneQuickApps() {
+        val all = installedApps()
+        val pkgs = if (prefs.sceneQuickAppsConfigured) {
+            prefs.sceneQuickApps
+        } else {
+            List(4) { all.getOrNull(it)?.pkg ?: "" }
+        }
+        scene.quickApps = pkgs.map { pkg -> if (pkg.isBlank()) null else all.firstOrNull { it.pkg == pkg } }
+        scene.invalidate()
+    }
+
+    /** 首次编辑前把当前显示的默认 4 格写入偏好，避免只保存其中一格导致其它格变空。 */
+    private fun ensureQuickAppsSaved() {
+        if (prefs.sceneQuickAppsConfigured) return
+        val all = installedApps()
+        prefs.sceneQuickApps = List(4) { all.getOrNull(it)?.pkg ?: "" }
     }
 
     private fun openDrawer() {
         if (overlay != null) return
         val apps = installedApps()
-        val pickSlot = pendingQuickSlot
-        pendingQuickSlot = -1
         showOverlay(
             DrawerPage(
                 context,
                 apps,
                 onOpenApp = { app ->
                     closeOverlay(immediate = true)
-                    if (pickSlot >= 0) {
-                        prefs.setDockQuickSlot(pickSlot, app.pkg)
-                        applyDockQuickApps()
-                        toast("已设为快捷槽 ${pickSlot + 1}：${app.label}")
-                    } else if (!InstalledApps.launch(context, app)) {
-                        toast("无法打开「${app.label}」")
-                    }
+                    if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
                 },
                 onClose = { closeOverlay() },
             ),
         )
     }
 
-    /** Dock 快捷槽：显示已配置应用的真实图标。 */
-    private fun applyDockQuickApps() {
-        // 顺带把已安装应用与首页快捷应用图标准备好（state.apps / scene.quickIcons）
-        val all = installedApps()
-        val resolved = prefs.dockQuickApps.map { pkg ->
-            all.firstOrNull { it.pkg == pkg }
-        }
-        dock.quickApps = resolved
-        dock.invalidate()
+    /** 点击首页快捷应用格：打开全部应用选择器替换该格（允许清空）。 */
+    private fun openQuickPicker(slot: Int) {
+        if (overlay != null) return
+        showOverlay(
+            DrawerPage(
+                context,
+                installedApps(),
+                onOpenApp = {},
+                onClose = { closeOverlay() },
+                pickTitle = "选择快捷应用（第 ${slot + 1} 格）",
+                showClear = true,
+                onPick = { app ->
+                    closeOverlay(immediate = true)
+                    ensureQuickAppsSaved()
+                    if (app == null) {
+                        prefs.setSceneQuickSlot(slot, "")
+                        toast("已清空第 ${slot + 1} 格")
+                    } else {
+                        prefs.setSceneQuickSlot(slot, app.pkg)
+                        toast("已设为第 ${slot + 1} 格：${app.label}")
+                    }
+                    refreshSceneQuickApps()
+                },
+            ),
+        )
     }
 
-    /** 点快捷槽：有应用就打开，空槽进入「从抽屉里选应用」。 */
-    private fun onQuickSlot(index: Int) {
-        val app = dock.quickApps.getOrNull(index) ?: prefs.dockQuickApps
-            .getOrNull(index)?.let { pkg -> installedApps.firstOrNull { it.pkg == pkg } }
-        if (app != null) {
-            if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
-            return
+    /** 第二页拖动分隔条：实时调整地图卡与内嵌高德尺寸，松手保存比例并一次性 resize 虚拟屏。 */
+    private fun onNavSplitChanged(ratio: Float, final: Boolean) {
+        val lp = mapEmbed.layoutParams as? LayoutParams
+        val inner = nav.mapInnerRect()
+        val l = inner.left.toInt()
+        val t = inner.top.toInt()
+        val w = inner.width().toInt()
+        val h = inner.height().toInt()
+        if (lp != null && (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h)) {
+            lp.leftMargin = l
+            lp.topMargin = t
+            lp.width = w
+            lp.height = h
+            mapEmbed.layoutParams = lp
         }
-        pendingQuickSlot = index
-        openDrawer()
+        if (final) {
+            prefs.navSplitRatio = ratio
+            mapEmbed.endPreviewResize()
+            Logx.i(LogTags.NAV_UI, "第二页分屏比例", "ratio" to ratio, "map" to "${w}x$h")
+        } else {
+            mapEmbed.beginPreviewResize()
+        }
+    }
+
+    private fun seekMedia(positionMs: Long) {
+        mediaBridge.seekTo(positionMs)
+        val m = state.media
+        val tl = m.lyrics
+        state.media = if (tl != null) {
+            val idx = tl.indexAt(positionMs)
+            m.copy(
+                positionMs = positionMs,
+                lyricIndex = idx,
+                lyricWipe = if (idx >= 0) tl.wipeFraction(positionMs, idx, m.track.durationMs) else 0f,
+            )
+        } else {
+            m.copy(positionMs = positionMs)
+        }
+        invalidateMedia()
     }
 
     private fun openRecents() {
@@ -892,14 +967,29 @@ class LauncherView(context: Context) : FrameLayout(context) {
         return yDesign in 84f..984f
     }
 
-    /** 第二页地图卡内嵌高德时，地图区域不拦截横滑（留给高德拖地图），翻页仍可点胶囊或从右侧滑。 */
-    private fun inEmbeddedMapArea(xPx: Float, yPx: Float): Boolean {
-        if (page != PAGE_NAV || !mapEmbed.available || mapEmbed.failed || mapEmbed.visibility != View.VISIBLE) return false
+    /**
+     * 第二页：内嵌地图区 / 分屏分隔条 / 音乐卡进度条与控制键都不参与横滑翻页
+     * （地图拖动、拖进度条 seek、拖动分隔条都不应把页面滑回首页）；首页快捷卡编辑态同理。
+     */
+    private fun blocksPageSwipe(xPx: Float, yPx: Float): Boolean {
         val sx = content.scaleX.takeIf { it > 0f } ?: 1f
         val sy = content.scaleY.takeIf { it > 0f } ?: 1f
         val dx = (xPx - content.translationX) / sx
         val dy = (yPx - content.translationY) / sy
-        return dx in 48f..1268f && dy in 104f..948f
+        if (page == PAGE_NAV) {
+            if (mapEmbed.available && !mapEmbed.failed && mapEmbed.visibility == View.VISIBLE) {
+                val inner = nav.mapInnerRect()
+                if (dx in inner.left..inner.right && dy in inner.top..inner.bottom) return true
+            }
+            if (nav.isDividerHit(dx, dy)) return true
+            if (nav.isMediaControlArea(dx, dy)) return true
+            return false
+        }
+        if (page == PAGE_SCENE && scene.quickEditing) {
+            val q = scene.quickCardRect()
+            if (q != null && q.contains(dx, dy)) return true
+        }
+        return false
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -909,7 +999,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
-                trackingSwipe = pageBandContains(ev.y) && !inEmbeddedMapArea(ev.x, ev.y)
+                trackingSwipe = pageBandContains(ev.y) && !blocksPageSwipe(ev.x, ev.y)
                 swiping = false
                 return false
             }

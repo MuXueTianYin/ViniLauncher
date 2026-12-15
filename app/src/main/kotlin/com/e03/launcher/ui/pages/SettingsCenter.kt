@@ -326,7 +326,7 @@ class SettingsCenter(
             pickerOpen = true
             invalidate()
         }
-        switchRow(c, 250f, "启动后自动播放", prefs.autoLaunchMediaApp) {
+        switchRow(c, 250f, "启动后自动启动并播放", prefs.autoLaunchMediaApp) {
             prefs.autoLaunchMediaApp = it
             invalidate()
         }

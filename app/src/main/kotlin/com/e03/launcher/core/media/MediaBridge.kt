@@ -212,11 +212,42 @@ object MediaBridge {
         val ctx = context.applicationContext
         val p = prefs ?: Prefs(ctx).also { prefs = it }
         if (!p.autoLaunchMediaApp) return
+        // 优先用设置里选好的默认媒体源；默认源是通用兜底时退回上次真实播放过的播放器
         val source = MediaSources.byId(p.defaultMusicSource)
-        if (source.id == MediaSources.GENERIC_ID) return
-        val intent = MediaSources.launchIntent(ctx, source) ?: return
-        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        main.postDelayed({ transport("play") }, 1500L)
+        var intent = if (source.id != MediaSources.GENERIC_ID) MediaSources.launchIntent(ctx, source) else null
+        var resolvedFrom = source.id
+        if (intent == null) {
+            val altSource = MediaSources.byId(p.musicSource)
+            if (altSource.id != MediaSources.GENERIC_ID && altSource.id != source.id) {
+                intent = MediaSources.launchIntent(ctx, altSource)
+                if (intent != null) resolvedFrom = altSource.id
+            }
+            if (intent == null && lastPkg.isNotBlank()) {
+                intent = runCatching { ctx.packageManager.getLaunchIntentForPackage(lastPkg) }.getOrNull()
+                if (intent != null) resolvedFrom = lastPkg
+            }
+        }
+        if (intent == null) {
+            Logx.i(LogTags.MEDIA, "启动默认播放器跳过", "reason" to "未配置/未安装", "source" to source.id)
+            return
+        }
+        val ok = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        Logx.i(LogTags.MEDIA, "启动默认播放器", "from" to resolvedFrom, "ok" to ok)
+        if (ok) {
+            main.postDelayed({
+                invalidate()
+                transport("play")
+            }, 1800L)
+        }
+    }
+
+    /** 拖动进度条跳转（毫秒）：直接下发 MediaSession.transportControls.seekTo。 */
+    fun seekTo(positionMs: Long) {
+        val c = controller
+        Logx.d(LogTags.MEDIA, "媒体控制", "action" to "seek", "包名" to (c?.packageName ?: "无会话"), "位置" to positionMs)
+        if (c == null) return
+        runCatching { c.transportControls.seekTo(positionMs) }
+            .onFailure { Logx.w(LogTags.MEDIA, "seek 下发失败", "reason" to it.message) }
     }
 
     private fun isPlaying(): Boolean {

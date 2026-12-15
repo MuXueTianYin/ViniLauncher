@@ -39,7 +39,7 @@ class Prefs(context: Context) {
         set(value) { sp.edit().putString("design_music_source_v1", value).apply() }
 
     var autoLaunchMediaApp: Boolean
-        get() = sp.getBoolean("auto_launch_media_app", false)
+        get() = sp.getBoolean("auto_launch_media_app", true)
         set(value) { sp.edit().putBoolean("auto_launch_media_app", value).apply() }
 
     var hideStatus: Boolean
@@ -216,23 +216,47 @@ class Prefs(context: Context) {
         get() = flag("adb_wireless_boot_auto")
         set(v) = setFlag("adb_wireless_boot_auto", v)
 
-    // ---------------------------------------------------------------- Dock 快捷槽
+    // ---------------------------------------------------------------- 第二页分屏 / 首页快捷应用
 
-    /** 两个快捷槽的包名（固定 2 项，空串 = 空槽）。 */
-    var dockQuickApps: List<String>
-        get() = (sp.getString("dock_quick_apps", "") ?: "")
+    /** 第二页地图卡占左右卡总宽度的比例（0.5..0.85，默认 0.74）。 */
+    var navSplitRatio: Float
+        get() = sp.getFloat("nav_split_ratio", 0.74f).coerceIn(0.5f, 0.85f)
+        set(value) { sp.edit().putFloat("nav_split_ratio", value.coerceIn(0.5f, 0.85f)).apply() }
+
+    /** 首页左下快捷应用卡 4 格的包名（空串 = 空槽）；未配置过时由已安装应用前 4 个兜底。 */
+    var sceneQuickApps: List<String>
+        get() = (sp.getString("scene_quick_apps", "") ?: "")
             .split(',')
             .map { it.trim() }
-            .let { list -> List(2) { list.getOrElse(it) { "" } } }
-        set(v) = sp.edit().putString("dock_quick_apps", v.take(2).joinToString(",")).apply()
+            .let { list -> List(4) { list.getOrElse(it) { "" } } }
+        set(v) = sp.edit().putString("scene_quick_apps", v.take(4).joinToString(",")).apply()
 
-    /** 把某个应用放进指定快捷槽；放到另一个槽里的同一应用会被清掉。 */
-    fun setDockQuickSlot(index: Int, pkg: String) {
-        if (index !in 0..1) return
-        val slots = dockQuickApps.toMutableList()
-        for (i in slots.indices) if (i != index && slots[i] == pkg) slots[i] = ""
-        slots[index] = pkg
-        dockQuickApps = slots
+    /** 是否保存过首页快捷应用配置（区分「从未配置」与「用户清空」）。 */
+    val sceneQuickAppsConfigured: Boolean
+        get() = sp.contains("scene_quick_apps")
+
+    /** 把应用放进指定格；若该应用已在其它格，则两格交换位置；空包名清空该格。 */
+    fun setSceneQuickSlot(index: Int, pkg: String) {
+        if (index !in 0..3) return
+        val slots = sceneQuickApps.toMutableList()
+        if (pkg.isBlank()) {
+            slots[index] = ""
+        } else {
+            val other = slots.indexOfFirst { it == pkg }
+            if (other in 0..3 && other != index) slots[other] = slots[index]
+            slots[index] = pkg
+        }
+        sceneQuickApps = slots
+    }
+
+    /** 交换首页快捷应用卡两格位置。 */
+    fun swapSceneQuickSlots(a: Int, b: Int) {
+        if (a !in 0..3 || b !in 0..3 || a == b) return
+        val slots = sceneQuickApps.toMutableList()
+        val tmp = slots[a]
+        slots[a] = slots[b]
+        slots[b] = tmp
+        sceneQuickApps = slots
     }
 
     // ---------------------------------------------------------------- 通用键值（cardesk 兼容口径）

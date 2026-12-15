@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import android.view.View
 import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DeskState
-import com.e03.launcher.core.InstalledApp
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
@@ -17,7 +16,7 @@ import kotlin.math.abs
 
 /**
  * 底部通栏 Dock（1920×96 设计坐标，置于内容层 y=984，对照图一缩放后比例）：
- * 返回 / 主页 / 应用 / 后台管理 / 360 · 迷你媒体 · 电源 · 主驾温度 / 风量 / 副驾温度 / 前除霜 / 两个快捷位。
+ * 返回 / 主页 / 应用 / 后台管理 / 360 · 迷你媒体 · 电源 · 主驾温度 / 风量 / 副驾温度 / 前除霜 / 分屏切换。
  */
 class DockBarView(context: Context, private val state: DeskState) : View(context) {
     var onBack: (() -> Unit)? = null
@@ -33,13 +32,10 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     var onTemp: ((Boolean, Float) -> Unit)? = null
     var onClimate: (() -> Unit)? = null
     var onDefrost: (() -> Unit)? = null
-    var onQuickSlot: ((Int) -> Unit)? = null
+    var onSplitToggle: (() -> Unit)? = null
 
-    /** 两个快捷槽的应用（null = 空槽，画「+」）。 */
-    var quickApps: List<InstalledApp?> = emptyList()
-
-    private val quickIcons = HashMap<String, Bitmap>()
-    private val quickPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    /** 当前是否在第二页分屏（高亮分屏胶囊）。 */
+    var splitActive: Boolean = false
 
     private var downX = 0f
     private var downY = 0f
@@ -48,6 +44,7 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         /** Dock 高度（设计像素），与 LauncherView 里的 addChild(dock, 0, 984, …) 对应。 */
         const val HEIGHT = 96f
         private const val CY = 48f
+        private val SPLIT_RECT = Ui.rect(1748f, 30f, 1852f, 66f)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -98,37 +95,10 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         // 前除霜
         val defrost = on && state.climate.defrostFront
         Icons.draw(canvas, Icons.Kind.DEFROST, 1640f, cy, 40f, if (defrost) p.warn else ink)
-        // 快捷位（已配置显示真实应用图标，空槽画「+」）
-        drawQuickSlot(canvas, 1745f, quickApps.getOrNull(0))
-        drawQuickSlot(canvas, 1850f, quickApps.getOrNull(1))
-    }
-
-    private fun drawQuickSlot(c: Canvas, cx: Float, app: InstalledApp?) {
-        if (app == null) {
-            Icons.draw(c, Icons.Kind.PLUS, cx, CY, 26f, Skin.pal.text)
-            return
-        }
-        val bmp = quickIconFor(app)
-        if (bmp == null) {
-            Ui.text(c, app.label.take(1), cx, CY, 20f, Skin.pal.text, bold = true, align = Ui.Align.CENTER)
-            return
-        }
-        val r = android.graphics.RectF(cx - 19f, 29f, cx + 19f, 67f)
-        c.drawBitmap(bmp, null, r, quickPaint)
-    }
-
-    private fun quickIconFor(app: InstalledApp): Bitmap? {
-        quickIcons[app.pkg]?.let { return it }
-        val d: android.graphics.drawable.Drawable = app.icon ?: return null
-        val bmp = runCatching {
-            val out = Bitmap.createBitmap(88, 88, Bitmap.Config.ARGB_8888)
-            val c = Canvas(out)
-            d.setBounds(0, 0, 88, 88)
-            d.draw(c)
-            out
-        }.getOrNull() ?: return null
-        quickIcons[app.pkg] = bmp
-        return bmp
+        // 分屏切换（替代原两个快捷槽；高亮表示当前在第二页）
+        Ui.pill(canvas, SPLIT_RECT, if (splitActive) p.accentSoft else Ui.withAlpha(ink, 0x14), if (splitActive) p.accent else p.stroke)
+        Icons.draw(canvas, Icons.Kind.SPLIT, SPLIT_RECT.left + 30f, cy, 22f, if (splitActive) p.accentLight else ink)
+        Ui.text(canvas, "分屏", SPLIT_RECT.left + 76f, cy, 15f, if (splitActive) p.accentLight else ink, bold = splitActive, align = Ui.Align.CENTER)
     }
 
     private val bgFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -213,8 +183,7 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
             hit(x, y, 1479f, CY, 24f) -> onTemp?.invoke(false, ClimateState.TEMP_STEP)
             hit(x, y, 1418f, CY, 32f) -> onClimate?.invoke()
             hit(x, y, 1640f, CY, 31f) -> onDefrost?.invoke()
-            hit(x, y, 1745f, CY, 30f) -> onQuickSlot?.invoke(0)
-            hit(x, y, 1850f, CY, 30f) -> onQuickSlot?.invoke(1)
+            x in 1740f..1860f && y in 24f..72f -> onSplitToggle?.invoke()
         }
     }
 }

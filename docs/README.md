@@ -3,8 +3,8 @@
 领克 03（E03 车机）纯 Kotlin 车机桌面：**自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）**。
 
 - 工程：`e03-launcher`（`com.e03.launcher`）
-- 版本：`0.7.0`（`versionCode 7`）
-- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.7.0 在 Android 9 / Android 10 AOSP AVD 与 Android 12（API 32）MuMu 均以 `system` 包（uid 1000）实测
+- 版本：`0.8.0`（`versionCode 8`）
+- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.8.0 在 Android 9 / Android 10 AOSP AVD 与 Android 12（API 32）MuMu 均以 `system` 包（uid 1000）实测
 - 更新：2026-12-16
 
 ## 文档清单
@@ -13,14 +13,35 @@
 |------|------|
 | [../README.md](../README.md) | 项目概览、当前状态、功能一览、快速开始（MuMu / AVD）、目录结构、关键配置速查、独立实现与许可声明 |
 | [配置.md](./配置.md) | 每一项配置分开写：应用标识/SDK、Gradle/JDK/工具链、平台签名密钥（含 AOSP testkey）、构建类型与命令、平台识别与覆盖、模拟器（MuMu 与 AVD）、Manifest 与权限、依赖策略、版本与发版步骤 |
-| [接口文档.md](./接口文档.md) | 分层结构、设计坐标与缩放、调色板、2 页 + Dock + 浮层 + 最近任务 + 设置中心（壁纸 / 系统页 / 车辆信息 / 局域网传输 / 默认设置）的坐标与命中区、手势/按键/HOME 语义、状态模型、HomeGuard / SystemPolicy / MapEmbed / RecentTasks（含任务快照转换）接口、平台接口、壁纸与系统能力接口、局域网服务、Prefs、权限与后台服务 |
-| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏）与横向结论、许可声明 |
-| [验收对照.md](./验收对照.md) | 需求逐条对照（v0.7.0 七条 + 权限）、自动化检查（40 条单测/三变体/元数据/签名）、v0.7.0 实测（音乐 / 最近任务 / 第二页 / 默认桌面 / 状态栏 / Dock / 权限）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
+| [接口文档.md](./接口文档.md) | 分层结构、设计坐标与缩放、调色板、2 页 + Dock + 浮层 + 最近任务 + 设置中心（壁纸 / 系统页 / 车辆信息 / 局域网传输 / 默认设置）的坐标与命中区、手势/按键/HOME 语义、状态模型、HomeGuard / SystemPolicy / MapEmbed / NavPage 可拖动分屏与 seek / DrawerPage 滚动 / RecentTasks（含任务快照转换）接口、平台接口、壁纸与系统能力接口、局域网服务、Prefs、权限与后台服务 |
+| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏 / v0.8.0 车机 Dock 好评·进度 seek·分屏·快捷卡交互）与横向结论、许可声明 |
+| [验收对照.md](./验收对照.md) | 需求逐条对照（v0.8.0 九条 + 调研要求）、自动化检查（40 条单测/三变体/元数据/签名）、v0.8.0 实测（旋转修复 / 性能优化 / 边距与可拖动分屏 / 进度 seek / 自动播放 / Dock 与快捷应用 / 最近任务图标 / 全部应用滚动）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.8.0 / 0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
 
 ## 证据目录（`docs/evidence/`）
 
-### v0.7.0（`docs/evidence/v0.7.0/`，本轮，`00-verify-v070.txt` + 15 张截图）
+### v0.8.0（`docs/evidence/v0.8.0/`，本轮，`00-verify-v080.txt` + 13 张截图/放大图）
+
+Android 12 MuMu `emulator-5560`（`system` 包 0.8.0-system，uid 1000，1600×900，设计缩放 0.8333）与 Android 9 / 10 AOSP AVD（`system` 包 0.8.0-system，1920×1080）：
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v080.txt` | 构建与 40 条单测、版本/签名、9 条需求逐项实测命令与日志摘录（含旋转修复时间线、seek、自动播放、持久化）、AVD 回归、证据清单 |
+| `01-home-quick-apps.png` | 首页：快捷应用卡（高德地图 / 嘟嘟桌面 / QQ音乐 / Lawnchair，已持久化）+ 右上「编辑」+ 新 Dock（叠放任务卡图标、分屏胶囊） |
+| `02-quick-edit.png` | 快捷应用编辑态：「完成」高亮 + 提示「拖动图标可交换位置，点格子可更换应用」 |
+| `03-quick-picker.png` | 快捷应用选择器（第 1 格）：清空该格 / 关闭 / 13 个应用 / 滚动条 |
+| `03b-quick-picker-amap.png` | 选择器滚动到底部显示「高德地图」可选 |
+| `04-nav-split-default.png` | 第二页默认分屏（ratio≈0.74）：内嵌高德铺满左卡 + 真实网易云音乐/歌词/进度条 + Dock 分屏高亮 |
+| `05-nav-split-dragged.png` | 拖动分隔条后（ratio≈0.773）：地图加宽、音乐卡变窄，虚拟屏同步 resize |
+| `06-nav-seek-drag.png` | 进度条拖动中：高亮滑块 + 预览 2:55/4:11（松手 seek 175664ms） |
+| `07-drawer-all-apps.png` | 全部应用滚动到底部：高德地图可见（共 13 个） |
+| `08-dock-recents-split.png` | Dock 局部放大：新最近任务图标（叠放任务卡）与「分屏」胶囊 |
+| `09-api28-home.png` | Android 9 首页（新编辑胶囊 / Dock） |
+| `10-api28-nav.png` | Android 9 第二页静态占位（新边距/分屏比例） |
+| `11-api29-home.png` | Android 10 首页 |
+| `12-api29-nav.png` | Android 10 第二页静态占位 |
+
+### v0.7.0（`docs/evidence/v0.7.0/`，上一轮，`00-verify-v070.txt` + 15 张截图）
 
 Android 12 MuMu `emulator-5560`（`system` 包 0.7.0-system，uid 1000，1600×900，设计缩放 0.8333）与 Android 9 / 10 AOSP AVD（`system` 包 0.7.0-system，1920×1080）：
 
@@ -158,14 +179,14 @@ Android 12（API 32）模拟器 `emulator-5560`（1600×900，设计缩放 0.833
 已交付：
 
 - **core**（纯 Kotlin 状态与平台规则，可 JVM 单测）：`Design`、`Palette`/`Skin`、`DeskState`/`MediaState`/`ClimateState`/`NavState`/`WeatherState`/`VehicleState`/`MockData`、`Lyrics`/`LrcParser`、`PlatformProfile`、`Prefs`、`RecentTasks`（真实任务快照 + 真实移除）、`HomeGuard`（v0.7.0 强制默认桌面）、`SystemPolicy`（`policy_control` + v0.7.0 `StatusBarManager.disable`）、`Wallpapers`/`CustomWallpaper`/`VideoWallpaper`/`VideoSpec`/`WallpaperCarousel`；Android 侧 `InstalledApps`、`SystemOps`、`SystemSettingsCatalog`、`HotspotController`、`AdbBridge`/`AdbDebug`/`AdbAutoStart`、`core/wallpaperstore/{WallpaperIndex,WallpaperStore}`、`core/log/*`、`core/net/{LanServer,...}`、`core/media/{MediaSources,MediaBridge,QqBridge,OnlineLyrics,InstrumentBridge}`、`core/live/{AmapNavBridge,WeatherBridge,VehicleBridge,Camera360}`、`core/key/{InputHub,HomeKey,KeyRuntime}`
-- **ui**（纯 Kotlin 自定义 View / Canvas）：`Ui`、`Icons`、`AppIcons`、`CarTop`、`BackgroundView`、`MapEmbed`（v0.7.0 第二页内嵌高德镜像）、`WallpaperRenderer`、`VideoFrameLuma`、`ShellStatusBar`、`PageDotsView`、`DockBarView`（v0.7.0 高 96，三键媒体 + 真实封面 + 真实快捷位）、`ScenePage`（三行真实歌词 / 空态）、`NavPage`（未在导航态）、`MockMap`、`DrawerPage`、`RecentsPage`（真实缩略图）、`ClimatePage`（吹风/MAX）、`LibraryPickerPage`、`SettingsCenter`（双栏多页：壁纸 / 系统页 / 车辆信息 / 局域网传输 / 默认设置+权限自检）、`LauncherView`
+- **ui**（纯 Kotlin 自定义 View / Canvas）：`Ui`、`Icons`（v0.8.0：`RECENTS` 叠放任务卡、`SPLIT` 分屏键）、`AppIcons`、`CarTop`、`BackgroundView`、`MapEmbed`（v0.7.0 第二页内嵌高德镜像，v0.8.0 锁方向/物理像素/横屏后启动/反射缓存）、`WallpaperRenderer`、`VideoFrameLuma`、`ShellStatusBar`、`PageDotsView`、`DockBarView`（v0.7.0 高 96，v0.8.0 去掉两个快捷位、加分屏胶囊）、`ScenePage`（三行真实歌词 / 空态；v0.8.0 快捷应用卡可编辑/拖拽交换）、`NavPage`（未在导航态；v0.8.0 可拖动分屏/响应式音乐卡/进度条 seek）、`MockMap`、`DrawerPage`（v0.8.0 纵向滚动显示全部 + 选择器模式）、`RecentsPage`（真实缩略图）、`ClimatePage`（吹风/MAX）、`LibraryPickerPage`、`SettingsCenter`（双栏多页：壁纸 / 系统页 / 车辆信息 / 局域网传输 / 默认设置+权限自检）、`LauncherView`
 - **入口与后台**：`MainActivity`（定位权限、KeyEvent/Home 处理、壁纸/视频导入入口）、`LauncherBackendService`（前台保活 + 方控/360/媒体桥）、`BootReceiver`（可开关开机启动）、`MediaNotificationListener`、`OemKeyReceiver`
 - **构建**：`debug` / `release` / `system`（`sharedUserId=android.uid.system`，可配置平台密钥，本机 `platform-key/platform.jks` 为 AOSP testkey）
 - **测试**：JVM 单测 40 条（DeskState 17 + PlatformRules 11 + Camera360Policy 4 + RecentTasks 3 + Lyrics 2 + SystemPolicy 2 + MediaSources 1），全部通过
-- **模拟器实测**：v0.7.0 在 Android 12 MuMu `emulator-5560`（`system` 包 uid 1000）实测真实媒体 / 最近任务缩略图与锁定·关闭·清空 / 第二页内嵌高德+音乐 / 默认桌面强制 / 隐藏状态栏 / 权限自检；Android 10（`e03_api29`）、Android 9（`e03_api28`）AOSP AVD 用 `system` 包 0.7.0-system 回归首页、第二页静态占位、权限自检与最近任务空态；历轮结论见 `v0.6.0` 及更早目录
+- **模拟器实测**：v0.8.0 在 Android 12 MuMu `emulator-5560`（`system` 包 uid 1000）实测冷启旋转修复 / 内嵌高德性能优化 / 可拖动分屏记忆 / 进度条 seek / 自动播放默认播放器 / 快捷应用编辑·交换·持久化 / Dock 分屏键与新最近任务图标 / 全部应用滚动；Android 10（`e03_api29`）、Android 9（`e03_api28`）AOSP AVD 用 `system` 包 0.8.0-system 回归首页与第二页静态占位；历轮结论见 `v0.7.0` 及更早目录
 - **文档与工具**：本目录全部文档 + `tools/install_device.sh`
 
-未交付（v0.7.0 范围外，详见 `验收对照.md` §8）：
+未交付（v0.8.0 范围外，详见 `验收对照.md` §8）：
 
 - 「桌面卡片」页仍为占位（`CardLayout`/`CardStyle` 核心已移植，UI 未接入）；自动任务、氛围灯、启停控制、云端应用、在线更新、双画中画、弹窗与浮层入口同为占位
 - 360 四路画面由原车 AVM/PAC 显示，桌面不再有模拟全景页；车控读取 AdaptAPI 续航/油量/里程与 TPMS 胎压，未连接实车时显示「—」而非模拟值
@@ -173,4 +194,4 @@ Android 12（API 32）模拟器 `emulator-5560`（1600×900，设计缩放 0.833
 - 真实媒体控制需通知使用权或 `MEDIA_CONTENT_CONTROL`；无会话时显示空态并可打开播放器（不再回落模拟媒体）
 - 跨进程 IPC、媒体后台播控、车控网关完整属性集；`LauncherBackendService` 只负责前台保活与开机启动
 - 真实 OEM 平台密钥；仓库不含密钥，真机安装与系统身份需用户按 `验收对照.md` §6 用平台密钥构建 `system` 包后验收
-- 第二页内嵌高德依赖实车已装高德车机版与 `system` 包（虚拟屏 + 触摸注入），真车上的触摸焦点回收与高德版本适配需实车验证
+- 第二页内嵌高德依赖实车已装高德车机版与 `system` 包（虚拟屏 + 触摸注入），真车上的触摸焦点回收、虚拟屏锁方向与高德版本适配需实车验证；MuMu 上虚拟屏拖动出帧实测约 23fps 上限，真车流畅度以实车为准；QQ 车机版进度 seek 取决于其 MediaSession 是否支持 SEEK_TO

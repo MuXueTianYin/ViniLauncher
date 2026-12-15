@@ -168,7 +168,7 @@ object Icons {
     enum class Kind {
         BACK, HOME, GRID, RECENTS, FAN, POWER, DEFROST, GEAR, PLAY, PAUSE, PREV, NEXT,
         PLUS, MINUS, CLOSE, MUSIC, TURN_RIGHT, CHECK, NAV, PIN, SUN, WIFI, BATTERY,
-        HEART, SEAT_HEAT, SEAT_VENT, SWIRL,
+        HEART, SEAT_HEAT, SEAT_VENT, SWIRL, SPLIT,
     }
 
     fun draw(c: Canvas, kind: Kind, cx: Float, cy: Float, size: Float, color: Int, filled: Boolean = false) {
@@ -206,9 +206,24 @@ object Icons {
                 }
             }
             Kind.RECENTS -> {
+                // 叠放的任务卡：前面一张完整圆角卡 + 右上露出的后卡（与方框+竖线的分屏键区分开）
                 val sw = w * 0.9f
-                Ui.strokeRound(c, Ui.rect(cx - h * 0.88f, cy - h * 0.62f, cx + h * 0.2f, cy + h * 0.62f), h * 0.36f, color, sw)
-                Ui.strokeRound(c, Ui.rect(cx - h * 0.2f, cy - h * 0.62f, cx + h * 0.88f, cy + h * 0.62f), h * 0.36f, color, sw)
+                val r = h * 0.28f
+                Ui.strokePath(c, color, sw) { p ->
+                    p.moveTo(cx - h * 0.22f, cy - h * 0.52f)
+                    p.lineTo(cx - h * 0.22f, cy - h * 0.62f)
+                    p.quadTo(cx - h * 0.22f, cy - h * 0.78f, cx - h * 0.06f, cy - h * 0.78f)
+                    p.lineTo(cx + h * 0.58f, cy - h * 0.78f)
+                    p.quadTo(cx + h * 0.74f, cy - h * 0.78f, cx + h * 0.74f, cy - h * 0.62f)
+                    p.lineTo(cx + h * 0.74f, cy - h * 0.52f)
+                }
+                Ui.strokeRound(c, Ui.rect(cx - h * 0.82f, cy - h * 0.46f, cx + h * 0.38f, cy + h * 0.80f), r, color, sw)
+            }
+            Kind.SPLIT -> {
+                val sw = w * 0.85f
+                val box = Ui.rect(cx - h * 0.88f, cy - h * 0.66f, cx + h * 0.88f, cy + h * 0.66f)
+                Ui.strokeRound(c, box, h * 0.30f, color, sw)
+                Ui.line(c, cx + h * 0.14f, box.top + h * 0.12f, cx + h * 0.14f, box.bottom - h * 0.12f, color, sw)
             }
             Kind.FAN -> Ui.strokePath(c, color, w * 0.85f) { p ->
                 p.moveTo(cx - h * 0.82f, cy - h * 0.46f)

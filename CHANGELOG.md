@@ -2,6 +2,57 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.8.0] - 2026-12-16
+
+修 9 条使用问题：解决打开内嵌高德时窗口旋转 90°（虚拟屏锁方向 + 横屏后就绪再启动 + 焦点回收改用 `setFocusedTask`）；内嵌高德按物理像素 1:1 建屏并缓存反射/任务信息降开销；第二页外边距缩小、新增可拖动分隔条并记忆比例、音乐卡响应式缩窄；进度条支持拖动 seek；开机自动拉起并播放默认播放器；Dock 去掉两个「+」槽换「分屏」胶囊、最近任务图标重绘；首页快捷应用卡支持编辑/点选/清空/拖拽交换并持久化；全部应用抽屉支持滚动显示全部应用。
+
+### 新增
+
+- `MapEmbed` 方向锁定与启动时序：
+  - 建屏后先调用 `setIgnoreOrientationRequest(displayId, true)`（反射，兼容 2 参/1 参）再 `dontOverrideDisplayInfo(displayId)`，延迟 180ms 并确认虚拟屏 DisplayMetrics 为横屏后才 `launch(displayId)`（`waitLandscapeThenLaunch` / `pollLaunch`），避免 WMS 建屏初始竖屏配置期间启动高德导致 MuMu `VAddressShellNotifier#notifyOpenTab` 带竖屏方向建标签页；
+  - `ensureAlive()` 在 `launchPendingId > 0` 或距上次 launch <2500ms 时不再抢跑，避免绕过等待；
+  - 焦点回收缓存 ATMS 的 `setFocusedTask`/`setFocusedRootTask` 方法与桌面 taskId/rootTaskId，DOWN/UP 后 40/180ms 各回收一次，优先 `setFocusedTask`（leaf taskId），其次 `setFocusedRootTask`（rootId）。
+- `MapEmbed` 性能优化：
+  - 虚拟屏按实际屏幕物理像素建屏：`physicalSize = 视图设计像素 × Design.scaleFor(屏幕)`，密度同比缩放（MuMu 默认比例下 1123x670@200dpi），`TextureView.setTransform(Matrix.scale(viewW/vdW, viewH/vdH))` 1:1 铺满；`TextureView.isOpaque = true`；
+  - 缓存 `injectInputEvent` / `MotionEvent.setDisplayId` 反射方法；触摸事件经 `scaledCopy(event)` 按虚拟屏/视图比例缩放（支持多指，供地图缩放）；
+  - `onLayout` 在拖动预览期间不刷新排除区；`beginPreviewResize()` / `endPreviewResize()` 让分隔条拖动期间不逐帧 `VirtualDisplay.resize()`，松手只 resize 一次。
+- `NavPage` 可拖动分屏：`splitRatio`（最小地图 1000 / 最小音乐 420 设计像素约束）、`mapCardRect()/mapInnerRect()/mediaCardRect()/dividerCenterX()/isDividerHit()/isMediaControlArea()`、`onSplitChange?: (Float, Boolean) -> Unit`；`onSeek?: (Long) -> Unit`；`mapEmbedded` 时跳过静态地图/导航浮层重绘；音乐卡按宽度响应式排版（<520 进入紧凑档：封面 132、字号缩小、控制键间距收窄）。
+- 进度条 seek：`NavPage` 进度条命中带（高 36，可点按/拖动），拖动时放大高亮滑块并预览目标时间，松手回调 `onSeek(ms)`；`MediaBridge.seekTo(ms)` 调 `TransportControls.seekTo` 并写 `E03/Media 媒体控制 action=seek`；`LauncherView.seekMedia(ms)` 乐观更新 `state.media` 位置与歌词索引。
+- `LauncherView.onNavSplitChanged`：实时更新 `mapEmbed` LayoutParams（与 `nav.mapInnerRect()` 同步），松手保存 `Prefs.navSplitRatio` 并调用 `mapEmbed.endPreviewResize()`。
+- `Prefs`：`navSplitRatio`（`nav_split_ratio`，默认 0.74）；`sceneQuickApps`（`scene_quick_apps`，4 项包名）、`sceneQuickAppsConfigured`、`setSceneQuickSlot(index, pkg)`（若 pkg 已在其它格则两格交换，空串清空）、`swapSceneQuickSlots(a, b)`；`autoLaunchMediaApp` 默认 `false` → `true`；移除 `dockQuickApps` / `setDockQuickSlot`。
+- `ScenePage` 快捷应用编辑：`quickApps: List<InstalledApp?>`、`quickEditing`、`quickCardRect()`、`onQuickToggleEdit / onQuickPick / onQuickSwap`，右上「编辑/完成」胶囊（76×28），编辑态点格子打开选择器、拖动格子交换（跟随浮标 + 目标高亮），空槽显示「+ 添加」，非编辑态点空槽直接选应用；真实图标经 `Drawable.constantState.newDrawable()` 绘制。
+- `DrawerPage` 滚动与选择模式：6 列网格纵向滚动（`scrollY / maxScroll`、拖动 + 惯性 fling、右侧滚动条、`canvas.clipRect` 裁剪）、去除 12 项硬截断，footer 超出一屏时提示「上下滑动查看更多」；新增可选参数 `pickTitle / showClear / onPick` 复用为快捷应用选择器，`清空该格` 点击回传 `null`。
+- `DockBarView`：「分屏」胶囊（`SPLIT_RECT` 1748..1852 × 30..66，命中 1740..1860 × 24..72，`splitActive` 高亮，回调 `onSplitToggle`）；去掉两个快捷槽及其相关字段/绘制/命中。
+- `Ui.Icons.Kind` 新增 `SPLIT`（圆角方框 + 竖分隔线）；`RECENTS` 重绘为前后叠放任务卡（后卡右上露出 + 前卡完整圆角矩形）。
+
+### 变更
+
+- `LauncherView`：移除 dock 快捷槽逻辑与 `applyDockQuickApps/onQuickSlot/pendingQuickSlot`；`refreshSceneQuickApps()/ensureQuickAppsSaved()/openQuickPicker(slot)` 管理首页快捷应用；`blocksPageSwipe()` 统一判断第二页内嵌地图区 / 分隔条 / 音乐控制区与首页快捷卡编辑态，横滑不再抢进度条、分隔条、地图和快捷卡编辑手势；`showPage` 同步 `dock.splitActive` 并在离开首页时退出快捷卡编辑；ticker 只刷新当前可见页；`openDrawer` 复用作普通抽屉；`seekMedia()` 支持乐观更新。
+- `NavPage` 布局：外边距 48→20、卡间 16→12；地图内嵌区 `mapInnerRect()` 随分屏比例变化；静态占位面板/打开高德按钮/导航浮层/车道提示/信息胶囊全部改为相对 `mapInnerRect()` 计算。
+- `MediaBridge.launchDefaultIfNeeded`：默认媒体源为通用兜底时回退 `musicSource` 源或 `last_media_pkg` 播放器包；拉起成功后 1.8s 执行 `invalidate()` + `transport("play")`，并写 `E03/Media 启动默认播放器 from=… ok=…`。
+- `MapEmbed.updateTapExcludeRegion`：仅保留 6 参旧签名（Android 9/10）路径；Android 12 的 2 参 `(IWindow, Region)` 实测会使主屏该矩形触摸被 InputDispatcher 丢弃，已不再调用。
+- 设置中心媒体页开关文案「启动后自动播放」→「启动后自动启动并播放」。
+- `version.properties`：`0.7.0`（7）→ `0.8.0`（8）。
+
+### 修复
+
+- 打开内嵌高德时屏幕/窗口比例变化像旋转 90°（尤其重启后首次打开）：虚拟屏创建初竖屏配置窗口期启动高德触发 MuMu 标签页监听拿到竖屏方向；改为锁方向 + 等横屏配置生效再启动。
+- 触摸内嵌地图后焦点停在虚拟屏（`FocusedDisplayId` ≠ 0）导致 HOME/翻页/按键失效：改用 `setFocusedTask(leafTaskId)` 优先 + 定时回收。
+- 极少数情况下 `ensureAlive()` 在首次建屏时抢先启动高德，绕过横屏等待：增加 pending / 冷却判断。
+- 拖动音乐进度条时被桌面横滑拦截滑回首页：音乐控制区/进度条/分隔条/地图区/快捷卡编辑区不再参与横滑。
+- 拖动进度条原先不可交互：新增点按/拖动 seek 与乐观更新。
+- 重启后不能自动打开默认音乐播放器并播放：`auto_launch_media_app` 默认开启 + 兜底上次播放器 + 播放重试。
+- 首页快捷应用卡无法选择/重启不保留：新增编辑态、选择器、清空与拖拽交换、持久化。
+- Dock 后台管理图标像分屏图标：重绘为叠放任务卡。
+- 全部应用抽屉只显示 12 个（无高德地图）：去掉硬截断并支持滚动。
+
+### 验证
+
+- 40 条单测全部通过；三变体构建成功；`versionCode 8` / `0.8.0` / `0.8.0-system`；`app-system.apk` 平台签名 SHA-256 `c8a2e9bc…192ab8`。
+- Android 12 MuMu `emulator-5560`（system 包 uid 1000）：冷启动进入第二页，日志显示横屏配置生效（03:17:29.717）后 180ms 才启动高德（03:17:29.895）；触摸地图后 `FocusedDisplayId: 0`；分隔条拖动 ratio 0.7435→0.7697→拖回→重启保留；进度条拖动中预览 2:55/4:11，松手 `action=seek 位置=175664`，`media_session` 位置同步；自动启动播放器日志 `启动默认播放器 from=com.netease.cloudmusic.iot ok=true` + `action=play`；快捷应用编辑/交换/清空/选择高德/重启保留；全部应用滚动可见高德地图；`logcat -b crash` 无本应用记录。
+- Android 9 / 10 AOSP AVD（system 包 0.8.0-system）：首页、新 Dock/编辑按钮、第二页静态占位（新边距/分屏比例）回归通过，`logcat -b crash` 本应用 0 条。
+- 证据：`docs/evidence/v0.8.0/`（`00-verify-v080.txt` + 13 张截图/放大图）。
+
 ## [0.7.0] - 2026-12-16
 
 修 7 条使用问题 + 权限补齐：底部 Dock 降高到 96 并缩小图标/文字；第二页左卡自建 `VirtualDisplay + TextureView` 镜像内嵌真实高德车机版、右卡同步真实音乐（高德任务被关闭/清空后自动重新拉起）；启动强制默认桌面 + 强制隐藏状态栏；Android 12 最近任务补 `ActivityTaskManager.getTaskSnapshot` 真实缩略图并验证锁定/关闭/清空；空态音乐卡优先重开上次播放器；设置中心「默认设置」页改为默认桌面 + 权限自检；补齐普通与 system Manifest 权限。
