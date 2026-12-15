@@ -10,9 +10,11 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.RecentTasks
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Ui
+import com.e03.launcher.ui.withOverlayOpacity
 import java.util.Locale
 import kotlin.math.abs
 
@@ -39,6 +41,7 @@ class RecentsPage(
         const val CELL_W = (PANEL_W - PAD * 2f - GAP * (COLS - 1)) / COLS
     }
 
+    private val prefs = Prefs(context)
     private val panel = Ui.rect(PANEL_LEFT, PANEL_TOP, PANEL_LEFT + PANEL_W, PANEL_TOP + PANEL_H)
     private val closeRect = Ui.rect(PANEL_LEFT + PANEL_W - PAD - 112f, PANEL_TOP + 30f, PANEL_LEFT + PANEL_W - PAD, PANEL_TOP + 82f)
     private val clearRect = Ui.rect(
@@ -112,6 +115,10 @@ class RecentsPage(
     }
 
     override fun onDraw(canvas: Canvas) {
+        withOverlayOpacity(prefs.floatOpacity) { drawContent(canvas) }
+    }
+
+    private fun drawContent(canvas: Canvas) {
         val p = Skin.pal
         canvas.drawColor(p.scrim)
         Ui.card(canvas, panel, 36f, strong = true)

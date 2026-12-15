@@ -17,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
         }
         AdbAutoStart.apply(context.applicationContext, AdbAutoStart.TRIGGER_BOOT)
         HotspotController.applyAutoStart(context.applicationContext, "开机广播")
+        runCatching { com.e03.launcher.core.TaskScheduler.scheduleBootTasks(context.applicationContext, Prefs(context)) }
         if (Prefs(context).bootAutostart) {
             runCatching {
                 context.startActivity(

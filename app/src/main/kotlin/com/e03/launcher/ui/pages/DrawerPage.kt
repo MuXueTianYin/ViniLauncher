@@ -3,6 +3,7 @@ package com.e03.launcher.ui.pages
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
@@ -14,16 +15,20 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import com.e03.launcher.core.AppItem
 import com.e03.launcher.core.InstalledApp
+import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.AppIcons
+import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
+import com.e03.launcher.ui.withOverlayOpacity
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 全部应用抽屉：真实应用列表 + 搜索 + 网格（可上下滑动，显示全部应用）+ 点击启动。
+ * 全部应用抽屉（v0.9.0 iOS App Library 风格）：磨砂玻璃面板 + 放大 squircle 图标 +
+ * 仅显示应用名（隐藏包名）+ 居中搜索栏 + 6 列纵向滚动 + 点击启动。
  * 也作为「选择快捷应用」的选择器（[pickTitle] 非空时启用），点应用回传 [onPick]。
  */
 class DrawerPage(
@@ -35,13 +40,15 @@ class DrawerPage(
     private val showClear: Boolean = false,
     private val onPick: ((InstalledApp?) -> Unit)? = null,
 ) : EditText(context) {
-    private val panel = Ui.rect(48f, 96f, 1872f, 940f)
-    private val closeRect = Ui.rect(1682f, 126f, 1794f, 180f)
-    private val clearRect = Ui.rect(1486f, 126f, 1668f, 180f)
+    private val prefs = Prefs(context)
+    private val panel = Ui.rect(48f, 84f, 1872f, 952f)
+    private val closeRect = Ui.rect(1680f, 120f, 1826f, 180f)
+    private val clearRect = Ui.rect(1360f, 120f, 1540f, 180f)
     private val searchRect: RectF
-        get() = if (showClear) Ui.rect(900f, 126f, 1470f, 180f) else Ui.rect(1000f, 126f, 1650f, 180f)
-    private val gridClip = Ui.rect(84f, 224f, 1840f, 892f)
+        get() = if (showClear) Ui.rect(820f, 120f, 1330f, 180f) else Ui.rect(1200f, 120f, 1650f, 180f)
+    private val gridClip = Ui.rect(84f, 218f, 1848f, 902f)
     private val cellHits = ArrayList<Pair<RectF, InstalledApp>>()
+    private val clipPath = Path()
 
     private var downX = 0f
     private var downY = 0f
@@ -89,30 +96,36 @@ class DrawerPage(
     }
 
     override fun onDraw(canvas: Canvas) {
+        withOverlayOpacity(prefs.drawerOpacity) { drawContent(canvas) }
+    }
+
+    private fun drawContent(canvas: Canvas) {
         val p = Skin.pal
         canvas.drawColor(p.scrim)
-        Ui.card(canvas, panel, 36f, strong = true)
+        Ui.card(canvas, panel, 44f, strong = true)
 
         val pickMode = onPick != null
-        Ui.text(canvas, pickTitle.ifEmpty { "全部应用" }, 100f, 156f, 42f, p.text, bold = true)
+        Ui.text(canvas, Ui.fitText(pickTitle.ifEmpty { "全部应用" }, 44f, 660f, bold = true), 108f, 150f, 44f, p.text, bold = true)
         val subtitle = if (pickMode) {
-            "已安装应用 · ${apps.size} 个 · 点应用替换，输入关键字搜索"
+            "共 ${apps.size} 个应用 · 点击替换当前格，可输入关键字搜索"
         } else {
-            "已安装应用 · ${apps.size} 个 · 输入关键字搜索，点击启动"
+            "共 ${apps.size} 个应用 · 输入关键字搜索，点击图标启动"
         }
-        Ui.text(canvas, subtitle, 100f, 200f, 20f, p.textDim)
+        Ui.text(canvas, subtitle, 108f, 198f, 20f, p.textDim)
 
+        // 居中/右侧磨砂搜索栏
         Ui.pill(canvas, searchRect, p.surfaceSoft, p.stroke)
+        Icons.draw(canvas, Icons.Kind.SEARCH, searchRect.left + 34f, searchRect.centerY(), 24f, p.textDim)
         val query = text.toString().trim()
         if (query.isEmpty()) {
-            Ui.text(canvas, "搜索应用名称或包名", searchRect.left + 20f, searchRect.centerY(), 20f, p.textFaint)
+            Ui.text(canvas, "搜索", searchRect.left + 60f, searchRect.centerY(), 22f, p.textFaint)
         } else {
-            Ui.text(canvas, Ui.fitText(query, 20f, searchRect.width() - 40f), searchRect.left + 20f, searchRect.centerY(), 20f, p.text)
+            Ui.text(canvas, Ui.fitText(query, 22f, searchRect.width() - 84f), searchRect.left + 60f, searchRect.centerY(), 22f, p.text)
         }
 
         if (showClear) {
             Ui.pill(canvas, clearRect, p.surfaceSoft, p.stroke)
-            Ui.text(canvas, "清空该格", clearRect.centerX(), clearRect.centerY(), 20f, p.textDim, bold = true, align = Ui.Align.CENTER)
+            Ui.text(canvas, "清空该格", clearRect.centerX(), clearRect.centerY(), 21f, p.textDim, bold = true, align = Ui.Align.CENTER)
         }
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
@@ -122,16 +135,16 @@ class DrawerPage(
             query.isEmpty() || it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
         }
         val cols = 6
-        val gapX = 20f
-        val gapY = 20f
-        val cellW = 270f
-        val cellH = 304f
-        val startX = 100f
-        val startY = 236f
+        val gapX = 18f
+        val gapY = 14f
+        val cellW = 276f
+        val cellH = 220f
+        val startX = 87f
+        val startY = 226f
         val viewportBottom = gridClip.bottom
         val rows = ceil(shown.size / cols.toFloat()).toInt()
         val contentH = if (rows == 0) 0f else rows * cellH + (rows - 1) * gapY
-        val viewportH = viewportBottom - startY
+        val viewportH = viewportBottom - startY + 14f
         maxScroll = max(0f, contentH - viewportH)
         if (scrollY > maxScroll) scrollY = maxScroll
 
@@ -142,14 +155,14 @@ class DrawerPage(
             val top = startY + (index / cols) * (cellH + gapY) - scrollY
             if (top + cellH < gridClip.top || top > viewportBottom) continue
             val cell = Ui.rect(left, top, left + cellW, top + cellH)
-            Ui.fillRound(canvas, cell, 26f, p.surfaceSoft)
-            Ui.strokeRound(canvas, cell, 26f, p.stroke, 1.2f)
 
-            val tile = Ui.rect(cell.centerX() - 42f, top + 50f, cell.centerX() + 42f, top + 134f)
+            // iOS 风格：无卡片底，图标占主视觉（squircle 圆角 + 柔和底座）
+            val iconSize = 124f
+            val tile = Ui.rect(cell.centerX() - iconSize / 2f, top + 14f, cell.centerX() + iconSize / 2f, top + 14f + iconSize)
+            Ui.fillRound(canvas, Ui.rect(tile.left - 4f, tile.top - 4f, tile.right + 4f, tile.bottom + 4f), 32f, Ui.withAlpha(p.text, 0x0E))
             drawIcon(canvas, app, tile, index)
 
-            Ui.text(canvas, Ui.fitText(app.label, 23f, cellW - 28f, bold = true), cell.centerX(), top + 188f, 23f, p.text, bold = true, align = Ui.Align.CENTER)
-            Ui.text(canvas, Ui.fitText(app.pkg, 17f, cellW - 28f), cell.centerX(), top + 224f, 17f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(canvas, Ui.fitText(app.label, 24f, cellW - 16f, bold = true), cell.centerX(), top + 172f, 24f, p.text, bold = true, align = Ui.Align.CENTER)
             val hitTop = max(top, gridClip.top)
             val hitBottom = min(top + cellH, viewportBottom)
             if (hitBottom > hitTop) cellHits.add(Ui.rect(cell.left, hitTop, cell.right, hitBottom) to app)
@@ -163,7 +176,7 @@ class DrawerPage(
             val trackH = trackBottom - trackTop
             val thumbH = max(48f, trackH * viewportH / contentH)
             val thumbTop = trackTop + (scrollY / maxScroll) * (trackH - thumbH)
-            Ui.fillRound(canvas, Ui.rect(1852f, thumbTop, 1858f, thumbTop + thumbH), 3f, Ui.withAlpha(p.text, 0x55))
+            Ui.fillRound(canvas, Ui.rect(1856f, thumbTop, 1862f, thumbTop + thumbH), 3f, Ui.withAlpha(p.text, 0x55))
         }
 
         val footer = when {
@@ -172,14 +185,20 @@ class DrawerPage(
             pickMode -> "点击应用即可替换到当前格"
             else -> "点击应用图标即可启动"
         }
-        Ui.text(canvas, footer, panel.centerX(), 912f, 18f, p.textDim, align = Ui.Align.CENTER)
+        Ui.text(canvas, footer, panel.centerX(), 922f, 19f, p.textDim, align = Ui.Align.CENTER)
     }
 
     private fun drawIcon(canvas: Canvas, app: InstalledApp, tile: RectF, index: Int) {
         val drawable = app.icon?.constantState?.newDrawable()?.mutate() ?: app.icon
         if (drawable != null) {
+            // squircle 圆角裁切（iOS 图标观感）
+            canvas.save()
+            clipPath.reset()
+            clipPath.addRoundRect(tile, 30f, 30f, Path.Direction.CW)
+            canvas.clipPath(clipPath)
             drawable.bounds = Rect(tile.left.toInt(), tile.top.toInt(), tile.right.toInt(), tile.bottom.toInt())
             drawable.draw(canvas)
+            canvas.restore()
             return
         }
         AppIcons.draw(canvas, tile, AppItem(app.label, app.pkg.hashCode()), index)

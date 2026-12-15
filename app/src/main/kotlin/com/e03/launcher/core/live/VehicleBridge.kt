@@ -213,6 +213,38 @@ object VehicleBridge {
         return false
     }
 
+    // ------------------------------------------------------------------ 发动机启停（ISS）
+
+    /** 读一次启停状态（车控通道未就绪时如实返回，不伪造）。 */
+    fun readIssState(): String {
+        if (!isReal) return "车控通道未就绪（模拟器）"
+        val f = function ?: return "车控通道未就绪（模拟器）"
+        val raw = runCatching {
+            findMethod(f, "getFunctionValue", 1)?.invoke(f, FUNC_ISS) as? Number
+        }.getOrNull()?.toInt() ?: runCatching {
+            findMethod(f, "getFunctionValue", 2)?.invoke(f, FUNC_ISS, 0) as? Number
+        }.getOrNull()?.toInt()
+        return when (raw) {
+            0 -> "启停已关闭"
+            1 -> "启停开着（或信号缺失默认值）"
+            else -> "启停状态读不到"
+        }
+    }
+
+    /** 写一次启停（两参 setFunctionValue(func, 0/1)，文档口径）；结果回调在调用线程返回。 */
+    fun setIssEnabled(on: Boolean, onResult: (Boolean, String) -> Unit) {
+        val f = function
+        if (f == null) {
+            recordWrite(false, "车控通道未就绪")
+            onResult(false, "车控通道未就绪（模拟器无法写入启停）")
+            return
+        }
+        val value = if (on) 1 else 0
+        val ok = setTwoArg(f, FUNC_ISS, value) || callBool(findMethod(f, "setFunctionValue", 3), f, FUNC_ISS, 0, value)
+        recordWrite(ok, if (ok) null else "启停写入失败")
+        if (ok) onResult(true, if (on) "已开启启停" else "已关闭启停") else onResult(false, "启停写入失败（车控拒绝或固件不支持）")
+    }
+
     private fun fanRaw(level: Int): Int = if (level <= 0) 0 else FAN_SPEED + level.coerceIn(1, 7)
 
     private fun setInt(target: Any, func: Int, zone: Int, value: Int): Boolean {
@@ -261,6 +293,7 @@ object VehicleBridge {
     private const val BLOWING = 0x10070100
     private const val FUNC_360 = 0x23030100
     private const val FUNC_360_VIEW = 0x23031100
+    private const val FUNC_ISS = 537002240 // IVehicle.SETTING_FUNC_ENGINE_STOP_START = 0x20020100
     private const val DRIVE_MODE_FUNC = 570491136
     private const val ZONE_DRIVER = 1
     private const val ZONE_PASSENGER = 4

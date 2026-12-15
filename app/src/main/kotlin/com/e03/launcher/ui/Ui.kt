@@ -163,12 +163,24 @@ object Ui {
     }
 }
 
+/** 临时按浮层透明度缩放 surface 三层面后绘制（绘制结束恢复全局调色板）。 */
+inline fun <T> withOverlayOpacity(opacity: Int, block: () -> T): T {
+    if (opacity >= 100) return block()
+    val old = Skin.pal
+    Skin.pal = com.e03.launcher.core.CardStyle.applySurfaceOpacity(old, opacity)
+    try {
+        return block()
+    } finally {
+        Skin.pal = old
+    }
+}
+
 /** 原创单色线性图标，统一以 (cx, cy) 为中心、size 为外接尺寸。 */
 object Icons {
     enum class Kind {
         BACK, HOME, GRID, RECENTS, FAN, POWER, DEFROST, GEAR, PLAY, PAUSE, PREV, NEXT,
         PLUS, MINUS, CLOSE, MUSIC, TURN_RIGHT, CHECK, NAV, PIN, SUN, WIFI, BATTERY,
-        HEART, SEAT_HEAT, SEAT_VENT, SWIRL, SPLIT,
+        HEART, SEAT_HEAT, SEAT_VENT, SWIRL, SPLIT, SEARCH,
     }
 
     fun draw(c: Canvas, kind: Kind, cx: Float, cy: Float, size: Float, color: Int, filled: Boolean = false) {
@@ -269,6 +281,10 @@ object Icons {
                 p.lineTo(cx + h * 0.3f, cy + h * 0.85f)
                 p.lineTo(cx, cy + h * 0.15f)
                 p.close()
+            }
+            Kind.SEARCH -> {
+                Ui.ring(c, cx - h * 0.16f, cy - h * 0.16f, h * 0.55f, color, w * 0.95f)
+                Ui.line(c, cx + h * 0.26f, cy + h * 0.26f, cx + h * 0.82f, cy + h * 0.82f, color, w * 0.95f)
             }
             Kind.SWIRL -> {
                 c.save()

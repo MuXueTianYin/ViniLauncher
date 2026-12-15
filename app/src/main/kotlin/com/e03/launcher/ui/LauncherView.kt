@@ -55,6 +55,7 @@ import com.e03.launcher.ui.pages.NavPage
 import com.e03.launcher.ui.pages.RecentsPage
 import com.e03.launcher.ui.pages.ScenePage
 import com.e03.launcher.ui.pages.SettingsCenter
+import com.e03.launcher.ui.pages.WallpaperPickerPage
 import com.e03.launcher.ui.shell.DockBarView
 import com.e03.launcher.ui.shell.PageDotsView
 import com.e03.launcher.ui.shell.ShellStatusBar
@@ -92,6 +93,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var videoFailedFor: String? = null
     private var carouselSwitchedAt = SystemClock.uptimeMillis()
     private var autoTriggersDone = false
+    private var taskLaunchScheduled = false
     private val cardStore = CardLayout.PrefsStore(prefs)
     private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
     private lateinit var scene: ScenePage
@@ -293,6 +295,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
             AdbAutoStart.apply(context.applicationContext, AdbAutoStart.TRIGGER_DESKTOP)
             HotspotController.applyAutoStart(context.applicationContext, "桌面启动")
         }
+        if (!taskLaunchScheduled) {
+            taskLaunchScheduled = true
+            runCatching { com.e03.launcher.core.TaskScheduler.scheduleLaunchTasks(context.applicationContext, prefs) }
+            if (prefs.issKeepEnabled) {
+                Thread({
+                    runCatching { VehicleBridge.setIssEnabled(false) { _, _ -> } }
+                }, "iss-autostart").apply { isDaemon = true }.start()
+            }
+        }
         if (!mediaLaunchTried) {
             mediaLaunchTried = true
             mediaBridge.applyDefaultSource(context)
@@ -408,6 +419,22 @@ class LauncherView(context: Context) : FrameLayout(context) {
         prefs.wallpaper = next
         Logx.i(LogTags.SCENE, "壁纸轮播切换", "to" to next, "intervalSec" to prefs.wallpaperCarouselIntervalSec)
         applyWallpaper()
+    }
+
+    /** 首页横滑切换预设壁纸（9 张循环）：立即生效并持久化，同时关闭自定义/视频/默认日夜模式。 */
+    private fun switchWallpaperBySwipe(step: Int) {
+        val next = if (step > 0) Wallpapers.next(prefs.wallpaper) else Wallpapers.prev(prefs.wallpaper)
+        prefs.wallpaper = next
+        prefs.wallpaperDefaultDayNight = false
+        prefs.wallpaperCustom = false
+        prefs.videoWallpaperEnabled = false
+        prefs.videoWallpaper = false
+        carouselSwitchedAt = SystemClock.uptimeMillis()
+        videoFailedFor = null
+        applyWallpaper()
+        refreshAll()
+        toast("壁纸 · ${Wallpapers.name(next)}")
+        Logx.i(LogTags.SCENE, "横滑切换壁纸", "to" to next, "name" to Wallpapers.name(next))
     }
 
     private fun toggleCam360() {
@@ -631,7 +658,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
-    private fun openSettings() {
+    private fun openSettings(initialKey: String = "boot") {
         if (overlay != null) return
         val (versionName, versionCode) = packageVersion
         val panel = SettingsCenter(
@@ -639,6 +666,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             prefs = prefs,
             state = state,
             initialProfile = profile ?: Platforms.probe(context, prefs.platformOverride),
+            initialKey = initialKey,
             versionName = versionName,
             versionCode = versionCode,
             onNightChange = { dark ->
@@ -672,6 +700,22 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPickVideo = { night -> (context as? MainActivity)?.startVideoWallpaperImport(night) },
             onReprobe = { refreshPlatform() },
             onClose = { closeOverlay() },
+            onCardLayoutChanged = {
+                cardLayout = cardStore.load() ?: CardLayout.DEFAULT
+                scene.setCardLayout(cardLayout)
+                refreshAll()
+            },
+            onCardStyleChanged = {
+                applyCardStyle()
+                refreshAll()
+            },
+            onOpenQuickEdit = {
+                closeOverlay(immediate = true)
+                showPage(PAGE_SCENE)
+                scene.quickEditing = true
+                scene.invalidate()
+                toast("拖动图标可交换位置，点格子可更换应用")
+            },
         )
         showOverlay(panel)
     }
@@ -696,7 +740,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     applyWallpaper()
                     toast(if (night) "夜间静态壁纸已导入" else "日间静态壁纸已导入")
                 } else {
-                    toast("导入失败：这张图片解不出来")
+                    toast("导入失败：${CustomWallpaper.lastError ?: "这张图片解不出来"}")
                 }
             }
         }.start()
@@ -760,6 +804,25 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
+    /** 静态壁纸导入：直接打开应用内文件选择器（参考嘟嘟桌面：先看规格，再按目录选图看缩略图/大小）。 */
+    fun openWallpaperFilePicker(night: Boolean) {
+        closeOverlay(immediate = true)
+        showOverlay(
+            WallpaperPickerPage(
+                context = context,
+                onPick = { path ->
+                    closeOverlay(immediate = true)
+                    importFromLibrary(File(path), video = false, night = night)
+                    openSettings(initialKey = "wallpaper")
+                },
+                onClose = {
+                    closeOverlay(immediate = true)
+                    openSettings(initialKey = "wallpaper")
+                },
+            ),
+        )
+    }
+
     private fun importFromLibrary(file: File, video: Boolean, night: Boolean) {
         toast(if (video) "正在导入视频壁纸…" else "正在导入静态壁纸…")
         Thread {
@@ -786,7 +849,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     applyWallpaper()
                     toast(if (video) "视频壁纸已导入" else "静态壁纸已导入")
                 } else {
-                    toast(if (video) "视频壁纸导入失败" else "导入失败：这张图片解不出来")
+                    toast(if (video) "视频壁纸导入失败" else "导入失败：${CustomWallpaper.lastError ?: "这张图片解不出来"}")
                 }
             }
         }.start()
@@ -968,24 +1031,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * 第二页：内嵌地图区 / 分屏分隔条 / 音乐卡进度条与控制键都不参与横滑翻页
-     * （地图拖动、拖进度条 seek、拖动分隔条都不应把页面滑回首页）；首页快捷卡编辑态同理。
+     * 横滑只用于首页切换壁纸（v0.9.0 取消横滑进分屏页）：
+     * 第二页不响应横滑（内嵌地图/分隔条/进度条都交还给第二页自己），首页快捷卡编辑态也不滑。
      */
     private fun blocksPageSwipe(xPx: Float, yPx: Float): Boolean {
+        if (page != PAGE_SCENE) return true
         val sx = content.scaleX.takeIf { it > 0f } ?: 1f
         val sy = content.scaleY.takeIf { it > 0f } ?: 1f
         val dx = (xPx - content.translationX) / sx
         val dy = (yPx - content.translationY) / sy
-        if (page == PAGE_NAV) {
-            if (mapEmbed.available && !mapEmbed.failed && mapEmbed.visibility == View.VISIBLE) {
-                val inner = nav.mapInnerRect()
-                if (dx in inner.left..inner.right && dy in inner.top..inner.bottom) return true
-            }
-            if (nav.isDividerHit(dx, dy)) return true
-            if (nav.isMediaControlArea(dx, dy)) return true
-            return false
-        }
-        if (page == PAGE_SCENE && scene.quickEditing) {
+        if (scene.quickEditing) {
             val q = scene.quickCardRect()
             if (q != null && q.contains(dx, dy)) return true
         }
@@ -1035,7 +1090,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 if (swiping) {
                     val dx = ev.x - downX
                     if (abs(dx) >= SWIPE_COMMIT_DESIGN * scale) {
-                        if (dx < 0f) showPage(page + 1) else showPage(page - 1)
+                        // 首页横滑切换预设壁纸：左滑下一张、右滑上一张（9 张循环）
+                        if (dx < 0f) switchWallpaperBySwipe(1) else switchWallpaperBySwipe(-1)
                     }
                 }
                 swiping = false

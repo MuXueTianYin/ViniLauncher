@@ -3,8 +3,8 @@
 领克 03（E03 车机）纯 Kotlin 车机桌面：**自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）**。
 
 - 工程：`e03-launcher`（`com.e03.launcher`）
-- 版本：`0.8.0`（`versionCode 8`）
-- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.8.0 在 Android 9 / Android 10 AOSP AVD 与 Android 12（API 32）MuMu 均以 `system` 包（uid 1000）实测
+- 版本：`0.9.0`（`versionCode 9`）
+- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.9.0 在 Android 9 / Android 10 AOSP AVD 与 Android 12（API 32）MuMu 均以 `system` 包（uid 1000）实测
 - 更新：2026-12-16
 
 ## 文档清单
@@ -14,13 +14,39 @@
 | [../README.md](../README.md) | 项目概览、当前状态、功能一览、快速开始（MuMu / AVD）、目录结构、关键配置速查、独立实现与许可声明 |
 | [配置.md](./配置.md) | 每一项配置分开写：应用标识/SDK、Gradle/JDK/工具链、平台签名密钥（含 AOSP testkey）、构建类型与命令、平台识别与覆盖、模拟器（MuMu 与 AVD）、Manifest 与权限、依赖策略、版本与发版步骤 |
 | [接口文档.md](./接口文档.md) | 分层结构、设计坐标与缩放、调色板、2 页 + Dock + 浮层 + 最近任务 + 设置中心（壁纸 / 系统页 / 车辆信息 / 局域网传输 / 默认设置）的坐标与命中区、手势/按键/HOME 语义、状态模型、HomeGuard / SystemPolicy / MapEmbed / NavPage 可拖动分屏与 seek / DrawerPage 滚动 / RecentTasks（含任务快照转换）接口、平台接口、壁纸与系统能力接口、局域网服务、Prefs、权限与后台服务 |
-| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏 / v0.8.0 车机 Dock 好评·进度 seek·分屏·快捷卡交互）与横向结论、许可声明 |
-| [验收对照.md](./验收对照.md) | 需求逐条对照（v0.8.0 九条 + 调研要求）、自动化检查（40 条单测/三变体/元数据/签名）、v0.8.0 实测（旋转修复 / 性能优化 / 边距与可拖动分屏 / 进度 seek / 自动播放 / Dock 与快捷应用 / 最近任务图标 / 全部应用滚动）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.8.0 / 0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
+| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏 / v0.8.0 车机 Dock 好评·进度 seek·分屏·快捷卡交互 / v0.9.0 MuMu 标签页通知源码·嘟嘟壁纸导入·macOS Dock·iOS App Library）与横向结论、许可声明 |
+| [验收对照.md](./验收对照.md) | 需求逐条对照（v0.9.0 六条 + v0.8.0 九条等历轮）、自动化检查（42 条单测/三变体/元数据/签名）、v0.9.0 实测（MuMu 首启高德无标签/横滑切壁纸/Dock/壁纸导入/设置补齐/字号/全部应用 iOS）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.9.0 / 0.8.0 / 0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
 
 ## 证据目录（`docs/evidence/`）
 
-### v0.8.0（`docs/evidence/v0.8.0/`，本轮，`00-verify-v080.txt` + 13 张截图/放大图）
+### v0.9.0（`docs/evidence/v0.9.0/`，本轮，`00-verify-v090.txt` + 18 张截图）
+
+Android 12 MuMu `emulator-5560`（`system` 包 0.9.0-system，uid 1000，1600×900，设计缩放 0.8333）与 Android 9 / 10 AOSP AVD（`system` 包 0.9.0-system，1920×1080）：
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v090.txt` | 42 条单测、三变体构建与 SHA-256、`app-system.apk` 清单（sharedUserId/versionCode 9/requestLegacyExternalStorage）、MuMu 日志与崩溃检查 |
+| `01-home-mac-dock.png` | 首页：macOS 风格悬浮圆角 Dock、最左前「分屏」胶囊、放大后的设置/导航图标 |
+| `02-home-swipe-wallpaper.png` | 首页左滑两次后切换到「蓝调湖畔」（`横滑切换壁纸 to=1/2`），仍停留首页 |
+| `03-nav-first-amap.png` | 首次进入第二页启动内嵌高德（无 MuMu 标签页通知，画面正常横屏） |
+| `03b-mumu-window-normal.png` | MuMu 宿主窗口截图：保持 E03 桌面标签与正常比例，不再出现「高德地图」标签 |
+| `04-settings-fonts.png` | 设置中心「启动与开机」：字号整体放大后的布局 |
+| `05-wallpaper-page.png` | 壁纸设置页：字体放大、底部在线壁纸区域已移除 |
+| `06-picker-notice.png` | 静态壁纸选择器规格提示（≤5000×4000、PNG/JPG/JPEG/WEBP/BMP、16:9 建议） |
+| `07-picker-files.png` | 应用内目录浏览：文件夹图片数、图片缩略图与文件大小、上一级/滚动 |
+| `08-oversize-reject.png` | 选择 6000×4200 图片被拒绝并提示原因 |
+| `09-wallpaper-imported.png` | 1920×1080 图片导入成功，返回壁纸页显示「已导入 / 当前生效 自定义静态壁纸」 |
+| `10-drawer-ios.png` | 全部应用抽屉 iOS 风格：磨砂面板、大 squircle 图标、隐藏包名、搜索栏、13 个应用 3 行完整显示 |
+| `11-tasks.png` | 设置·自动任务：导入示例后的任务行（开关/删除/条件说明） |
+| `12-cards.png` | 设置·桌面卡片：透明度/圆角滑杆、颜色胶囊、5 卡尺寸与显示开关 |
+| `13-overlays-opacity.png` | 设置·弹窗与浮层：设置与通用弹窗透明度拖到 51% 实时生效 |
+| `14-ambient.png` | 设置·氛围灯：开关/模式/固定色/亮度滑杆/彩色预览条与如实降级说明 |
+| `15-autostop.png` | 设置·启停控制：开关、状态读取、操作按钮与模拟器不可用提示 |
+| `16-api29-home.png` | Android 10 首页回归（0.9.0-system） |
+| `17-api28-home.png` | Android 9 首页回归（0.9.0-system） |
+
+### v0.8.0（`docs/evidence/v0.8.0/`，上一轮，`00-verify-v080.txt` + 13 张截图/放大图）
 
 Android 12 MuMu `emulator-5560`（`system` 包 0.8.0-system，uid 1000，1600×900，设计缩放 0.8333）与 Android 9 / 10 AOSP AVD（`system` 包 0.8.0-system，1920×1080）：
 

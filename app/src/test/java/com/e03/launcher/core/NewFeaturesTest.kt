@@ -116,3 +116,35 @@ class MediaSourcesTest {
         assertEquals("qq", MediaSources.resolveSourceId("generic", "qq"))
     }
 }
+
+class ScheduledTasksTest {
+    @Test
+    fun encodeDecodeRoundTrip() {
+        val list = listOf(
+            ScheduledTask("a", ScheduledTasks.COND_BOOT, ScheduledTasks.ACTION_HOTSPOT_ON, "", 3, true),
+            ScheduledTask("b", ScheduledTasks.COND_LAUNCH, ScheduledTasks.ACTION_APP, "com.autonavi.amapauto", 5, false),
+        )
+        val decoded = ScheduledTasks.decode(ScheduledTasks.encode(list))
+        assertEquals(2, decoded.size)
+        assertEquals("a", decoded[0].id)
+        assertEquals(ScheduledTasks.COND_BOOT, decoded[0].condition)
+        assertEquals(ScheduledTasks.ACTION_HOTSPOT_ON, decoded[0].action)
+        assertEquals(3, decoded[0].delaySeconds)
+        assertTrue(decoded[0].enabled)
+        assertEquals("com.autonavi.amapauto", decoded[1].target)
+        assertFalse(decoded[1].enabled)
+    }
+
+    @Test
+    fun invalidFieldsFallBackAndLabelsWork() {
+        val decoded = ScheduledTasks.decode("""[{"id":"x","condition":"BAD","action":"NOPE","delaySeconds":99,"enabled":true}]""")
+        assertEquals(1, decoded.size)
+        assertEquals(ScheduledTasks.COND_LAUNCH, decoded[0].condition)
+        assertEquals(ScheduledTasks.ACTION_APP, decoded[0].action)
+        assertEquals(ScheduledTasks.DELAY_MAX, decoded[0].delaySeconds)
+        assertEquals("进入桌面后 5 秒", ScheduledTasks.conditionLabel(ScheduledTask("t", delaySeconds = 5)))
+        assertEquals("开启热点", ScheduledTasks.actionLabel(ScheduledTask("t", action = ScheduledTasks.ACTION_HOTSPOT_ON)))
+        assertTrue(ScheduledTasks.examples().isNotEmpty())
+        assertTrue(ScheduledTasks.decode("not json").isEmpty())
+    }
+}

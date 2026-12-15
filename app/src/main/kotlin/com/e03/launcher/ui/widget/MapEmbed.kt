@@ -426,7 +426,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             val opts = cls.getMethod("makeBasic").invoke(null)
             cls.getMethod("setLaunchDisplayId", Int::class.javaPrimitiveType).invoke(opts, displayId)
             val bundle = cls.getMethod("toBundle").invoke(opts) as Bundle
-            context.startActivity(intent, bundle)
+            // 用 Application context 启动（无 resultTo/来源 Activity）：不带来源任务，
+            // 避开 MuMu 标签页监听按「新任务」给虚拟屏高德开标签并切走窗口（首启旋转 90° 根因）
+            context.applicationContext.startActivity(intent, bundle)
             true
         }.onFailure {
             Logx.w(LogTags.NAV_UI, "高德嵌入启动失败", "reason" to "${it.javaClass.simpleName}: ${it.message}")

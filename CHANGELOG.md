@@ -2,6 +2,44 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.9.0] - 2026-12-16
+
+修 6 条使用需求：首次进入分屏页打开内嵌高德不再被 MuMu 标签页管理器抢走窗口/旋转 90°；Dock 按 macOS 风格重排并把分屏键移到最左前；取消横滑进分屏页改为首页横滑切换 9 张预设壁纸；参考嘟嘟桌面重做静态壁纸导入并移除在线壁纸区域；设置中心放大字号并补齐自动任务/桌面卡片/弹窗与浮层/氛围灯/启停控制；全部应用抽屉改为 iOS App Library 风格（磨砂 + 大图标 + 隐藏包名）。
+
+### 新增
+
+- `MapEmbed` 启动方式：`launch()` 改用 `context.applicationContext.startActivity(intent, bundle)`（无 resultTo/来源 Activity），避免 MuMu `RecentTaskMonitor` 在 `ActivityStarter` 新任务路径给虚拟屏高德任务发送 `VAddressShellNotifier#notifyOpenTab`（`newTask=true`）导致宿主新建「高德地图」标签并切走窗口。
+- `DockBarView` mac 风格重排：悬浮圆角底板 `PLATE=(32,10,1888,86)`、三分隔线；`SPLIT_RECT=(78,26,206,70)` 移到最左前（命中 70..214 × 20..76），后续导航/媒体/车控坐标同步重排并居中对称留白（图标与命中区同步迁移）。
+- `LauncherView.switchWallpaperBySwipe(step)`：仅首页横滑调用 `Wallpapers.prev/next` 切换 9 张预设（关闭自定义/视频/默认日夜，持久化 `design_wallpaper_index`，Toast `壁纸 · 名称`，日志 `E03/Scene 横滑切换壁纸`）；`blocksPageSwipe` 改为仅拦截首页快捷卡编辑区/第二页全部横滑。
+- 静态壁纸导入（参考嘟嘟桌面）：新增 `WallpaperPickerPage`（规格提示「图片尺寸不大于 5000×4000 / 支持 PNG、JPG、JPEG、WEBP、BMP / 建议 16:9」→ 应用内目录浏览：文件夹图片数、图片缩略图懒加载 + 文件大小、上一级/滚动/fling、返回设置壁纸页）；`MainActivity.startWallpaperImport` 改为直接打开该选择器；`CustomWallpaper` 新增 `MAX_SRC_W=5000/MAX_SRC_H=4000`、`lastError` 精确失败原因（尺寸超限/格式损坏/解码失败等）；`LauncherView.openWallpaperFilePicker`；`Manifest` 增加 `READ_EXTERNAL_STORAGE (maxSdk 32)`、`requestLegacyExternalStorage=true`、`MainActivity` 按版本申请存储读取权限。
+- `ScheduledTasks`（`scheduled_tasks_json`）、`TaskScheduler`、`TaskAlarmReceiver`：开机后/进入桌面后 → 打开应用/开启热点/关闭热点，0–30 秒延迟；BOOT 走 `AlarmManager.setAndAllowWhileIdle` + 显式 PendingIntent，LAUNCH 走进程内 Handler（每进程仅注册一次）；`BootReceiver` 注册开机任务；`LauncherView.onResume` 注册进桌面任务。
+- 设置中心补齐页面：自动任务（导入示例/新建任务编辑器/启停开关/删除）、桌面卡片（卡片透明度/圆角滑杆、6 色胶囊、5 卡尺寸档位/显示、恢复默认、配置快捷应用卡）、弹窗与浮层（空调/应用抽屉/最近任务/设置四档透明度 + 恢复默认）、氛围灯（启用/仅夜间/颜色模式/固定色/亮度/颜色预览，如实说明未接入车控）、启停控制（`issKeepEnabled`、状态读取、关闭/开启/刷新按钮）。
+- `Ui.withOverlayOpacity`：临时按 `CardStyle.applySurfaceOpacity` 缩放 `Skin.pal` surface 三层面后绘制并恢复；`DrawerPage` / `RecentsPage` / `ClimatePage` / `SettingsCenter` 分别使用 `drawerOpacity / floatOpacity / climateOpacity / dialogOpacity`。
+- `Prefs` 新增：`climateOpacity/drawerOpacity/floatOpacity/dialogOpacity`、`issKeepEnabled`、`ambientEnabled/ambientNightOnly/ambientMode/ambientFixedColor/ambientBrightness`。
+- `VehicleBridge` 新增 `readIssState()` / `setIssEnabled(on, onResult)`（`FUNC_ISS=0x20020100`，两参 `setFunctionValue`）；`LauncherView.onResume` 在 `issKeepEnabled` 时进程启动尝试关闭启停。
+- `Ui.Icons.Kind.SEARCH` 放大镜图标。
+
+### 变更
+
+- 设置中心字号整体加大：标题 44、分区标题 21、左导航分组 17/项 20、`switchRow` 25、`valueRow` 24/22、`chipRow` 23/19、`button` 22、`actionRow` 23/19/20、提示 19–20；`drawWallpaper` 移除底部「在线壁纸」入口与相关字段/方法/弹层（置灰在线壁纸代码从设置中心清理）。
+- `DrawerPage` iOS 风格重写：面板 `48..1872 × 84..952` 圆角 44、44 号标题、居中搜索栏（放大镜 + 搜索）、关闭/清空胶囊；6 列网格 `cell 276×220 / gap 18×14 / start (87,226)`、图标 124 squircle 圆角裁切 + 柔和底座、仅应用名 24 bold（不再绘制包名）、footer/滚动条同步；13 个应用 3 行完整显示。
+- `LauncherView.openSettings(initialKey)` 支持回到指定设置页；壁纸选择器导入完成/取消后返回「壁纸」页；新增 `onCardLayoutChanged/onCardStyleChanged/onOpenQuickEdit` 回调；`TaskScheduler` 增加进程级防重入。
+- `version.properties`：`0.8.0`（8）→ `0.9.0`（9）。
+
+### 修复
+
+- **首次进入高德时屏幕比例变化/像旋转 90°/卡在高德地图**：根因是 MuMu `RecentTaskMonitor` 把虚拟屏上的新高德任务（`displayId>0, newTask=true`）通知宿主标签页管理器，宿主新开并切到「高德地图」标签、窗口切竖屏旋转；改用 `applicationContext` 启动后不再触发来源任务通知，日志无高德 `notifyOpenTab`，MuMu 窗口保持 E03 桌面标签正常比例。
+- **桌面静态壁纸导入**：改走应用内目录选择器（不依赖系统相册/DocumentsUI），补尺寸/格式校验与原因提示，支持缩略图与文件大小展示；修复超限图片无提示的问题。
+- 自动任务示例的进桌面任务因 Activity 重建重复触发：增加每进程只注册一次保护。
+- 设置中心字号偏小：统一放大并核对无溢出（见 `04` 截图）。
+
+### 验证
+
+- 42 条单测全部通过（新增 `ScheduledTasksTest` 2 条）；三变体构建成功；`versionCode 9` / `0.9.0` / `0.9.0-system`；`app-system.apk` `sharedUserId=android.uid.system`、`requestLegacyExternalStorage=true`。
+- Android 12 MuMu `emulator-5560`（system 包 uid 1000）：首页横滑两次 `横滑切换壁纸 to=1/2` 且停留首页；第二页首启高德无 `notifyOpenTab`，`03/03b` 证据正常；第二页横滑不切壁纸；Dock 分屏键/新布局截图；设置页字号放大；壁纸选择器规格/目录浏览/超限拒绝/1920×1080 导入成功；浮层透明度 51% 实时生效；自动任务示例导入/停用/删除与示例触发高德一次；全部应用 iOS 风格 3 行完整显示；`logcat -b crash` 无本应用记录。
+- Android 9 / 10 AOSP AVD（system 包 0.9.0-system）：首页与 Dock 正常、无崩溃。
+- 证据：`docs/evidence/v0.9.0/`（`00-verify-v090.txt` + `01`–`17` 截图）。
+
 ## [0.8.0] - 2026-12-16
 
 修 9 条使用问题：解决打开内嵌高德时窗口旋转 90°（虚拟屏锁方向 + 横屏后就绪再启动 + 焦点回收改用 `setFocusedTask`）；内嵌高德按物理像素 1:1 建屏并缓存反射/任务信息降开销；第二页外边距缩小、新增可拖动分隔条并记忆比例、音乐卡响应式缩窄；进度条支持拖动 seek；开机自动拉起并播放默认播放器；Dock 去掉两个「+」槽换「分屏」胶囊、最近任务图标重绘；首页快捷应用卡支持编辑/点选/清空/拖拽交换并持久化；全部应用抽屉支持滚动显示全部应用。

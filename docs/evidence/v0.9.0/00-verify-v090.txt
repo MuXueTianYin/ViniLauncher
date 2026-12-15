@@ -1,0 +1,53 @@
+﻿e03-launcher v0.9.0 验收记录 2026-12-16 04:31:47
+
+== JVM 单元测试 ==
+suites=8 tests=42 failures=0 errors=0
+
+== 构建产物 ==
+app\build\outputs\apk\debug\app-debug.apk bytes=3569893 sha256=556373de2235f0bfd2c74cc73d36ea5067927d0ef7d56a4ed38ea7044750be03
+app\build\outputs\apk\release\app-release.apk bytes=2952392 sha256=608a74ee23fd02fdfc58a41a10498663443ca77f7a3cab714a4eb4ce04c9dc4d
+app\build\outputs\apk\system\app-system.apk bytes=2952820 sha256=8bc9bea8b329248f7cbea83834ced0b2b4b1959bc349c31bcd7290113be806a0
+
+== app-system manifest ==
+A: android:sharedUserId(0x0101000b)="android.uid.system" (Raw: "android.uid.system")
+A: android:versionCode(0x0101021b)=(type 0x10)0x9
+A: android:versionName(0x0101021c)="0.9.0-system" (Raw: "0.9.0-system")
+A: android:compileSdkVersionCodename(0x01010573)="10" (Raw: "10")
+A: platformBuildVersionCode=(type 0x10)0x1d
+A: platformBuildVersionName=(type 0x10)0xa
+A: android:requestLegacyExternalStorage(0x01010603)=(type 0x12)0xffffffff
+
+== MuMu 5560 关键日志（本次启动后缓冲区）==
+12-16 04:30:35.117  6409  6409 I E03/Setting: 壁纸选择器：目录扫描完成 dir=/storage/emulated/0 count=120
+12-16 04:30:36.086  6409  6409 I E03/Setting: 壁纸选择器：目录扫描完成 dir=/storage/emulated/0/Pictures count=16
+12-16 04:30:37.084  6409  7149 I E03/Setting: 自定义壁纸已导入 night=false srcW=1920 srcH=1080 sample=1 bytes=46826
+12-16 04:30:51.800  6409  6409 I E03/Task: 自动任务已保存 count=2
+12-16 04:30:52.152  6409  6409 I E03/Task: 自动任务已保存 count=2
+12-16 04:30:59.518  6409  6409 I E03/Task: 自动任务已保存 count=1
+12-16 04:31:00.120  6409  6409 I E03/Task: 自动任务已保存 count=0
+
+== 5560 包信息 ==
+    versionCode=9 minSdk=28 targetSdk=29
+    versionName=0.9.0-system
+5560 logcat -b crash 本应用记录数: 0
+
+== 关键实测日志摘录（工具抓取原文）==
+12-16 04:29:46.527  6409  6409 I E03/Scene: 横滑切换壁纸 to=1 name=粉霞雪湖
+12-16 04:29:47.454  6409  6409 I E03/Scene: 横滑切换壁纸 to=2 name=蓝调湖畔
+12-16 04:29:48.674  6409  6409 I E03/NavUI: 高德嵌入虚拟屏就绪 display=4 size=1118x670 density=200 view=1342x804
+12-16 04:29:48.696  6409  6409 I E03/NavUI: 高德嵌入锁定虚拟屏方向 display=4 params=2
+12-16 04:29:48.697  6409  6409 D E03/NavUI: 高德嵌入 dontOverrideDisplayInfo ok=true via=android.view.WindowManagerGlobal
+12-16 04:29:48.878  6409  6409 I E03/NavUI: 高德嵌入启动时机 waits=0 landscape=true
+12-16 04:29:48.885  6409  6409 I E03/NavUI: 高德嵌入已启动 display=4
+（04:29:48 分屏页首启高德期间 logcat 无 VAddressShellNotifier#notifyOpenTab / onTaskFocusChanged 针对高德任务 #445 的记录；
+ 第二页横滑后无「横滑切换壁纸」日志；dumpsys：topDisplayFocusedRootTask=Task{... com.e03.launcher}、mCurrentFocus=com.e03.launcher/MainActivity）
+12-16 04:30:26.443  6409  7093 W E03/Setting: 自定义壁纸导入失败：尺寸超限 srcW=6000 srcH=4200
+12-16 04:30:37.084  6409  7149 I E03/Setting: 自定义壁纸已导入 night=false srcW=1920 srcH=1080 sample=1 bytes=46826
+（自动任务示例启用后一次触发：04:24:30.578 E03/Task 执行自动任务 id=preset-launch-amap action=OPEN_APP target=com.autonavi.amapauto）
+Android 10（emulator-5554）/ Android 9（emulator-5580）：package versionName=0.9.0-system，启动首页焦点为 com.e03.launcher/MainActivity，logcat -b crash 本应用 0 条。
+
+== 证据截图清单 ==
+01-home-mac-dock.png / 02-home-swipe-wallpaper.png / 03-nav-first-amap.png / 03b-mumu-window-normal.png /
+04-settings-fonts.png / 05-wallpaper-page.png / 06-picker-notice.png / 07-picker-files.png /
+08-oversize-reject.png / 09-wallpaper-imported.png / 10-drawer-ios.png / 11-tasks.png / 12-cards.png /
+13-overlays-opacity.png / 14-ambient.png / 15-autostop.png / 16-api29-home.png / 17-api28-home.png

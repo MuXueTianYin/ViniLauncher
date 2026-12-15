@@ -15,8 +15,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * 底部通栏 Dock（1920×96 设计坐标，置于内容层 y=984，对照图一缩放后比例）：
- * 返回 / 主页 / 应用 / 后台管理 / 360 · 迷你媒体 · 电源 · 主驾温度 / 风量 / 副驾温度 / 前除霜 / 分屏切换。
+ * 底部通栏 Dock（1920×96 设计坐标，置于内容层 y=984）：
+ * 参考 macOS Dock 的居中分组 + 圆润悬浮底板 + 分组分隔线重排：
+ * 分屏胶囊（最前）/ 返回 / 主页 / 应用 / 后台管理 / 360 · 迷你媒体 · 电源 / 主驾温度 / 风量 / 副驾温度 / 前除霜。
  */
 class DockBarView(context: Context, private val state: DeskState) : View(context) {
     var onBack: (() -> Unit)? = null
@@ -44,68 +45,62 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         /** Dock 高度（设计像素），与 LauncherView 里的 addChild(dock, 0, 984, …) 对应。 */
         const val HEIGHT = 96f
         private const val CY = 48f
-        private val SPLIT_RECT = Ui.rect(1748f, 30f, 1852f, 66f)
+        private val PLATE = Ui.rect(32f, 10f, 1888f, 86f)
+        private val SPLIT_RECT = Ui.rect(78f, 26f, 206f, 70f)
     }
 
     override fun onDraw(canvas: Canvas) {
         val p = Skin.pal
         val ink = p.text
         val cy = CY
-        canvas.drawRect(0f, 0f, 1920f, HEIGHT, bgPaint(p.dock))
-        Ui.line(canvas, 0f, 1f, 1920f, 1f, p.stroke, 1.2f)
+        // macOS 风格悬浮圆角底板（不再铺满整条 1920 边，左右/上下留出壁纸边缘）
+        Ui.fillRound(canvas, PLATE, 38f, p.dock)
+        Ui.strokeRound(canvas, PLATE, 38f, p.stroke, 1.2f)
 
-        // 左：返回 / 主页 / 应用 / 后台管理 / 360
-        Icons.draw(canvas, Icons.Kind.BACK, 64f, cy, 28f, ink)
-        Icons.draw(canvas, Icons.Kind.HOME, 164f, cy, 32f, ink)
-        Icons.draw(canvas, Icons.Kind.GRID, 264f, cy, 30f, ink)
-        Icons.draw(canvas, Icons.Kind.RECENTS, 364f, cy, 32f, ink)
-        val pill360 = Ui.rect(447f, cy - 17f, 505f, cy + 17f)
+        // 左：分屏胶囊（最前）+ 返回 / 主页 / 应用 / 后台管理 / 360
+        Ui.pill(canvas, SPLIT_RECT, if (splitActive) p.accentSoft else Ui.withAlpha(ink, 0x14), if (splitActive) p.accent else p.stroke)
+        Icons.draw(canvas, Icons.Kind.SPLIT, SPLIT_RECT.left + 34f, cy, 22f, if (splitActive) p.accentLight else ink)
+        Ui.text(canvas, "分屏", SPLIT_RECT.left + 86f, cy, 17f, if (splitActive) p.accentLight else ink, bold = splitActive, align = Ui.Align.CENTER)
+        Icons.draw(canvas, Icons.Kind.BACK, 262f, cy, 28f, ink)
+        Icons.draw(canvas, Icons.Kind.HOME, 354f, cy, 32f, ink)
+        Icons.draw(canvas, Icons.Kind.GRID, 446f, cy, 30f, ink)
+        Icons.draw(canvas, Icons.Kind.RECENTS, 538f, cy, 32f, ink)
+        val pill360 = Ui.rect(592f, cy - 17f, 652f, cy + 17f)
         Ui.strokeRound(canvas, pill360, 12f, ink, 2.6f)
-        Ui.text(canvas, "360", 476f, cy, 15f, ink, bold = true, align = Ui.Align.CENTER)
+        Ui.text(canvas, "360", 622f, cy, 15f, ink, bold = true, align = Ui.Align.CENTER)
 
-        Ui.line(canvas, 540f, 18f, 540f, 78f, p.stroke, 1.5f)
+        Ui.line(canvas, 704f, 20f, 704f, 76f, p.stroke, 1.5f)
 
         // 迷你媒体
         val m = state.media
         val t = m.track
-        drawThumb(canvas, Ui.rect(556f, 25f, 602f, 71f), t.title)
+        drawThumb(canvas, Ui.rect(750f, 25f, 796f, 71f), t.title)
         val hasTrack = m.hasTrack
-        Ui.text(canvas, Ui.fitText(if (hasTrack) t.title else "暂无播放", 18f, 128f, bold = hasTrack), 616f, 34f, 18f, if (hasTrack) ink else p.textDim, bold = hasTrack)
-        Ui.text(canvas, Ui.fitText(if (hasTrack) t.artist else "未连接播放器", 13f, 128f), 616f, 58f, 13f, p.textDim)
-        Ui.fillRound(canvas, Ui.rect(556f, 77f, 752f, 80f), 1.5f, Ui.withAlpha(ink, 0x24))
+        Ui.text(canvas, Ui.fitText(if (hasTrack) t.title else "暂无播放", 18f, 152f, bold = hasTrack), 812f, 34f, 18f, if (hasTrack) ink else p.textDim, bold = hasTrack)
+        Ui.text(canvas, Ui.fitText(if (hasTrack) t.artist else "未连接播放器", 13f, 152f), 812f, 58f, 13f, p.textDim)
+        Ui.fillRound(canvas, Ui.rect(750f, 77f, 946f, 80f), 1.5f, Ui.withAlpha(ink, 0x24))
         val frac = if (t.durationMs > 0L) (m.positionMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
-        if (frac > 0f) Ui.fillRound(canvas, Ui.rect(556f, 77f, 556f + 196f * frac, 80f), 1.5f, p.accentLight)
+        if (frac > 0f) Ui.fillRound(canvas, Ui.rect(750f, 77f, 750f + 196f * frac, 80f), 1.5f, p.accentLight)
         val mediaInk = if (hasTrack) ink else p.textDim
-        Icons.draw(canvas, Icons.Kind.PREV, 772f, cy, 19f, mediaInk)
-        Icons.draw(canvas, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, 814f, cy, 24f, mediaInk)
-        Icons.draw(canvas, Icons.Kind.NEXT, 856f, cy, 19f, mediaInk)
+        Icons.draw(canvas, Icons.Kind.PREV, 986f, cy, 19f, mediaInk)
+        Icons.draw(canvas, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, 1028f, cy, 24f, mediaInk)
+        Icons.draw(canvas, Icons.Kind.NEXT, 1070f, cy, 19f, mediaInk)
 
-        Ui.line(canvas, 882f, 18f, 882f, 78f, p.stroke, 1.5f)
+        Ui.line(canvas, 1156f, 20f, 1156f, 76f, p.stroke, 1.5f)
 
         // 电源
         val on = state.climate.power
-        Icons.draw(canvas, Icons.Kind.POWER, 963f, cy, 36f, if (on) ink else p.textDim)
-
+        Icons.draw(canvas, Icons.Kind.POWER, 1252f, cy, 36f, if (on) ink else p.textDim)
         // 主驾温度
-        drawTempGroup(canvas, 1015f, 1076f, 1136f, state.climate.driverTemp, on, 19f, 27f, 24f)
+        drawTempGroup(canvas, 1316f, 1380f, 1444f, state.climate.driverTemp, on, 19f, 27f, 24f)
         // 风量（进空调详情）
-        Icons.draw(canvas, Icons.Kind.FAN, 1300f, cy, 34f, if (on) ink else p.textDim)
+        Icons.draw(canvas, Icons.Kind.FAN, 1526f, cy, 34f, if (on) ink else p.textDim)
         // 副驾温度
-        drawTempGroup(canvas, 1358f, 1418f, 1479f, state.climate.passengerTemp, on, 19f, 27f, 23f)
+        drawTempGroup(canvas, 1586f, 1650f, 1714f, state.climate.passengerTemp, on, 19f, 27f, 23f)
         // 前除霜
         val defrost = on && state.climate.defrostFront
-        Icons.draw(canvas, Icons.Kind.DEFROST, 1640f, cy, 40f, if (defrost) p.warn else ink)
-        // 分屏切换（替代原两个快捷槽；高亮表示当前在第二页）
-        Ui.pill(canvas, SPLIT_RECT, if (splitActive) p.accentSoft else Ui.withAlpha(ink, 0x14), if (splitActive) p.accent else p.stroke)
-        Icons.draw(canvas, Icons.Kind.SPLIT, SPLIT_RECT.left + 30f, cy, 22f, if (splitActive) p.accentLight else ink)
-        Ui.text(canvas, "分屏", SPLIT_RECT.left + 76f, cy, 15f, if (splitActive) p.accentLight else ink, bold = splitActive, align = Ui.Align.CENTER)
+        Icons.draw(canvas, Icons.Kind.DEFROST, 1808f, cy, 40f, if (defrost) p.warn else ink)
     }
-
-    private val bgFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.FILL
-    }
-
-    private fun bgPaint(color: Int) = bgFill.apply { this.color = color }
 
     private fun drawThumb(c: Canvas, r: android.graphics.RectF, title: String) {
         c.save()
@@ -165,25 +160,25 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
 
     private fun handleTap(x: Float, y: Float) {
         when {
-            hit(x, y, 64f, CY, 30f) -> onBack?.invoke()
-            hit(x, y, 164f, CY, 30f) -> onHome?.invoke()
-            hit(x, y, 264f, CY, 30f) -> onDrawer?.invoke()
-            hit(x, y, 364f, CY, 30f) -> onRecents?.invoke()
-            hit(x, y, 476f, CY, 32f) -> on360?.invoke()
-            x in 544f..762f && y in 12f..84f -> onMediaTap?.invoke()
-            hit(x, y, 772f, CY, 22f) -> onPrev?.invoke()
-            hit(x, y, 814f, CY, 24f) -> onPlayPause?.invoke()
-            hit(x, y, 856f, CY, 22f) -> onNext?.invoke()
-            hit(x, y, 963f, CY, 31f) -> onPower?.invoke()
-            hit(x, y, 1015f, CY, 24f) -> onTemp?.invoke(true, -ClimateState.TEMP_STEP)
-            hit(x, y, 1136f, CY, 24f) -> onTemp?.invoke(true, ClimateState.TEMP_STEP)
-            hit(x, y, 1076f, CY, 34f) -> onClimate?.invoke()
-            hit(x, y, 1300f, CY, 31f) -> onClimate?.invoke()
-            hit(x, y, 1358f, CY, 24f) -> onTemp?.invoke(false, -ClimateState.TEMP_STEP)
-            hit(x, y, 1479f, CY, 24f) -> onTemp?.invoke(false, ClimateState.TEMP_STEP)
-            hit(x, y, 1418f, CY, 32f) -> onClimate?.invoke()
-            hit(x, y, 1640f, CY, 31f) -> onDefrost?.invoke()
-            x in 1740f..1860f && y in 24f..72f -> onSplitToggle?.invoke()
+            x in 70f..214f && y in 20f..76f -> onSplitToggle?.invoke()
+            hit(x, y, 262f, CY, 30f) -> onBack?.invoke()
+            hit(x, y, 354f, CY, 30f) -> onHome?.invoke()
+            hit(x, y, 446f, CY, 30f) -> onDrawer?.invoke()
+            hit(x, y, 538f, CY, 30f) -> onRecents?.invoke()
+            hit(x, y, 622f, CY, 32f) -> on360?.invoke()
+            x in 744f..962f && y in 12f..84f -> onMediaTap?.invoke()
+            hit(x, y, 986f, CY, 22f) -> onPrev?.invoke()
+            hit(x, y, 1028f, CY, 24f) -> onPlayPause?.invoke()
+            hit(x, y, 1070f, CY, 22f) -> onNext?.invoke()
+            hit(x, y, 1252f, CY, 31f) -> onPower?.invoke()
+            hit(x, y, 1316f, CY, 24f) -> onTemp?.invoke(true, -ClimateState.TEMP_STEP)
+            hit(x, y, 1444f, CY, 24f) -> onTemp?.invoke(true, ClimateState.TEMP_STEP)
+            hit(x, y, 1380f, CY, 34f) -> onClimate?.invoke()
+            hit(x, y, 1526f, CY, 31f) -> onClimate?.invoke()
+            hit(x, y, 1586f, CY, 24f) -> onTemp?.invoke(false, -ClimateState.TEMP_STEP)
+            hit(x, y, 1714f, CY, 24f) -> onTemp?.invoke(false, ClimateState.TEMP_STEP)
+            hit(x, y, 1650f, CY, 32f) -> onClimate?.invoke()
+            hit(x, y, 1808f, CY, 31f) -> onDefrost?.invoke()
         }
     }
 }

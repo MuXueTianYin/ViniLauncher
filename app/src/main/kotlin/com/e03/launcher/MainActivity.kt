@@ -51,6 +51,11 @@ class MainActivity : Activity() {
         ) {
             needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
+        if (Build.VERSION.SDK_INT <= 32 &&
+            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
         if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), REQ_LOCATION)
     }
 
@@ -73,31 +78,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 打开系统相册/文档选择器选静态壁纸（三层降级：策略链 → 应用内图片库）。 */
+    /** 静态壁纸导入：直接走应用内文件选择器（嘟嘟桌面同款：规格提示 + 目录浏览 + 缩略图/文件大小）。 */
     fun startWallpaperImport(night: Boolean = false) {
-        val reqCode = if (night) REQ_WALLPAPER_NIGHT else REQ_WALLPAPER
-        val strategies = ImagePicker.strategies()
-        for (strategy in strategies) {
-            val intent = ImagePicker.buildIntent(strategy)
-            val resolved = runCatching { packageManager.resolveActivity(intent, 0) }.getOrNull()
-            if (resolved == null) {
-                Logx.d(LogTags.SETTING, "静态壁纸：图片选择器不可用，换下一个", "strategy" to strategy.describe())
-                continue
-            }
-            val ok = runCatching { startActivityForResult(intent, reqCode) }.isSuccess
-            if (ok) {
-                Logx.i(
-                    LogTags.SETTING,
-                    "静态壁纸：已拉起系统图片选择器",
-                    "night" to night,
-                    "strategy" to strategy.describe(),
-                )
-                return
-            }
-        }
-        Logx.w(LogTags.SETTING, "静态壁纸：车机没有系统图片选择器，改用应用内列表", "tried" to strategies.size)
-        toast("车机没有系统图片选择器，已打开图片库")
-        launcher?.openLibraryPicker(video = false, night = night)
+        Logx.i(LogTags.SETTING, "静态壁纸：打开应用内文件选择器", "night" to night)
+        launcher?.openWallpaperFilePicker(night)
     }
 
     /** 打开系统选择器选视频壁纸（三层降级：策略链 → 应用内视频库）。 */

@@ -202,6 +202,50 @@ class Prefs(context: Context) {
         get() = intValue("card_radius", CardStyle.DEFAULT_RADIUS).coerceIn(CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS)
         set(v) = setIntValue("card_radius", v.coerceIn(CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS))
 
+    // ---------------------------------------------------------------- 弹窗与浮层透明度（参考 cardesk，独立于桌面卡片）
+
+    var climateOpacity: Int
+        get() = intValue("climate_opacity", 100).coerceIn(0, 100)
+        set(v) = setIntValue("climate_opacity", v.coerceIn(0, 100))
+
+    var drawerOpacity: Int
+        get() = intValue("drawer_opacity", 100).coerceIn(0, 100)
+        set(v) = setIntValue("drawer_opacity", v.coerceIn(0, 100))
+
+    var floatOpacity: Int
+        get() = intValue("float_opacity", 100).coerceIn(0, 100)
+        set(v) = setIntValue("float_opacity", v.coerceIn(0, 100))
+
+    var dialogOpacity: Int
+        get() = intValue("dialog_opacity", 100).coerceIn(0, 100)
+        set(v) = setIntValue("dialog_opacity", v.coerceIn(0, 100))
+
+    // ---------------------------------------------------------------- 启停控制 / 氛围灯（v0.9.0）
+
+    var issKeepEnabled: Boolean
+        get() = flag("iss_keep_enabled")
+        set(v) = setFlag("iss_keep_enabled", v)
+
+    var ambientEnabled: Boolean
+        get() = flag("ambient_enabled")
+        set(v) = setFlag("ambient_enabled", v)
+
+    var ambientNightOnly: Boolean
+        get() = flag("ambient_night_only")
+        set(v) = setFlag("ambient_night_only", v)
+
+    var ambientMode: Int
+        get() = intValue("ambient_color_mode", 0).coerceIn(0, 1)
+        set(v) = setIntValue("ambient_color_mode", v.coerceIn(0, 1))
+
+    var ambientFixedColor: Int
+        get() = intValue("ambient_fixed_color", 0).coerceIn(0, 5)
+        set(v) = setIntValue("ambient_fixed_color", v.coerceIn(0, 5))
+
+    var ambientBrightness: Int
+        get() = intValue("ambient_brightness", 80).coerceIn(10, 100)
+        set(v) = setIntValue("ambient_brightness", v.coerceIn(10, 100))
+
     // ---------------------------------------------------------------- 自动热点 / ADB 调试
 
     var hotspotAuto: Boolean

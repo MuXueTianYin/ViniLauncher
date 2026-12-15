@@ -7,9 +7,11 @@ import android.view.MotionEvent
 import android.view.View
 import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
+import com.e03.launcher.ui.withOverlayOpacity
 import java.util.Locale
 import kotlin.math.abs
 
@@ -20,6 +22,7 @@ class ClimatePage(
     private val onChanged: () -> Unit,
     private val onClose: () -> Unit,
 ) : View(context) {
+    private val prefs = Prefs(context)
     private val panel = Ui.rect(120f, 88f, 1800f, 948f)
     private val powerRect = Ui.rect(1368f, 122f, 1536f, 180f)
     private val closeRect = Ui.rect(1602f, 122f, 1744f, 180f)
@@ -80,6 +83,10 @@ class ClimatePage(
     }
 
     override fun onDraw(canvas: Canvas) {
+        withOverlayOpacity(prefs.climateOpacity) { drawContent(canvas) }
+    }
+
+    private fun drawContent(canvas: Canvas) {
         val p = Skin.pal
         val cl = state.climate
         canvas.drawColor(p.scrim)

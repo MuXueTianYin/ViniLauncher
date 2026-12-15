@@ -40,6 +40,15 @@ object CustomWallpaper {
     private const val FILE_NIGHT = "wallpaper_night.jpg"
     private const val QUALITY = 88
 
+    /** 最近一次静态壁纸导入失败原因（供 UI 精确提示；导入成功时清空）。 */
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    /** 图片尺寸上限（参考嘟嘟桌面导入规格：不大于 5000×4000）。 */
+    const val MAX_SRC_W = 5000
+    const val MAX_SRC_H = 4000
+
     /** 双槽缓存：日间与夜间自定义壁纸的全屏位图（各最多留一张）。 */
     @Volatile
     private var cachedDay: Bitmap? = null
@@ -139,14 +148,17 @@ object CustomWallpaper {
      * 从本地文件导入静态壁纸（后台线程调用，供在线壁纸下载后复用同一套缩放裁切链路）。
      */
     fun importFromFile(context: Context, source: File, night: Boolean = false): Boolean {
+        lastError = null
         return try {
             if (!source.isFile || source.length() <= 0L) {
+                lastError = "文件不存在或为空"
                 Logx.w(LogTags.SETTING, "自定义壁纸导入失败：文件不存在或为空", "path" to source.absolutePath)
                 return false
             }
             val bytes = source.inputStream().use { readAllBounded(it) }
             importBytes(context, bytes, night)
         } catch (e: Exception) {
+            lastError = "读取图片文件失败"
             Logx.w(LogTags.SETTING, "自定义壁纸从文件导入失败", e, "path" to source.absolutePath)
             false
         }
@@ -158,30 +170,46 @@ object CustomWallpaper {
      * 失败都返回 false 并写日志，调用方只需要提示用户。
      */
     fun importFromUri(context: Context, uri: Uri, night: Boolean = false): Boolean {
+        lastError = null
         return try {
             val resolver = context.contentResolver
             // content:// 的流可能只能读一次（相册 provider 常见）：整个读进内存再解两遍。
             val bytes = resolver.openInputStream(uri)?.use { readAllBounded(it) }
                 ?: run {
+                    lastError = "打不开所选图片"
                     Logx.w(LogTags.SETTING, "自定义壁纸导入失败：打不开图片")
                     return false
                 }
             importBytes(context, bytes, night)
         } catch (e: Exception) {
+            lastError = "读取图片失败"
             Logx.w(LogTags.SETTING, "自定义壁纸导入失败", e)
             false
         }
     }
 
     private fun importBytes(context: Context, bytes: ByteArray, night: Boolean): Boolean {
+        lastError = null
         if (bytes.isEmpty()) {
+            lastError = "图片文件为空"
             Logx.w(LogTags.SETTING, "自定义壁纸导入失败：图片为空")
             return false
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            lastError = "不支持的图片格式或文件已损坏"
             Logx.w(LogTags.SETTING, "自定义壁纸导入失败：读不到图片尺寸")
+            return false
+        }
+        if (bounds.outWidth > MAX_SRC_W || bounds.outHeight > MAX_SRC_H) {
+            lastError = "图片尺寸超过 5000×4000（${bounds.outWidth}×${bounds.outHeight}）"
+            Logx.w(
+                LogTags.SETTING,
+                "自定义壁纸导入失败：尺寸超限",
+                "srcW" to bounds.outWidth,
+                "srcH" to bounds.outHeight,
+            )
             return false
         }
         val opts = BitmapFactory.Options().apply {
@@ -190,6 +218,7 @@ object CustomWallpaper {
         }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             ?: run {
+                lastError = "图片解码失败（内存不足或格式不支持）"
                 Logx.w(LogTags.SETTING, "自定义壁纸导入失败：解码为空")
                 return false
             }
