@@ -1,0 +1,82 @@
+e03-launcher v0.3.0 verification
+================================
+
+Build / unit tests
+------------------
+$ ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL (30 JVM tests, 0 failures, 0 errors)
+
+Version metadata (after bump)
+-----------------------------
+versionCode=3
+versionName=0.3.0
+
+MuMu Android 12 / API 32 (127.0.0.1:16384, system APK)
+------------------------------------------------------
+$ adb -s 127.0.0.1:16384 install -r app/build/outputs/apk/system/app-system.apk
+Success
+
+$ adb -s 127.0.0.1:16384 shell am start -W -n com.e03.launcher/.MainActivity
+Status: ok, LaunchState: COLD
+
+$ adb -s 127.0.0.1:16384 shell "dumpsys package com.e03.launcher | grep -E 'userId=|sharedUser=|versionName=|REAL_GET_TASKS'"
+userId=1000
+sharedUser=SharedUserSetting{... android.uid.system/1000}
+versionName=0.3.0-system   (verified again after the v0.3.0 rebuild)
+REAL_GET_TASKS: granted=true
+
+$ adb -s 127.0.0.1:16384 shell "dumpsys activity services com.e03.launcher | grep -E 'ServiceRecord|LauncherBackendService'"
+ServiceRecord u0 com.e03.launcher/.service.LauncherBackendService
+
+Default launcher unchanged:
+  before = com.lynkdesk/.launcher.MainActivity (isDefault=true)
+  after  = com.lynkdesk/.launcher.MainActivity (isDefault=true)
+
+Real installed apps:
+  Drawer showed real icons, labels and package names.
+  Search text "netease" filtered to 2 matches.
+  Tapping the Netease card produced:
+    topResumedActivity=ActivityRecord{... com.netease.cloudmusic.iot/com.netease.cloudmusic.activity.CloudMusicRNActivity ...}
+
+Real MediaSession:
+  After enabling
+  com.e03.launcher/com.e03.launcher.core.media.MediaNotificationListener,
+  scene / nav / dock displayed:
+    source = 网易云音乐
+    title  = 雪化作泪滴 (Old Ta...)
+    artist = Cheeze/Trazzy/雾明
+    real album artwork shown
+  $ adb -s 127.0.0.1:16384 shell "dumpsys media_session | grep -m1 'state=PlaybackState'"
+    before pause: state=3 (playing)
+    after dock pause tap: state=2 (paused)
+    after dock resume tap: state=3 (playing)
+
+Weather:
+  scene page showed 20° 广州市 · 多云 · 空气良, altitude 0 m (no altitude from emulator).
+  settings source row showed 天气：定位 + 网络天气.
+
+Recent tasks regression:
+  Recents overlay showed 3 real tasks (网易云音乐 / LynkDesk 车控桌面 / 设置), memory 1.9 / 5.8 GB.
+
+Three pages / climate:
+  scene, nav and 360 pages rendered normally; driver temperature + changed 23.5 -> 24.0.
+  $ adb -s 127.0.0.1:16384 logcat -b crash -d
+  (empty)
+
+Android 10 / API 29 AVD (emulator-5554, debug APK)
+--------------------------------------------------
+sdk=29
+Location permission granted with `pm grant`; scene page rendered normally, no crash.
+Evidence: 05-api29-scene.png
+
+Android 9 / API 28 AVD (emulator-5556, debug APK)
+--------------------------------------------------
+sdk=28
+Location permission granted with `pm grant`; scene page rendered normally, no crash.
+Evidence: 06-api28-scene.png
+
+Known graceful degradations in emulator
+---------------------------------------
+- No AUTONAVI_STANDARD_BROADCAST_SEND frames: navigation stays local simulation, settings shows 导航：本地模拟导航.
+- No com.ecarx.xui.adaptapi.car.Car class: vehicle source shows 模拟（未取得车控句柄）; simulated values are not reported as real vehicle data.
+- Google APIs AVDs cannot install the platform-signed system APK; debug APKs were used for API 28/29 compatibility.

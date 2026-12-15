@@ -1,0 +1,33 @@
+=== 单测结果 (2026-12-15 12:27:46) ===
+<testsuite name="com.e03.launcher.core.DeskStateTest" tests="16" skipped="0" failures="0" errors="0"
+<testsuite name="com.e03.launcher.core.PlatformRulesTest" tests="11" skipped="0" failures="0" errors="0"
+
+=== APK 产物 ===
+2629006 app/build/outputs/apk/debug/app-debug.apk
+2145184 app/build/outputs/apk/release/app-release.apk
+2145224 app/build/outputs/apk/system/app-system.apk
+
+--- app/build/outputs/apk/debug/app-debug.apk ---
+package: name='com.e03.launcher' versionCode='1' versionName='0.1.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+minSdkVersion:'28'
+targetSdkVersion:'29'
+launchable-activity: name='com.e03.launcher.MainActivity'  label='' icon=''
+sharedUserId occurrences: 0
+signer: Signer #1 certificate DN: C=US, O=Android, CN=Android Debug Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d 
+--- app/build/outputs/apk/release/app-release.apk ---
+package: name='com.e03.launcher' versionCode='1' versionName='0.1.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+minSdkVersion:'28'
+targetSdkVersion:'29'
+launchable-activity: name='com.e03.launcher.MainActivity'  label='' icon=''
+sharedUserId occurrences: 0
+signer: Signer #1 certificate DN: C=US, O=Android, CN=Android Debug Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d 
+--- app/build/outputs/apk/system/app-system.apk ---
+package: name='com.e03.launcher' versionCode='1' versionName='0.1.0-system' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+minSdkVersion:'28'
+targetSdkVersion:'29'
+launchable-activity: name='com.e03.launcher.MainActivity'  label='' icon=''
+sharedUserId occurrences: 1
+signer: Signer #1 certificate DN: C=US, O=Android, CN=Android Debug Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d 
+
+=== 平台密钥缺失回落告警（无密钥 assembleSystem） ===
+[e03] 未找到平台签名密钥 D:\code\android\e03-launcher\platform-key\platform.jks，system/release 回落 debug 签名（仅限模拟器验证）

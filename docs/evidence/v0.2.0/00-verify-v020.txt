@@ -1,0 +1,79 @@
+=== v0.2.0 构建 / 单测 / 签名 / 设备校验 (2026-12-15 14:35:57) ===
+
+--- 单测（30 条）---
+<testsuite name="com.e03.launcher.core.DeskStateTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-15T06:33:42" hostname="DESKTOP-8PTHTCH" time="0.066">
+<testsuite name="com.e03.launcher.core.PlatformRulesTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-15T06:33:42" hostname="DESKTOP-8PTHTCH" time="0.009">
+<testsuite name="com.e03.launcher.core.RecentTasksTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-15T06:33:42" hostname="DESKTOP-8PTHTCH" time="0.042">
+
+--- APK 产物 ---
+2619050 app/build/outputs/apk/debug/app-debug.apk
+2198420 app/build/outputs/apk/release/app-release.apk
+2198464 app/build/outputs/apk/system/app-system.apk
+
+--- debug/app-debug.apk ---
+package: name='com.e03.launcher' versionCode='2' versionName='0.2.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+minSdkVersion:'28'
+targetSdkVersion:'29'
+uses-permission: name='android.permission.GET_TASKS'
+uses-permission: name='android.permission.REAL_GET_TASKS'
+uses-permission: name='android.permission.REMOVE_TASKS'
+uses-permission: name='android.permission.REORDER_TASKS'
+application-label:'E03桌面'
+application-debuggable
+sharedUserId: 0
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+
+--- release/app-release.apk ---
+package: name='com.e03.launcher' versionCode='2' versionName='0.2.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+minSdkVersion:'28'
+targetSdkVersion:'29'
+uses-permission: name='android.permission.GET_TASKS'
+uses-permission: name='android.permission.REAL_GET_TASKS'
+uses-permission: name='android.permission.REMOVE_TASKS'
+uses-permission: name='android.permission.REORDER_TASKS'
+application-label:'E03桌面'
+sharedUserId: 0
+Signer #1 certificate DN: EMAILADDRESS=android@android.com, CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+
+--- system/app-system.apk ---
+package: name='com.e03.launcher' versionCode='2' versionName='0.2.0-system' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+minSdkVersion:'28'
+targetSdkVersion:'29'
+uses-permission: name='android.permission.GET_TASKS'
+uses-permission: name='android.permission.REAL_GET_TASKS'
+uses-permission: name='android.permission.REMOVE_TASKS'
+uses-permission: name='android.permission.REORDER_TASKS'
+application-label:'E03桌面'
+sharedUserId: 1
+A: http://schemas.android.com/apk/res/android:sharedUserId(0x0101000b)="android.uid.system" (Raw: "android.uid.system")
+Signer #1 certificate DN: EMAILADDRESS=android@android.com, CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+
+--- MuMu 模拟器（127.0.0.1:16384）---
+Android 12 / API 32 / x86_64
+Physical size: 900x1600
+Physical density: 240
+[system APK 安装结果]
+    userId=1000
+    sharedUser=SharedUserSetting{7280b0e android.uid.system/1000}
+    versionCode=2 minSdk=28 targetSdk=29
+    versionName=0.2.0-system
+    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+      android.permission.REAL_GET_TASKS: granted=true
+    userId=1000
+      android.permission.REAL_GET_TASKS: granted=true
+[默认桌面（验证前后均未修改）]
+priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true
+com.lynkdesk/.launcher.MainActivity
+
+--- Android 10 AVD（emulator-5554, sdk_gphone_x86-user，Google APIs 镜像非 AOSP testkey，装 debug 包验证兼容）---
+Android 10 / API 29 / Physical size: 1920x1080
+    userId=10135
+    versionName=0.2.0
+
+--- Android 9 AVD（emulator-5556, e03_api28，Google APIs 镜像，装 debug 包验证兼容）---
+Android 9 / API 28 / Physical size: 1920x1080
+    userId=10087
+    versionName=0.2.0

@@ -1,0 +1,134 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
+
+## [0.3.0] - 2026-12-15
+
+接入真实系统能力：已安装应用搜索/启动、标准媒体会话读取与控制、前台服务与开机自启、高德导航广播、定位+网络天气、ECARX AdaptAPI 车控桥；不复制 cardesk 的画中画 / ActivityView / VirtualDisplay 代码。
+
+### 新增
+
+- `core/InstalledApps.kt`：PackageManager 查询已安装应用、按名称排序、名称/包名搜索、ComponentName 启动。
+- `core/media/MediaBridge.kt` + `MediaNotificationListener`：枚举 `MediaSession`，映射真实标题/歌手/封面/进度/播放态，下发 play/pause/next/prev；设置面板提供“媒体授权”入口。
+- `core/live/AmapNavBridge.kt`：接收高德 `AUTONAVI_STANDARD_BROADCAST_SEND`，解析 10001/10003/12205 引导帧与 10019 日夜帧，15 秒超时回到模拟导航。
+- `core/live/WeatherBridge.kt`：定位 + open-meteo 天气/空气质量 + 逆地理编码；无权限/无网络保留模拟天气。
+- `core/live/VehicleBridge.kt`：ECARX AdaptAPI 字符串反射，探测成功后读续航/油量/总里程并下发空调写入；探测失败标注“模拟”，不把模拟值伪装成实车值。
+- `BootReceiver`：开机拉起前台服务与桌面；`LauncherBackendService` 从空壳升级为前台保活服务。
+- `DeskState` 增加真实数据来源与媒体封面字段；设置面板展示媒体/导航/天气/车辆来源。
+
+### 验证
+
+- `./gradlew :app:testDebugUnitTest --offline`：30 条全部通过。
+- `./gradlew :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline`：全部 BUILD SUCCESSFUL。
+- MuMu Android 12（system，uid 1000）：真实应用搜索（netease）并启动网易云音乐；`MediaSession` 读取“雪化作泪滴 / Cheeze/Tr...”及真实封面，Dock 播放键使 `PlaybackState` 在 3(播放)/2(暂停) 间切换；最近任务 3 条真实任务、前台服务运行；天气返回“广州市 · 多云 · 空气良”；默认桌面仍为 `com.lynkdesk/.launcher.MainActivity`。
+- API 29 AVD（debug）：场景页正常渲染，无 crash；API 28 AVD（debug）：见 `docs/验收对照.md`。
+
+## [0.2.0] - 2026-12-15
+
+按参考图一（LynkDesk 车控桌面）对齐 UI 布局与视觉，参考 `cardesk` 补齐三页桌面、底部通栏 Dock、玻璃卡与背景风景；新增后台管理（最近任务）键与真实最近任务管理；在 MuMu 模拟器（Android 12 / API 32）以平台签名 `system` 包（uid 1000）全量实测通过。
+
+### 新增
+
+- **三页桌面（对齐图一）**
+  - `ScenePage` 重做：居中日期、大时钟、歌词双行（当前行按进度逐字青色高亮）、右上天气（19° + 圆环 + 广州市·晴·空气良 + 海拔 800m）；底部五卡改为 快捷应用（4 格）· 音乐（来源/封面/歌名/心形/播放）· 快捷车控（主驾加热/通风/最大风量）· 胎压（`CarTop` 俯视车模 + 四角 kPa）· 续航（386 km + 油量条）。
+  - `NavPage`：两卡改`strong=true` 玻璃卡；地图卡内嵌标准指令浮层与三车道提示（最右车道高亮）；媒体卡新增双行歌词进度高亮与 670 控制键布局。
+  - 新增 `PanoPage`（页 2）：左 2×2 四路模拟全景（前/后/左/右，中央俯视车模），右车辆状态卡（四轮胎压、纵向车模、6 项统计、燃料剩余行）。
+  - `PageDotsView` 改为三页胶囊（激活青色长条 + 圆点，可点击切页）；`LauncherView` 由 2 页改为 3 页循环（`PAGE_SCENE/PAGE_NAV/PAGE_PANO`），手势带 `y∈[84,972]`。
+  - `ShellStatusBar` 新布局：齿轮玻璃圆（56,42）、驾驶模式胶囊、右侧自右向左 城市 · PIN · 气温+SUN · WIFI · 电量+BATTERY · 时间；去掉旧「平台胶囊」（平台信息仍在设置面板展示）。
+  - `DockBarView` 改为 1920×108 通栏（置于 y=972）：返回 / 主页 / 3×3 圆点应用 / 后台管理 / 360 胶囊 · 迷你媒体（封面/曲名/歌手/进度/播放）· 电源 · 主驾温度组 · 风量 · 副驾温度组 · 前除霜 · 两个快捷位；图标统一白色描边（除霜激活橙色、断电置灰）。
+  - `BackgroundView` 重做分层风景：天空竖向渐变 + 右上青绿径向光 + 日月 + 远山/紫山/中景山脊/前景暗丘 + 夜间底部压暗；`Palette` 扩展为 24 字段并新增 `bgTop/bgBottom/glow/dock/scrim/carBody/accentInk/accentLight/accentSoft` 等夜/日双值；`Ui.card` 统一玻璃卡（弱/强两档 + 顶部 sheen + 1.2px 描边）。
+  - 新增 `AppIcons`（12 个模拟应用图标，前 4 个特制）、`CarTop`（横/纵俯视车模），`Icons` 扩充至 28 个原创线性图标（含 SEAT_HEAT/SEAT_VENT/SWIRL/PIN/SUN/WIFI/BATTERY/HEART）。
+  - `ClimatePage` 玻璃化重做（表盘 accent、座椅胶囊、风量 7 柱、6 胶囊开关、底部说明）；`DrawerPage` 改为 6×2 玻璃面板；`SettingsPanel` 新布局（外观/平台/系统信息两列，版本显示 `v0.2.0-system（2）`）。
+- **后台管理（最近任务）**
+  - 新增 `core/RecentTasks.kt`：读取真实最近任务（`getRecentTasks` + `RECENT_IGNORE_UNAVAILABLE`）、切回前台（`moveTaskToFront` / 启动 Intent 兜底）、关闭（`IActivityManager.removeTask` 反射 + `ActivityManager.removeTask` 兜底）、清空（跳过锁定与自身）、锁定持久化（`Prefs.recent_locked`）；状态 `READY / NO_PERMISSION / UNSUPPORTED`；纯函数 `dedupe` 过滤自身与重复包。
+  - 新增 `ui/pages/RecentsPage.kt`：4 列任务卡（真实图标、应用名、包名、「锁定/已锁定」、「关闭任务」）、标题数量徽标、运行内存条（`MemoryInfo`）、「清空」、空态/无权限/不支持文案；点击卡片切回前台。
+  - `DockBarView` 新增 RECENTS 后台管理键（364,52）；`LauncherView` 接入最近任务打开、切回、Toast 失败提示。
+  - `AndroidManifest.xml` 新增 `GET_TASKS` / `REAL_GET_TASKS` / `REMOVE_TASKS` / `REORDER_TASKS` 权限。
+- **状态数据（对齐图一）**
+  - `DeskState`：主副驾默认温度 23.5；曲目改为 同花顺/林倛玉/236000ms（含歌词 prev/mainLine）、星河漫游、城市夜行；`MediaState.favorite` 心形本地开关；`WeatherState` 广州市/19/晴/空气良/海拔 800m；`VehicleState` 续航 386 km / 燃料 34.3 L / 62% / 胎压 [240,240,238,235] / 总里程 12846 / 今日 38.4 km / 52 min / 平均电耗 14.2；`MockData.apps` 12 项换为图一同款名称。
+- **测试**
+  - 新增 `RecentTasksTest` 3 条（`dedupe` 过滤自身与重复、保留最近一条、截断上限）；总单测 30 条。
+- **文档与证据**
+  - 全部文档同步到 v0.2.0；v0.1.0 证据 40 个文件用 `git mv` 归档至 `docs/evidence/v0.1.0/`；新增 `docs/evidence/v0.2.0/`（19 张截图 + `00-verify-v020.txt`）；`platform-key/platform.jks`（AOSP testkey）本机生成并被 `.gitignore` 忽略。
+
+### 验证
+
+- `./gradlew :app:testDebugUnitTest --offline`：30 条全部通过（DeskStateTest 16 + PlatformRulesTest 11 + RecentTasksTest 3，failures=0、errors=0）。
+- `./gradlew :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline`：全部 BUILD SUCCESSFUL（唯一告警：`RecentTasks.kt` 中 `persistentId` 在 compileSdk 29 标记 deprecated，不影响行为）。
+- `aapt2 dump badging` / `dump xmltree` / `apksigner verify`：三包 `com.e03.launcher`、versionCode 2、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`、4 项任务权限；debug 证书 SHA-256 `af9ee17c…2fb984d`；release 与 system 为 AOSP testkey 平台证书 SHA-256 `c8a2e9bc…192ab8`，仅 system 含 `sharedUserId`。
+- **MuMu 模拟器（Android 12 / API 32，x86_64，127.0.0.1:16384，渲染 1600×900 @240dpi，设计缩放 0.833）**：安装 `system` 包后 `userId=1000`、`sharedUser=android.uid.system`、`REAL_GET_TASKS: granted=true`；实测三页切换、场景五卡、抽屉、空调（SYNC/调温/除霜联动 Dock）、设置（日夜主题、平台识别 E03、平台签名 是、系统 UID 是（1000）、默认桌面 否）、断电置灰、Dock 全部控件、最近任务全流程（6 条真实任务列出 → ES 锁定「已锁定」→ 清空后保留锁定 1 条 → 关闭剩余任务后 0 条空态 → 关闭浮层；运行内存 2.0/5.8 GB）并截图留证。
+- **降级验证**：MuMu debug 包（uid 10050）最近任务列出 1 条可见任务、无崩溃；API 29 AVD（`e03_api29`，`emulator-5554`）与 API 28 AVD（`e03_api28`，`emulator-5556`，验证后已关闭）debug 包场景页渲染一致、最近任务显示「0 个 / 暂无最近任务」、无崩溃。
+- **默认桌面核对**：验证前后 MuMu `resolve-activity` 均为 `com.lynkdesk/.launcher.MainActivity`（`isDefault=true`），未改动用户默认桌面。
+
+### 修复（v0.2.0 开发与自测过程中）
+
+- 编译错误：`RecentTasks.kt` `Boolean?` 类型不匹配（补 `?: false`）、`ClimatePage.kt` 注释未闭合、`BackgroundView.kt` `LinearGradient` 缺少 stop 数组、`0x990B1017` 整型字面量越界。
+- `PageDotsView` 相邻圆点命中区重叠导致点第 3 点误进第 2 页：圆点热区由 ±8 改为 ±6。
+- `PanoPage` 右下「右视」标签被中央车模圆遮挡：改为右对齐到 `r.right - 22f`。
+- 导航页 / 360 页玻璃卡透出背景月亮形成灰斑：两页主卡改 `strong = true`（`surfaceStrong`）。
+- Dock 图标与图一不一致：HOME 改为白色描边、GRID 改为 3×3 圆点。
+
+### 已知限制
+
+- 车辆 / 媒体 / 导航 / 360 画面全部为本地模拟；应用抽屉与快捷应用仅 Toast。
+- 最近任务在 Android 10+ 依赖 `REAL_GET_TASKS`（系统签名 / uid 1000）；普通签名优雅降级；Android 12+ 系统对任务可见范围更严格，列表可能少于系统总任务数；MuMu debug 包行为与 AVD 不同（列出 1 条可见任务而非空列表）。
+- 后台服务仍为空壳；平台网关优先级仅策略展示。
+- 真机系统身份与最近任务完整权限需用 OEM 平台密钥构建 `system` 包后验收（见 `docs/验收对照.md` §6）。
+
+## [0.1.0] - 2026-12-15
+
+领克 03（E03）纯 Kotlin 车机桌面第一版：可安装、可启动、可切换页面、可显示并交互模拟数据；同时兼容 Android 9（API 28）与 Android 10（API 29）。
+
+### 新增
+
+- **工程与构建**
+  - 独立 Gradle 工程 `e03-launcher`：Gradle 8.3 wrapper、AGP 8.1.0、Kotlin 1.8.22、JDK 17（`org.gradle.java.home`）。
+  - `compileSdk 29` / `minSdk 28` / `targetSdk 29` / Java 8 / `jvmTarget 1.8`，`applicationId = com.e03.launcher`。
+  - `debug` / `release` / `system` 三构建：`system` 为 `initWith(release)` + `versionNameSuffix="-system"` + `app/src/system/AndroidManifest.xml`（`sharedUserId="android.uid.system"`）。
+  - 平台签名密钥配置：`-PplatformKeyDir` > 环境变量 `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform`；缺失时 `release/system` 回落 debug 签名并输出 `[e03]` 告警。密钥路径已加入 `.gitignore`。
+  - 版本号单一来源 `version.properties`（`versionCode=1`、`versionName=0.1.0`）。
+  - `tools/install_device.sh`：安装 APK、打印版本/sharedUserId、解析默认桌面，`--set-home` 可选设为默认桌面。
+- **核心层（`core/`，纯 Kotlin）**
+  - `Design`：1920×1080 设计坐标，`scaleFor(w,h)` 等比缩放（下限 0.15）。
+  - `Palette` / `Palettes.night` / `Palettes.day` / `Skin`：夜/日双调色板。
+  - `DeskState`：`MediaState`（播放/暂停/上一首/下一首/进度推进/播完循环）、`ClimateState`（16–30 步进 0.5、风量 1–7、SYNC 对齐主副驾、断电屏蔽全部操作、主驾加热/通风互斥 0→1→2→3→0、副驾加热独立）、`NavState` / `WeatherState` / `VehicleState`、`MockData`（12 应用、3 曲目）。
+  - `PlatformProfile`：`PlatformRules`（dpi + 长边分类、override 0/1/2、网关优先级 E03 `AdaptAPI→ECarX→CarLib→Mock` / 820A `AdaptAPI→CarLib→ECarX→Mock`、`androidName`）+ `Platforms.probe`（真实屏幕参数、平台签名、系统 UID、默认桌面）。
+  - `Prefs`：`launcher_prefs`（`night_mode`、`platform_override`）。
+- **UI 层（`ui/`，纯 Kotlin 自定义 View / Canvas，零第三方依赖）**
+  - `Ui` 绘制辅助 + `Icons` 原创线性图标（HOME/NAV/GRID/FAN/GEAR/PLAY/PAUSE/PREV/NEXT/PLUS/MINUS/CLOSE/MUSIC/TURN_RIGHT/CHECK）。
+  - `LauncherView`：背景 + 固定 1920×1080 内容层缩放居中；页面切换（左右滑循环翻页 / 圆点 / Dock）、浮层开合、返回键分层、HOME 回场景、1 秒 ticker、主题与平台刷新。
+  - `BackgroundView`、`ShellStatusBar`（时间/日期/天气胶囊/平台胶囊）、`PageDotsView`、`DockBarView`（5 页签 + 媒体三键 + 曲名进度 + 空调温度胶囊）。
+  - `ScenePage`：导航摘要卡（含模拟地图/路线/车标/终点）、天气卡、媒体卡、车辆状态卡、快捷应用 4 格、空调卡、今日行程卡。
+  - `NavPage` + `MockMap`：大地图 + 转向指令浮层 + 三车道提示、媒体大卡、行程概览 2×2。
+  - `DrawerPage`：12 个模拟应用 6×2 宫格，点击仅 Toast。
+  - `ClimatePage`：主副驾温度表盘、± 按钮、风量 7 档柱、A/C/AUTO/内循环/SYNC/前除霜/后除霜、座椅加热/通风、断电置灰。
+  - `SettingsPanel`：日间/夜间主题、平台覆盖（自动/E03/820A）、系统信息（系统/ABI/屏幕/设计缩放/平台签名/系统 UID/默认桌面/版本/后台服务）。
+- **入口与后台**
+  - `MainActivity`：沉浸全屏（`IMMERSIVE_STICKY` 等）、`FLAG_KEEP_SCREEN_ON`、`singleTask` 横屏、`configChanges` + `onConfigurationChanged` 动态重采平台、`onNewIntent` 处理 HOME、返回键拦截、首次 `onResume` 启动后台服务。
+  - `LauncherBackendService`：空壳 `Service`（`onBind = null`，`START_STICKY`，`exported=false`，`stopWithTask=false`）。
+- **测试**
+  - JVM 单测 27 条：`DeskStateTest` 16 条 + `PlatformRulesTest` 11 条（JUnit 4.13.2 仅 `testImplementation`）。
+- **文档**
+  - `README.md`、`CHANGELOG.md`、`docs/README.md`、`docs/配置.md`、`docs/接口文档.md`、`docs/调研案例.md`（60 个项目）、`docs/验收对照.md`、`docs/evidence/`（33 张截图 + 自动化校验/签名/服务/默认桌面 dump）。
+
+### 验证
+
+- `./gradlew :app:testDebugUnitTest --offline`：27 条全部通过（`tests="16"`、`tests="11"`，failures=0、errors=0）。
+- `./gradlew :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline`：全部 BUILD SUCCESSFUL，零编译告警。
+- `aapt2 dump badging` / `dump xmltree` / `apksigner verify`：三包包名 `com.e03.launcher`、versionCode 1、minSdk 28、targetSdk 29、compileSdk 29；仅 `system` 含 `sharedUserId="android.uid.system"`；无密钥时三包均为 Android Debug 证书；临时平台 JKS（`-PplatformKeyDir`）替换证书验证通过后已删除。
+- API 28（Android 9，`e03_api28`，`emulator-5558`）：安装、启动、场景/导航/抽屉/空调/设置 6 块 UI、滑动翻页、媒体切歌暂停、空调全部交互（含 SYNC 修复与断电忽略）、日夜主题、平台覆盖 820A/自动、`wm density 160` 自动识别 820A、默认桌面 + 抽屉/设置/导航三处 HOME、返回键分层、`LauncherBackendService` 运行，全部通过并截图留证。
+- API 29（Android 10，`e03_api29`，`emulator-5560`）：同上核心流程实测通过，状态栏显示 `E03 · Android 10` / `820A · Android 10`，设置页显示 `Android 10（API 29）` 与 `默认桌面 是`。
+
+### 修复（第一版开发与自测过程中）
+
+- 空调 SYNC 开启后调温，副驾未对齐主驾（按自身旧值增减）：`toggleSync()` 开启时副驾立即对齐主驾，`adjustTemp()` 在 `sync=true` 时双侧同取主驾基准；补充单测 `climate_syncAlignsPassengerToDriverWhenEnabled`。
+- 场景页空调卡「点击打开空调 ›」与「AUTO 关」胶囊重叠：提示移到卡片左下 (1000,916)。
+- 场景页天气卡云图标描边杂乱：改为纯填充云 + 半透明太阳叠加。
+- `wm density` 变化后平台信息不刷新：`MainActivity` 增加 `onConfigurationChanged` 重新采集平台信息。
+- 构建告警 `String.toLowerCase()` 弃用：改用 `lowercase()`；`LauncherView` 属性初始化顺序整理。
+
+### 已知限制
+
+- 全部数据为本地模拟，不发送车辆指令；应用点击仅 Toast，不拉起真实应用。
+- `LauncherBackendService` 为空壳，不承载真实后台业务；平台网关优先级仅为策略展示。
+- 无平台密钥时 `release/system` 回落 debug 签名（仅限模拟器验证）；真机系统身份、默认桌面与沉浸全屏需用平台密钥构建 `system` 包后按 `docs/验收对照.md` §5 验收。

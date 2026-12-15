@@ -1,0 +1,12 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{4f6b6a9 u0 com.e03.launcher/.service.LauncherBackendService}
+    intent={cmp=com.e03.launcher/.service.LauncherBackendService}
+    packageName=com.e03.launcher
+    processName=com.e03.launcher
+    baseDir=/data/app/com.e03.launcher-oVkkicw_5VqSiBGgOMHCRg==/base.apk
+    dataDir=/data/user/0/com.e03.launcher
+    app=ProcessRecord{97bbbe0 4057:com.e03.launcher/u0a87}
+    createTime=-1m3s413ms startingBgTimeout=--
+    lastActivity=-1m3s413ms restartTime=-1m3s413ms createdFromFg=true
+    startRequested=true delayedStop=false stopIfKilled=false callStart=true lastStartId=1

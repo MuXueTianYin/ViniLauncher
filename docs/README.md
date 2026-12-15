@@ -1,0 +1,87 @@
+# e03-launcher · 文档索引
+
+领克 03（E03 车机）纯 Kotlin 车机桌面：**自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）**。
+
+- 工程：`e03-launcher`（`com.e03.launcher`）
+- 版本：`0.3.0`（`versionCode 3`）
+- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；MuMu 模拟器（Android 12 / API 32）以平台签名 `system` 包实测
+- 更新：2026-12-15
+
+## 文档清单
+
+| 文档 | 内容 |
+|------|------|
+| [../README.md](../README.md) | 项目概览、当前状态、功能一览、快速开始（MuMu / AVD）、目录结构、关键配置速查、独立实现与许可声明 |
+| [配置.md](./配置.md) | 每一项配置分开写：应用标识/SDK、Gradle/JDK/工具链、平台签名密钥（含 AOSP testkey）、构建类型与命令、平台识别与覆盖、模拟器（MuMu 与 AVD）、Manifest 与权限、依赖策略、版本与发版步骤 |
+| [接口文档.md](./接口文档.md) | 分层结构、设计坐标与缩放、调色板、3 页 + Dock + 浮层 + 最近任务的坐标与命中区、手势/按键/HOME 语义、状态模型、RecentTasks 接口、平台接口、Prefs、权限与后台服务 |
+| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、v0.2.0 补充参考（图一 / cardesk / 最近任务 / 平台签名）与横向结论、许可声明 |
+| [验收对照.md](./验收对照.md) | 需求逐条对照、自动化检查（30 条单测/三变体/元数据/签名）、v0.3.0 真实系统能力实测、MuMu Android 12 实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.3.0 / 0.2.0 / 0.1.0） |
+
+## 证据目录（`docs/evidence/`）
+
+### v0.3.0（`docs/evidence/v0.3.0/`，本轮）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v030.txt` | 30 条单测 / 三变体构建、MuMu 真实应用启动与媒体会话控制、服务与权限、API 29/28 回归、默认桌面核对 |
+| `01-mumu-system-media.png` | MuMu 场景页：真实网易云音乐标题/歌手/封面与天气 |
+| `02-mumu-app-search.png` | 真实应用抽屉搜索 `netease` 的过滤结果 |
+| `03-mumu-settings-sources.png` | 设置面板：媒体授权、服务状态、媒体/导航/天气/车辆来源 |
+| `04-mumu-recents.png` | 后台管理：3 条真实最近任务与运行内存 |
+| `05-api29-scene.png` | Android 10（API 29）AVD debug 包场景页 |
+| `06-api28-scene.png` | Android 9（API 28）AVD debug 包场景页 |
+
+### v0.2.0（`docs/evidence/v0.2.0/`，上一轮）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v020.txt` | 单测结果（3 个 testsuite）、三 APK 大小、每包 badging（包名/versionCode/minSdk/targetSdk/版本名/权限）、`sharedUserId`、证书 DN 与 SHA-256、MuMu 平台/分辨率/uid/权限/默认桌面核对、API 29/API 28 AVD 包摘要 |
+| `01-mumu-android12-scene.png` | 场景页（图一对齐：日期/大时钟/歌词/天气/五卡/新 Dock） |
+| `02-mumu-android12-nav.png` | 导航页（玻璃卡 + 指令浮层 + 三车道 + 媒体大卡） |
+| `03-mumu-android12-pano360.png` | 360 页（四路画面 + 中央车模 + 车辆状态卡，「右视」标签已右对齐） |
+| `04-mumu-android12-drawer.png` | 应用抽屉（6×2 玻璃面板，12 个模拟应用） |
+| `05-mumu-android12-climate.png` | 空调页（玻璃化表盘/风量柱/6 开关/座椅胶囊） |
+| `06-mumu-android12-climate-sync.png` | 空调页开启 SYNC，主副驾温度联动为 24.5 |
+| `07-mumu-android12-settings.png` | 设置面板（Android 32/API 32、x86_64、1600×900·240dpi、设计缩放 0.833、平台 E03（自动识别）、平台签名 是、系统 UID 是（1000）、默认桌面 否、版本 v0.2.0-system（2）、LauncherBackendService（空壳）） |
+| `08-mumu-android12-scene-day.png` | 日间主题场景页 |
+| `09-mumu-android12-power-off.png` | 空调断电置灰态 |
+| `10-mumu-android12-dock-climate-changes.png` | Dock 调温/除霜/媒体暂停后场景页同步（主驾 24.0 / 副驾 23.0 / 除霜橙 / 暂停） |
+| `11-mumu-android12-recents-6tasks.png` | 后台管理：6 条真实最近任务（ES文件浏览器/设置/车机助手/LynkDesk 车控桌面/高德地图/图库），运行内存 2.0/5.8 GB |
+| `12-mumu-android12-recents-locked.png` | ES文件浏览器 锁定为「已锁定」 |
+| `13-mumu-android12-recents-cleared.png` | 清空后仅保留已锁定的 ES文件浏览器（1 个） |
+| `14-mumu-android12-recents-empty.png` | 关闭剩余任务后 0 个「暂无最近任务」空态 |
+| `15-mumu-android12-debug-recents-fallback.png` | MuMu 上 debug 包（uid 10050）最近任务列出 1 条可见任务，无异常无崩溃 |
+| `16-api29-android10-scene-debug.png` | Android 10（API 29）AVD debug 包场景页 |
+| `17-api29-android10-recents-fallback.png` | Android 10 AVD debug 包最近任务「0 个 / 暂无最近任务」 |
+| `18-api28-android9-scene-debug.png` | Android 9（API 28）AVD debug 包场景页 |
+| `19-api28-android9-recents-fallback.png` | Android 9 AVD debug 包最近任务「0 个 / 暂无最近任务」 |
+
+### v0.1.0（`docs/evidence/v0.1.0/`，上一版归档，40 个文件）
+
+第一版（6 块 UI 最小版）全部证据，文件名与内容保持不变，仅目录归档：
+
+| 文件 | 内容 |
+|------|------|
+| `00-build-and-signature-check.txt` | 单测结果（DeskStateTest 16 + PlatformRulesTest 11）、三 APK 大小、`aapt2 dump badging`、`sharedUserId`、`apksigner` 证书 DN 与 SHA-256、无密钥回落告警 |
+| `01-api28-scene.png` … `22-api28-home-from-nav.png`、`api28-*.txt` | API 28（Android 9，`e03_api28`）第一版 6 块 UI、媒体/空调全交互、主题、平台覆盖、density 160、默认桌面 + HOME、后台服务运行 |
+| `23-api29-scene.png` … `33-api29-home-from-settings.png`、`api29-*.txt` | API 29（Android 10，`e03_api29`）第一版核心流程实测 |
+
+## 当前范围（已交付 / 未交付）
+
+已交付：
+
+- **core**（纯 Kotlin 状态与平台规则，可 JVM 单测）：`Design`、`Palette`/`Skin`、`DeskState`/`MediaState`/`ClimateState`/`NavState`/`WeatherState`/`VehicleState`/`MockData`、`PlatformProfile`、`Prefs`、`RecentTasks`；Android 侧新增 `InstalledApps`、`core/media/MediaBridge`、`core/live/{AmapNavBridge,WeatherBridge,VehicleBridge}`
+- **ui**（纯 Kotlin 自定义 View / Canvas）：`Ui` 绘制辅助（玻璃卡）、`Icons`（28 个线性图标）、`AppIcons`、`CarTop`、`BackgroundView`（分层风景）、`ShellStatusBar`、`PageDotsView`（三页胶囊）、`DockBarView`（108 高通栏 + 后台管理键）、`ScenePage`、`NavPage`、`PanoPage`、`MockMap`、`DrawerPage`、`RecentsPage`、`ClimatePage`、`SettingsPanel`、`LauncherView`（3 页切换/浮层/手势/返回/HOME/ticker/最近任务）
+- **入口与后台**：`MainActivity`（定位权限申请、前台服务拉起）、`LauncherBackendService`（前台保活）、`BootReceiver`（开机自启）、`MediaNotificationListener`
+- **构建**：`debug` / `release` / `system`（`sharedUserId=android.uid.system`，可配置平台密钥，本机 `platform-key/platform.jks` 为 AOSP testkey）
+- **测试**：JVM 单测 30 条（DeskState 16 + PlatformRules 11 + RecentTasks 3），全部通过
+- **模拟器实测**：MuMu Android 12（`system` 包 uid 1000）全功能含最近任务真实流程；MuMu debug、API 29、API 28（后两者 debug 包）兼容与降级
+- **文档与工具**：本目录全部文档 + `tools/install_device.sh`
+
+未交付（v0.3.0 范围外，详见 `验收对照.md` §8）：
+
+- 360 四路画面仍为本地模拟；车控只读取 AdaptAPI 实际提供的续航/油量/里程并下发空调写入，其余字段与探测失败时仍为模拟数据
+- 真实媒体控制需通知使用权或 `MEDIA_CONTENT_CONTROL`；无会话时回落模拟媒体；高德导航广播与定位天气在模拟器无数据源时回落模拟值
+- 跨进程 IPC、媒体后台播控、车控网关完整属性集；`LauncherBackendService` 只负责前台保活与开机启动
+- 真实 OEM 平台密钥；仓库不含密钥，真机安装与系统身份需用户按 `验收对照.md` §6 用平台密钥构建 `system` 包后验收
