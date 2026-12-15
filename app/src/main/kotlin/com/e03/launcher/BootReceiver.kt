@@ -3,6 +3,8 @@ package com.e03.launcher
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.e03.launcher.core.AdbAutoStart
+import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.service.LauncherBackendService
 
@@ -13,6 +15,8 @@ class BootReceiver : BroadcastReceiver() {
         runCatching {
             context.startForegroundService(Intent(context, LauncherBackendService::class.java))
         }
+        AdbAutoStart.apply(context.applicationContext, AdbAutoStart.TRIGGER_BOOT)
+        HotspotController.applyAutoStart(context.applicationContext, "开机广播")
         if (Prefs(context).bootAutostart) {
             runCatching {
                 context.startActivity(

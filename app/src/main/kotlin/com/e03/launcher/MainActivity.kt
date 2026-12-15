@@ -5,11 +5,17 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
+import com.e03.launcher.core.ImagePicker
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.VideoPicker
+import com.e03.launcher.core.log.LogTags
+import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.WeatherBridge
@@ -20,6 +26,10 @@ import com.e03.launcher.ui.LauncherView
 class MainActivity : Activity() {
     private companion object {
         const val REQ_LOCATION = 1001
+        const val REQ_WALLPAPER = 0x5101
+        const val REQ_WALLPAPER_NIGHT = 0x5104
+        const val REQ_VIDEO_WALLPAPER = 0x5102
+        const val REQ_VIDEO_WALLPAPER_NIGHT = 0x5103
     }
 
     private var launcher: LauncherView? = null
@@ -32,9 +42,16 @@ class MainActivity : Activity() {
         val view = LauncherView(this)
         launcher = view
         setContentView(view)
+        val needed = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+            needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
+        if (Build.VERSION.SDK_INT <= 28 &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), REQ_LOCATION)
     }
 
     override fun onResume() {
@@ -49,9 +66,99 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_LOCATION && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            WeatherBridge.refresh(this)
+        if (requestCode == REQ_LOCATION) {
+            val locGranted = permissions.indexOf(Manifest.permission.ACCESS_COARSE_LOCATION)
+                .let { it >= 0 && grantResults.getOrNull(it) == PackageManager.PERMISSION_GRANTED }
+            if (locGranted) WeatherBridge.refresh(this)
         }
+    }
+
+    /** 打开系统相册/文档选择器选静态壁纸（三层降级：策略链 → 应用内图片库）。 */
+    fun startWallpaperImport(night: Boolean = false) {
+        val reqCode = if (night) REQ_WALLPAPER_NIGHT else REQ_WALLPAPER
+        val strategies = ImagePicker.strategies()
+        for (strategy in strategies) {
+            val intent = ImagePicker.buildIntent(strategy)
+            val resolved = runCatching { packageManager.resolveActivity(intent, 0) }.getOrNull()
+            if (resolved == null) {
+                Logx.d(LogTags.SETTING, "静态壁纸：图片选择器不可用，换下一个", "strategy" to strategy.describe())
+                continue
+            }
+            val ok = runCatching { startActivityForResult(intent, reqCode) }.isSuccess
+            if (ok) {
+                Logx.i(
+                    LogTags.SETTING,
+                    "静态壁纸：已拉起系统图片选择器",
+                    "night" to night,
+                    "strategy" to strategy.describe(),
+                )
+                return
+            }
+        }
+        Logx.w(LogTags.SETTING, "静态壁纸：车机没有系统图片选择器，改用应用内列表", "tried" to strategies.size)
+        toast("车机没有系统图片选择器，已打开图片库")
+        launcher?.openLibraryPicker(video = false, night = night)
+    }
+
+    /** 打开系统选择器选视频壁纸（三层降级：策略链 → 应用内视频库）。 */
+    fun startVideoWallpaperImport(night: Boolean = false) {
+        val strategies = VideoPicker.strategies()
+        for (strategy in strategies) {
+            val intent = VideoPicker.buildIntent(strategy)
+            val resolved = runCatching { packageManager.resolveActivity(intent, 0) }.getOrNull()
+            if (resolved == null) {
+                Logx.d(LogTags.SETTING, "视频壁纸：选择器不可用，换下一个", "strategy" to strategy.describe())
+                continue
+            }
+            val ok = runCatching {
+                startActivityForResult(intent, if (night) REQ_VIDEO_WALLPAPER_NIGHT else REQ_VIDEO_WALLPAPER)
+            }.isSuccess
+            if (ok) {
+                Logx.i(LogTags.SETTING, "视频壁纸：已拉起系统选择器", "strategy" to strategy.describe())
+                return
+            }
+        }
+        Logx.w(LogTags.SETTING, "视频壁纸：车机没有可用的视频选择器，改用应用内视频库", "tried" to strategies.size)
+        toast("车机没有视频选择器，已打开视频库")
+        launcher?.openLibraryPicker(video = true, night = night)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_WALLPAPER || requestCode == REQ_WALLPAPER_NIGHT) {
+            val night = requestCode == REQ_WALLPAPER_NIGHT
+            val uri = if (resultCode == RESULT_OK) ImagePicker.extractUri(data) else null
+            Logx.i(
+                LogTags.SETTING,
+                "静态壁纸：收到选图结果",
+                "night" to night,
+                "resultCode" to resultCode,
+                "uri" to (uri?.toString() ?: "null"),
+            )
+            if (resultCode == RESULT_OK && uri == null) toast("没取到图片文件，请重新选择")
+            launcher?.onWallpaperPicked(uri, night)
+            return
+        }
+        if (requestCode == REQ_VIDEO_WALLPAPER || requestCode == REQ_VIDEO_WALLPAPER_NIGHT) {
+            val night = requestCode == REQ_VIDEO_WALLPAPER_NIGHT
+            val uri = if (resultCode == RESULT_OK) VideoPicker.extractUri(data) else null
+            Logx.i(
+                LogTags.SETTING,
+                "视频壁纸：收到选视频结果",
+                "night" to night,
+                "resultCode" to resultCode,
+                "uri" to (uri?.toString() ?: "null"),
+            )
+            if (resultCode == RESULT_OK && uri == null) toast("没取到视频文件，请重新选择")
+            launcher?.onVideoWallpaperPicked(uri, night)
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

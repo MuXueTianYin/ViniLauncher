@@ -8,9 +8,9 @@ import android.view.View
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Ui
 
-/** 顶部页面指示胶囊（3 页）：激活页为青色长条，其余为小圆点；可点击切页。 */
+/** 顶部页面指示胶囊（2 页）：激活页为青色长条，其余为小圆点；可点击切页。 */
 class PageDotsView(context: Context) : View(context) {
-    var count: Int = 3
+    var count: Int = 2
     var index: Int = 0
         set(value) {
             field = value

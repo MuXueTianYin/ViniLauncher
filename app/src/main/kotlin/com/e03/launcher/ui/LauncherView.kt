@@ -2,16 +2,25 @@ package com.e03.launcher.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.Toast
+import android.widget.VideoView
+import com.e03.launcher.MainActivity
+import com.e03.launcher.core.AdbAutoStart
 import com.e03.launcher.core.AppItem
+import com.e03.launcher.core.CardLayout
+import com.e03.launcher.core.CardStyle
+import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
+import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.InstalledApp
 import com.e03.launcher.core.InstalledApps
 import com.e03.launcher.core.MediaState
@@ -23,6 +32,13 @@ import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.RecentTasks
 import com.e03.launcher.core.Skin
 import com.e03.launcher.core.SystemPolicy
+import com.e03.launcher.core.VideoProbe
+import com.e03.launcher.core.VideoSpec
+import com.e03.launcher.core.VideoWallpaper
+import com.e03.launcher.core.WallpaperCarousel
+import com.e03.launcher.core.Wallpapers
+import com.e03.launcher.core.log.LogTags
+import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.AmapNavBridge
@@ -33,8 +49,8 @@ import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
+import com.e03.launcher.ui.pages.LibraryPickerPage
 import com.e03.launcher.ui.pages.NavPage
-import com.e03.launcher.ui.pages.PanoPage
 import com.e03.launcher.ui.pages.RecentsPage
 import com.e03.launcher.ui.pages.ScenePage
 import com.e03.launcher.ui.pages.SettingsCenter
@@ -42,19 +58,19 @@ import com.e03.launcher.ui.shell.DockBarView
 import com.e03.launcher.ui.shell.PageDotsView
 import com.e03.launcher.ui.shell.ShellStatusBar
 import com.e03.launcher.ui.widget.BackgroundView
+import java.io.File
 import kotlin.math.abs
 
 /**
  * 桌面根容器：背景铺满实际屏幕，内容层固定 1920×1080 设计坐标并按 Design.scaleFor 整层缩放居中。
- * 负责页面切换（3 页：场景 / 导航 / 360，左右滑或顶部胶囊）、浮层开合（抽屉 / 后台管理 / 空调 / 设置）、返回键与 HOME 意图。
+ * 负责页面切换（2 页：场景 / 导航，左右滑或顶部胶囊）、浮层开合（抽屉 / 后台管理 / 空调 / 设置）、返回键与 HOME 意图。
  */
 class LauncherView(context: Context) : FrameLayout(context) {
 
     companion object {
         const val PAGE_SCENE = 0
         const val PAGE_NAV = 1
-        const val PAGE_PANO = 2
-        const val PAGE_COUNT = 3
+        const val PAGE_COUNT = 2
         private const val SWIPE_INTERCEPT_DESIGN = 24f
         private const val SWIPE_COMMIT_DESIGN = 80f
     }
@@ -69,9 +85,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private val background = BackgroundView(context)
     private val content = FrameLayout(context)
+    private lateinit var videoView: VideoView
+    private var currentVideoPath: String? = null
+    private var videoFailedFor: String? = null
+    private var carouselSwitchedAt = SystemClock.uptimeMillis()
+    private var autoTriggersDone = false
+    private val cardStore = CardLayout.PrefsStore(prefs)
+    private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
     private lateinit var scene: ScenePage
     private lateinit var nav: NavPage
-    private lateinit var pano: PanoPage
     private val status = ShellStatusBar(context, state)
     private val dots: PageDotsView
     private lateinit var dock: DockBarView
@@ -89,17 +111,18 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private val ticker = object : Runnable {
         override fun run() {
             syncLiveState()
+            checkWallpaperCarousel()
             status.invalidate()
             scene.invalidate()
             nav.invalidate()
-            pano.invalidate()
             dock.invalidate()
             handler.postDelayed(this, 1000L)
         }
     }
 
     init {
-        Skin.pal = Palettes.of(prefs.nightMode)
+        applyCardStyle()
+        cardLayout = cardStore.load() ?: CardLayout.DEFAULT
         mediaBridge.start(context)
         WeatherBridge.start(context)
         VehicleBridge.start(context)
@@ -109,9 +132,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
         KeyRuntime.onToggle360 = { toggleCam360() }
 
         addView(background, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        videoView = VideoView(context).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            visibility = View.GONE
+        }
+        addView(videoView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(content, LayoutParams(Design.W, Design.H))
 
         scene = ScenePage(context, state).apply {
+            setCardLayout(cardLayout)
             onPlayPause = { togglePlay() }
             onClimateChanged = { invalidateClimate() }
             onQuickApp = { app ->
@@ -124,13 +153,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPrev = { prevTrack() }
             onNext = { nextTrack() }
         }
-        pano = PanoPage(context, state)
         applyUiPrefs()
         addChild(scene, 0, 0, Design.W, Design.H)
         addChild(nav, 0, 0, Design.W, Design.H)
-        addChild(pano, 0, 0, Design.W, Design.H)
         nav.visibility = View.INVISIBLE
-        pano.visibility = View.INVISIBLE
 
         status.apply {
             onSettings = { openSettings() }
@@ -178,6 +204,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         addChild(dock, 0, 972, Design.W, 108)
 
+        applyWallpaper()
         refreshPlatform()
     }
 
@@ -227,6 +254,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         WeatherBridge.refresh(context)
         applyUiPrefs()
         applySystemPolicy()
+        applyWallpaper()
+        if (!autoTriggersDone) {
+            autoTriggersDone = true
+            AdbAutoStart.apply(context.applicationContext, AdbAutoStart.TRIGGER_DESKTOP)
+            HotspotController.applyAutoStart(context.applicationContext, "桌面启动")
+        }
         if (!mediaLaunchTried) {
             mediaLaunchTried = true
             mediaBridge.applyDefaultSource(context)
@@ -255,15 +288,97 @@ class LauncherView(context: Context) : FrameLayout(context) {
         SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
     }
 
-    private fun toggleCam360() {
-        if (VehicleBridge.isReal) {
-            val on = !VehicleBridge.is360On
-            if (VehicleBridge.set360(on) && on && prefs.camera360Enabled && prefs.camera360KeyView >= 0) {
-                VehicleBridge.schedule360View(prefs.camera360KeyView, prefs.camera360DelayMs)
-            }
+    private fun applyCardStyle() {
+        val base = Palettes.of(prefs.nightMode)
+        Skin.pal = CardStyle.apply(base, prefs.cardColor, prefs.cardOpacity, prefs.cardRadius)
+        CardStyle.applyRadius(prefs.cardRadius)
+    }
+
+    /** 根据偏好与文件状态切换 视频 / 自定义静态 / 预设风景 壁纸。 */
+    private fun applyWallpaper() {
+        val night = prefs.nightMode
+        val videoFile = if (prefs.videoWallpaperEnabled) {
+            VideoSpec.chooseFile(VideoWallpaper.dayFile(context), VideoWallpaper.nightFile(context), night)
         } else {
-            closeOverlay(immediate = true)
-            showPage(PAGE_PANO)
+            null
+        }
+        if (videoFile != null && videoFile.absolutePath != videoFailedFor) {
+            background.videoActive = true
+            background.invalidate()
+            playVideoWallpaper(videoFile)
+        } else {
+            background.videoActive = false
+            stopVideoWallpaper()
+            background.invalidate()
+        }
+        scene.invalidate()
+        nav.invalidate()
+        (overlay as? SettingsCenter)?.invalidate()
+    }
+
+    private fun playVideoWallpaper(file: File) {
+        val path = file.absolutePath
+        if (currentVideoPath == path && videoView.isPlaying) return
+        currentVideoPath = path
+        videoView.visibility = View.VISIBLE
+        videoView.setOnPreparedListener { mp ->
+            mp.isLooping = true
+            mp.setVolume(0f, 0f)
+            mp.start()
+        }
+        videoView.setOnCompletionListener { mp ->
+            runCatching { mp.seekTo(0); mp.start() }
+        }
+        videoView.setOnErrorListener { _, what, extra ->
+            Logx.w(LogTags.SETTING, "视频壁纸播放失败", "path" to path, "what" to what, "extra" to extra)
+            videoFailedFor = path
+            currentVideoPath = null
+            videoView.visibility = View.GONE
+            background.videoActive = false
+            background.invalidate()
+            true
+        }
+        runCatching { videoView.setVideoPath(path) }
+    }
+
+    private fun stopVideoWallpaper() {
+        if (currentVideoPath != null || videoView.visibility == View.VISIBLE) {
+            runCatching { videoView.stopPlayback() }
+            videoView.visibility = View.GONE
+            currentVideoPath = null
+        }
+    }
+
+    private fun checkWallpaperCarousel() {
+        val enabled = prefs.wallpaperCarousel
+        val video = background.videoActive
+        val now = SystemClock.uptimeMillis()
+        if (!enabled || video) {
+            carouselSwitchedAt = now
+            return
+        }
+        val elapsed = now - carouselSwitchedAt
+        if (!WallpaperCarousel.shouldSwitch(true, elapsed, prefs.wallpaperCarouselIntervalSec, false)) return
+        carouselSwitchedAt = now
+        if (prefs.wallpaperCustom && CustomWallpaper.has(context)) return
+        val next = WallpaperCarousel.nextIndex(prefs.wallpaper, Wallpapers.COUNT)
+        prefs.wallpaper = next
+        Logx.i(LogTags.SCENE, "壁纸轮播切换", "to" to next, "intervalSec" to prefs.wallpaperCarouselIntervalSec)
+        applyWallpaper()
+    }
+
+    private fun toggleCam360() {
+        if (!VehicleBridge.isReal) {
+            toast("未检测到原车 360 环影")
+            return
+        }
+        val willOpen = !VehicleBridge.is360On
+        if (!VehicleBridge.set360(willOpen)) {
+            toast("原车 360 切换失败")
+            return
+        }
+        if (willOpen && prefs.camera360Enabled && prefs.camera360KeyView >= 0) {
+            VehicleBridge.schedule360View(prefs.camera360KeyView, prefs.camera360DelayMs)
         }
     }
 
@@ -282,7 +397,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private fun pageView(index: Int): View = when (index) {
         PAGE_NAV -> nav
-        PAGE_PANO -> pano
         else -> scene
     }
 
@@ -388,7 +502,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             versionCode = versionCode,
             onNightChange = { dark ->
                 prefs.nightMode = dark
-                Skin.pal = Palettes.of(dark)
+                applyCardStyle()
+                applyWallpaper()
                 refreshAll()
             },
             onOverrideChange = { value ->
@@ -407,9 +522,135 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 }
             },
             onUiPrefsChanged = { applyUiPrefs() },
+            onWallpaperChanged = { applyWallpaper(); refreshAll() },
+            onCardsChanged = {
+                cardLayout = cardStore.load() ?: CardLayout.DEFAULT
+                scene.setCardLayout(cardLayout)
+                applyCardStyle()
+                refreshAll()
+            },
+            onPickImage = { night -> (context as? MainActivity)?.startWallpaperImport(night) },
+            onPickVideo = { night -> (context as? MainActivity)?.startVideoWallpaperImport(night) },
+            onReprobe = { refreshPlatform() },
             onClose = { closeOverlay() },
         )
         showOverlay(panel)
+    }
+
+    // ---------------------------------------------------------------- 壁纸导入（系统选择器 / 应用内库）
+
+    fun onWallpaperPicked(uri: Uri?, night: Boolean) {
+        if (uri == null) {
+            toast("已取消导入壁纸")
+            return
+        }
+        toast(if (night) "正在导入夜间静态壁纸…" else "正在导入静态壁纸…")
+        Thread {
+            val app = context.applicationContext
+            val ok = CustomWallpaper.importFromUri(app, uri, night)
+            handler.post {
+                if (ok) {
+                    prefs.wallpaperDefaultDayNight = false
+                    prefs.wallpaperCustom = true
+                    prefs.videoWallpaperEnabled = false
+                    prefs.videoWallpaper = false
+                    applyWallpaper()
+                    toast(if (night) "夜间静态壁纸已导入" else "日间静态壁纸已导入")
+                } else {
+                    toast("导入失败：这张图片解不出来")
+                }
+            }
+        }.start()
+    }
+
+    fun onVideoWallpaperPicked(uri: Uri?, night: Boolean) {
+        if (uri == null) {
+            toast("已取消导入视频壁纸")
+            return
+        }
+        toast("正在导入视频壁纸…")
+        Thread {
+            val app = context.applicationContext
+            val temp = copyUriToCache(uri)
+            val verdict = temp?.let { VideoProbe.validate(it) }
+            val ok = if (verdict is VideoSpec.Verdict.Reject || temp == null) false else {
+                VideoWallpaper.importFromFile(app, temp, night)
+            }
+            temp?.let { runCatching { it.delete() } }
+            handler.post {
+                if (ok && verdict !is VideoSpec.Verdict.Reject) {
+                    prefs.videoWallpaperEnabled = true
+                    prefs.videoWallpaper = true
+                    prefs.wallpaperCustom = false
+                    videoFailedFor = null
+                    applyWallpaper()
+                    toast(
+                        when {
+                            night -> "夜间视频已导入"
+                            verdict is VideoSpec.Verdict.Warn -> verdict.reason
+                            else -> "视频壁纸已启用"
+                        },
+                    )
+                } else {
+                    toast((verdict as? VideoSpec.Verdict.Reject)?.reason ?: "视频壁纸导入失败")
+                }
+            }
+        }.start()
+    }
+
+    private fun copyUriToCache(uri: Uri): File? = runCatching {
+        val dir = File(context.cacheDir, "wallpaper_import").apply { mkdirs() }
+        val out = File(dir, "import_${System.currentTimeMillis()}.tmp")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            out.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        out
+    }.getOrNull()
+
+    fun openLibraryPicker(video: Boolean, night: Boolean) {
+        showOverlay(
+            LibraryPickerPage(
+                context = context,
+                video = video,
+                onPick = { path ->
+                    closeOverlay(immediate = true)
+                    importFromLibrary(File(path), video, night)
+                },
+                onClose = { closeOverlay() },
+            ),
+        )
+    }
+
+    private fun importFromLibrary(file: File, video: Boolean, night: Boolean) {
+        toast(if (video) "正在导入视频壁纸…" else "正在导入静态壁纸…")
+        Thread {
+            val app = context.applicationContext
+            val ok = if (video) {
+                val verdict = VideoProbe.validate(file)
+                if (verdict is VideoSpec.Verdict.Reject) false else VideoWallpaper.importFromFile(app, file, night)
+            } else {
+                CustomWallpaper.importFromFile(app, file, night)
+            }
+            handler.post {
+                if (ok) {
+                    if (video) {
+                        prefs.videoWallpaperEnabled = true
+                        prefs.videoWallpaper = true
+                        prefs.wallpaperCustom = false
+                        videoFailedFor = null
+                    } else {
+                        prefs.wallpaperDefaultDayNight = false
+                        prefs.wallpaperCustom = true
+                        prefs.videoWallpaperEnabled = false
+                        prefs.videoWallpaper = false
+                    }
+                    applyWallpaper()
+                    toast(if (video) "视频壁纸已导入" else "静态壁纸已导入")
+                } else {
+                    toast(if (video) "视频壁纸导入失败" else "导入失败：这张图片解不出来")
+                }
+            }
+        }.start()
     }
 
     private fun refreshPlatform() {
@@ -525,7 +766,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun invalidateClimate() {
         VehicleBridge.apply(state.climate)
         scene.invalidate()
-        pano.invalidate()
         dock.invalidate()
         (overlay as? ClimatePage)?.invalidate()
     }

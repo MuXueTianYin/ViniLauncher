@@ -13,8 +13,8 @@ object Design {
 }
 
 object Shape {
-    const val CARD = 28f
-    const val INNER = 20f
-    const val TILE = 18f
+    var CARD = 28f
+    var INNER = 20f
+    var TILE = 18f
     const val PILL = 999f
 }

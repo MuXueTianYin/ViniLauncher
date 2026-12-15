@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.IBinder
 import com.e03.launcher.MainActivity
 import com.e03.launcher.R
+import com.e03.launcher.core.AdbAutoStart
+import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.live.Camera360Link
@@ -29,6 +31,8 @@ class LauncherBackendService : Service() {
         VehicleBridge.start(this)
         Camera360Link.start(this, prefs)
         HomeKeyRuntime.start(this, prefs)
+        AdbAutoStart.apply(applicationContext, AdbAutoStart.TRIGGER_BOOT)
+        HotspotController.applyAutoStart(applicationContext, "后台服务启动")
         if (prefs.startSwitchEnabled) VehicleBridge.applyDriveMode(prefs.startSwitchMode)
         if (prefs.sessionBridgeEnabled) {
             InstrumentBridge.setEnabled(this, true) { action -> MediaBridge.get().controlAction(action) }

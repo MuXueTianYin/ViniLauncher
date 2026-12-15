@@ -417,7 +417,7 @@ class SettingsCenter(
             invalidate()
         }
         valueRow(c, 780f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
-        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；无车控时桌面保留模拟降级页。", 460f, 842f, 17f, p.textFaint)
+        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；未检测到原车车控时 Dock 仅提示，不显示模拟页。", 460f, 842f, 17f, p.textFaint)
     }
 
     private fun viewCycleRow(c: Canvas, y: Float, label: String, value: Int, onChange: (Int) -> Unit) {

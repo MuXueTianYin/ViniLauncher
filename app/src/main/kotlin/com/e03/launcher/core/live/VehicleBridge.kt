@@ -35,6 +35,24 @@ object VehicleBridge {
     var is360On: Boolean = false
         private set
 
+    @Volatile
+    var lastWriteAt: Long = 0L
+        private set
+
+    @Volatile
+    var lastWriteOk: Boolean = true
+        private set
+
+    @Volatile
+    var lastWriteError: String? = null
+        private set
+
+    private fun recordWrite(ok: Boolean, error: String? = null) {
+        lastWriteAt = System.currentTimeMillis()
+        lastWriteOk = ok
+        if (!ok) lastWriteError = error
+    }
+
     private var car: Any? = null
     private var function: Any? = null
     private var sensor: Any? = null
@@ -65,20 +83,22 @@ object VehicleBridge {
 
     fun apply(climate: ClimateState) {
         val f = function ?: return
-        setInt(f, POWER, ZONE_GLOBAL, if (climate.power) 1 else 0)
-        setInt(f, AC, ZONE_GLOBAL, if (climate.ac) 1 else 0)
-        setInt(f, AUTO, ZONE_GLOBAL, if (climate.auto) 1 else 0)
-        setInt(f, FAN_SPEED, ZONE_GLOBAL, if (climate.fanAuto) FAN_SPEED_AUTO else fanRaw(climate.fan))
-        setInt(f, CIRCULATION, ZONE_GLOBAL, if (climate.recirc) CIRC_INNER else CIRC_OUTSIDE)
-        setInt(f, BLOWING, ZONE_GLOBAL, BLOWING + climate.blowingMask.coerceIn(1, 7))
-        setFloat(f, TEMP, ZONE_DRIVER, climate.driverTemp)
-        setFloat(f, TEMP, ZONE_PASSENGER, climate.passengerTemp)
-        setInt(f, TEMP_DUAL, ZONE_GLOBAL, if (climate.sync) 1 else 0)
-        setDefrost(f, DEFROST_FRONT_MAX, climate.defrostFront)
-        setDefrost(f, DEFROST_REAR, climate.defrostRear)
-        setInt(f, SEAT_HEAT, ZONE_DRIVER, climate.driverHeat)
-        setInt(f, SEAT_VENT, ZONE_DRIVER, climate.driverVent)
-        setInt(f, SEAT_HEAT, ZONE_PASSENGER, climate.passengerHeat)
+        var allOk = true
+        allOk = setInt(f, POWER, ZONE_GLOBAL, if (climate.power) 1 else 0) && allOk
+        allOk = setInt(f, AC, ZONE_GLOBAL, if (climate.ac) 1 else 0) && allOk
+        allOk = setInt(f, AUTO, ZONE_GLOBAL, if (climate.auto) 1 else 0) && allOk
+        allOk = setInt(f, FAN_SPEED, ZONE_GLOBAL, if (climate.fanAuto) FAN_SPEED_AUTO else fanRaw(climate.fan)) && allOk
+        allOk = setInt(f, CIRCULATION, ZONE_GLOBAL, if (climate.recirc) CIRC_INNER else CIRC_OUTSIDE) && allOk
+        allOk = setInt(f, BLOWING, ZONE_GLOBAL, BLOWING + climate.blowingMask.coerceIn(1, 7)) && allOk
+        allOk = setFloat(f, TEMP, ZONE_DRIVER, climate.driverTemp) && allOk
+        allOk = setFloat(f, TEMP, ZONE_PASSENGER, climate.passengerTemp) && allOk
+        allOk = setInt(f, TEMP_DUAL, ZONE_GLOBAL, if (climate.sync) 1 else 0) && allOk
+        allOk = setDefrost(f, DEFROST_FRONT_MAX, climate.defrostFront) && allOk
+        allOk = setDefrost(f, DEFROST_REAR, climate.defrostRear) && allOk
+        allOk = setInt(f, SEAT_HEAT, ZONE_DRIVER, climate.driverHeat) && allOk
+        allOk = setInt(f, SEAT_VENT, ZONE_DRIVER, climate.driverVent) && allOk
+        allOk = setInt(f, SEAT_HEAT, ZONE_PASSENGER, climate.passengerHeat) && allOk
+        recordWrite(allOk, if (allOk) null else "部分空调功能号写入失败")
     }
 
     fun snapshot(): VehicleSnapshot {
@@ -110,6 +130,7 @@ object VehicleBridge {
         val v = if (on) 1 else 0
         val ok = setTwoArg(f, FUNC_360, v) || callBool(findMethod(f, "setFunctionValue", 3), f, FUNC_360, ZONE_GLOBAL, v)
         if (ok) is360On = on
+        recordWrite(ok, if (ok) null else "FUNC_360(${String.format("0x%08X", FUNC_360)}) 写入失败")
         return ok
     }
 
@@ -118,7 +139,9 @@ object VehicleBridge {
     fun select360View(view: Int): Boolean {
         if (view < 0) return false
         val f = function ?: return true
-        return setTwoArg(f, FUNC_360_VIEW, view) || callBool(findMethod(f, "setFunctionValue", 3), f, FUNC_360_VIEW, ZONE_GLOBAL, view)
+        val ok = setTwoArg(f, FUNC_360_VIEW, view) || callBool(findMethod(f, "setFunctionValue", 3), f, FUNC_360_VIEW, ZONE_GLOBAL, view)
+        recordWrite(ok, if (ok) null else "FUNC_360_VIEW 写入失败")
+        return ok
     }
 
     fun schedule360View(view: Int, delayMs: Int) {
@@ -132,30 +155,37 @@ object VehicleBridge {
 
     fun applyDriveMode(mode: Int): Boolean {
         val f = function ?: return false
-        if (setTwoArg(f, DRIVE_MODE_FUNC, mode)) return true
-        for (zone in intArrayOf(2, 1)) {
-            if (callBool(findMethod(f, "setFunctionValue", 3), f, DRIVE_MODE_FUNC, zone, mode)) return true
+        if (setTwoArg(f, DRIVE_MODE_FUNC, mode)) {
+            recordWrite(true)
+            return true
         }
+        for (zone in intArrayOf(2, 1)) {
+            if (callBool(findMethod(f, "setFunctionValue", 3), f, DRIVE_MODE_FUNC, zone, mode)) {
+                recordWrite(true)
+                return true
+            }
+        }
+        recordWrite(false, "驾驶模式写入失败")
         return false
     }
 
     private fun fanRaw(level: Int): Int = if (level <= 0) 0 else FAN_SPEED + level.coerceIn(1, 7)
 
-    private fun setInt(target: Any, func: Int, zone: Int, value: Int) {
-        if (callBool(findMethod(target, "setFunctionValue", 3), target, func, zone, value)) return
-        callBool(findMethod(target, "setFunctionValue", 2), target, func, value)
+    private fun setInt(target: Any, func: Int, zone: Int, value: Int): Boolean {
+        if (callBool(findMethod(target, "setFunctionValue", 3), target, func, zone, value)) return true
+        return callBool(findMethod(target, "setFunctionValue", 2), target, func, value)
     }
 
-    private fun setFloat(target: Any, func: Int, zone: Int, value: Float) {
+    private fun setFloat(target: Any, func: Int, zone: Int, value: Float): Boolean =
         callBool(findMethod(target, "setCustomizeFunctionValue", 3), target, func, zone, value)
-    }
 
-    private fun setDefrost(target: Any, func: Int, on: Boolean) {
+    private fun setDefrost(target: Any, func: Int, on: Boolean): Boolean {
         val value = if (on) 1 else 0
-        if (setTwoArg(target, func, value)) return
+        if (setTwoArg(target, func, value)) return true
         for (zone in intArrayOf(2, 1, 0)) {
-            if (callBool(findMethod(target, "setFunctionValue", 3), target, func, zone, value)) return
+            if (callBool(findMethod(target, "setFunctionValue", 3), target, func, zone, value)) return true
         }
+        return false
     }
 
     private fun setTwoArg(target: Any, func: Int, value: Int): Boolean =

@@ -150,6 +150,93 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("oem_recents_suppressed", false)
         set(value) { sp.edit().putBoolean("oem_recents_suppressed", value).apply() }
 
+    // ---------------------------------------------------------------- 壁纸（解移植自 cardesk）
+
+    var wallpaper: Int
+        get() = sp.getInt("design_wallpaper_index", Wallpapers.DEFAULT_INDEX)
+            .let { if (it in Wallpapers.SPECS.indices) it else Wallpapers.DEFAULT_INDEX }
+        set(v) = sp.edit().putInt("design_wallpaper_index", v).apply()
+
+    var wallpaperDefaultDayNight: Boolean
+        get() = sp.getBoolean("design_wallpaper_default_daynight", true)
+        set(v) = sp.edit().putBoolean("design_wallpaper_default_daynight", v).apply()
+
+    var wallpaperCustom: Boolean
+        get() = sp.getBoolean("design_wallpaper_custom", false)
+        set(v) = sp.edit().putBoolean("design_wallpaper_custom", v).apply()
+
+    var wallpaperCarousel: Boolean
+        get() = sp.getBoolean("design_wallpaper_carousel", false)
+        set(v) = sp.edit().putBoolean("design_wallpaper_carousel", v).apply()
+
+    var wallpaperCarouselIntervalSec: Int
+        get() = sp.getInt("design_wallpaper_carousel_interval", WallpaperCarousel.DEFAULT_INTERVAL_SEC)
+            .let { WallpaperCarousel.normalizeInterval(it) }
+        set(v) = sp.edit()
+            .putInt("design_wallpaper_carousel_interval", WallpaperCarousel.normalizeInterval(v)).apply()
+
+    var videoWallpaper: Boolean
+        get() = sp.getBoolean("design_video_wallpaper", false)
+        set(v) = sp.edit().putBoolean("design_video_wallpaper", v).apply()
+
+    var videoWallpaperEnabled: Boolean
+        get() = sp.getBoolean("design_video_wallpaper_enabled", false)
+        set(v) = sp.edit().putBoolean("design_video_wallpaper_enabled", v).apply()
+
+    // ---------------------------------------------------------------- 卡片风格 / 布局
+
+    var cardOpacity: Int
+        get() = intValue("card_opacity", CardStyle.DEFAULT_OPACITY).coerceIn(CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY)
+        set(v) = setIntValue("card_opacity", v.coerceIn(CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY))
+
+    var cardColor: Int
+        get() = intValue("card_color", 0)
+        set(v) = setIntValue("card_color", v)
+
+    var cardRadius: Int
+        get() = intValue("card_radius", CardStyle.DEFAULT_RADIUS).coerceIn(CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS)
+        set(v) = setIntValue("card_radius", v.coerceIn(CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS))
+
+    // ---------------------------------------------------------------- 自动热点 / ADB 调试
+
+    var hotspotAuto: Boolean
+        get() = flag("hotspot_boot_auto")
+        set(v) = setFlag("hotspot_boot_auto", v)
+
+    var adbAuto: Boolean
+        get() = flag("adb_boot_auto")
+        set(v) = setFlag("adb_boot_auto", v)
+
+    var adbWirelessAuto: Boolean
+        get() = flag("adb_wireless_boot_auto")
+        set(v) = setFlag("adb_wireless_boot_auto", v)
+
+    // ---------------------------------------------------------------- 通用键值（cardesk 兼容口径）
+
+    fun flag(name: String, def: Boolean = false): Boolean = sp.getBoolean(name, def)
+
+    fun setFlag(name: String, value: Boolean) {
+        sp.edit().putBoolean(name, value).apply()
+    }
+
+    fun intValue(name: String, def: Int): Int = sp.getInt(name, def)
+
+    fun setIntValue(name: String, value: Int) {
+        sp.edit().putInt(name, value).apply()
+    }
+
+    fun longValue(name: String, def: Long): Long = sp.getLong(name, def)
+
+    fun setLongValue(name: String, value: Long) {
+        sp.edit().putLong(name, value).apply()
+    }
+
+    fun stringValue(name: String, def: String): String = sp.getString(name, def) ?: def
+
+    fun setStringValue(name: String, value: String?) {
+        sp.edit().putString(name, value).apply()
+    }
+
     companion object {
         const val KEY_NIGHT = "night_mode"
         const val KEY_OVERRIDE = "platform_override"
