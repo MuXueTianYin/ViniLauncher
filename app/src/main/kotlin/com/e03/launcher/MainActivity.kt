@@ -13,7 +13,6 @@ import android.view.WindowManager
 import android.widget.Toast
 import com.e03.launcher.core.ImagePicker
 import com.e03.launcher.core.Prefs
-import com.e03.launcher.core.VideoPicker
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.key.HomeKeyRuntime
@@ -21,6 +20,7 @@ import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.service.LauncherBackendService
 import com.e03.launcher.ui.LauncherView
+import com.e03.launcher.ui.pages.WallpaperPickerPage
 
 /** 唯一 Activity：承载 LauncherView，处理沉浸全屏、返回键、HOME 重新拉起与后台服务拉起。 */
 class MainActivity : Activity() {
@@ -28,8 +28,6 @@ class MainActivity : Activity() {
         const val REQ_LOCATION = 1001
         const val REQ_WALLPAPER = 0x5101
         const val REQ_WALLPAPER_NIGHT = 0x5104
-        const val REQ_VIDEO_WALLPAPER = 0x5102
-        const val REQ_VIDEO_WALLPAPER_NIGHT = 0x5103
     }
 
     private var launcher: LauncherView? = null
@@ -78,33 +76,22 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 静态壁纸导入：直接走应用内文件选择器（嘟嘟桌面同款：规格提示 + 目录浏览 + 缩略图/文件大小）。 */
+    /** 静态壁纸导入：应用内文件选择器（嘟嘟桌面同款：规格提示 + 目录浏览 + 缩略图/文件大小）。 */
     fun startWallpaperImport(night: Boolean = false) {
         Logx.i(LogTags.SETTING, "静态壁纸：打开应用内文件选择器", "night" to night)
-        launcher?.openWallpaperFilePicker(night)
+        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.IMAGE, night)
     }
 
-    /** 打开系统选择器选视频壁纸（三层降级：策略链 → 应用内视频库）。 */
+    /** 视频壁纸导入：与静态壁纸共用应用内文件选择器（嘟嘟规格：≤2560×1440@60帧、MP4、<500MB）。 */
     fun startVideoWallpaperImport(night: Boolean = false) {
-        val strategies = VideoPicker.strategies()
-        for (strategy in strategies) {
-            val intent = VideoPicker.buildIntent(strategy)
-            val resolved = runCatching { packageManager.resolveActivity(intent, 0) }.getOrNull()
-            if (resolved == null) {
-                Logx.d(LogTags.SETTING, "视频壁纸：选择器不可用，换下一个", "strategy" to strategy.describe())
-                continue
-            }
-            val ok = runCatching {
-                startActivityForResult(intent, if (night) REQ_VIDEO_WALLPAPER_NIGHT else REQ_VIDEO_WALLPAPER)
-            }.isSuccess
-            if (ok) {
-                Logx.i(LogTags.SETTING, "视频壁纸：已拉起系统选择器", "strategy" to strategy.describe())
-                return
-            }
-        }
-        Logx.w(LogTags.SETTING, "视频壁纸：车机没有可用的视频选择器，改用应用内视频库", "tried" to strategies.size)
-        toast("车机没有视频选择器，已打开视频库")
-        launcher?.openLibraryPicker(video = true, night = night)
+        Logx.i(LogTags.SETTING, "视频壁纸：打开应用内文件选择器", "night" to night)
+        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.VIDEO, night)
+    }
+
+    /** GIF 动图壁纸导入：共用应用内文件选择器（嘟嘟规格：GIF ≤5MB）。 */
+    fun startGifWallpaperImport(night: Boolean = false) {
+        Logx.i(LogTags.SETTING, "动图壁纸：打开应用内文件选择器", "night" to night)
+        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.GIF, night)
     }
 
     @Deprecated("Deprecated in Java")
@@ -121,20 +108,6 @@ class MainActivity : Activity() {
             )
             if (resultCode == RESULT_OK && uri == null) toast("没取到图片文件，请重新选择")
             launcher?.onWallpaperPicked(uri, night)
-            return
-        }
-        if (requestCode == REQ_VIDEO_WALLPAPER || requestCode == REQ_VIDEO_WALLPAPER_NIGHT) {
-            val night = requestCode == REQ_VIDEO_WALLPAPER_NIGHT
-            val uri = if (resultCode == RESULT_OK) VideoPicker.extractUri(data) else null
-            Logx.i(
-                LogTags.SETTING,
-                "视频壁纸：收到选视频结果",
-                "night" to night,
-                "resultCode" to resultCode,
-                "uri" to (uri?.toString() ?: "null"),
-            )
-            if (resultCode == RESULT_OK && uri == null) toast("没取到视频文件，请重新选择")
-            launcher?.onVideoWallpaperPicked(uri, night)
             return
         }
         @Suppress("DEPRECATION")

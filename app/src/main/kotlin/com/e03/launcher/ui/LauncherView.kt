@@ -3,6 +3,8 @@ package com.e03.launcher.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +13,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.Toast
 import android.widget.VideoView
 import com.e03.launcher.MainActivity
@@ -20,6 +23,7 @@ import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
+import com.e03.launcher.core.GifWallpaper
 import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.InstalledApp
@@ -32,6 +36,7 @@ import com.e03.launcher.core.Platforms
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.RecentTasks
 import com.e03.launcher.core.Skin
+import com.e03.launcher.core.SplitScreen
 import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.VideoProbe
 import com.e03.launcher.core.VideoSpec
@@ -48,9 +53,10 @@ import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
+import com.e03.launcher.core.media.MediaSources
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
-import com.e03.launcher.ui.pages.LibraryPickerPage
+import com.e03.launcher.ui.pages.MusicSourcePickerPage
 import com.e03.launcher.ui.pages.NavPage
 import com.e03.launcher.ui.pages.RecentsPage
 import com.e03.launcher.ui.pages.ScenePage
@@ -89,7 +95,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private val background = BackgroundView(context)
     private val content = FrameLayout(context)
     private lateinit var videoView: VideoView
+    private lateinit var gifView: ImageView
     private var currentVideoPath: String? = null
+    private var currentGifPath: String? = null
     private var videoFailedFor: String? = null
     private var carouselSwitchedAt = SystemClock.uptimeMillis()
     private var autoTriggersDone = false
@@ -142,6 +150,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
             visibility = View.GONE
         }
         addView(videoView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        gifView = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(0xFF000000.toInt())
+            visibility = View.GONE
+        }
+        addView(gifView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(content, LayoutParams(Design.W, Design.H))
 
         scene = ScenePage(context, state).apply {
@@ -149,6 +163,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPlayPause = { togglePlay() }
             onClimateChanged = { invalidateClimate() }
             onOpenPlayer = { openPlayer() }
+            onPickSource = { showMusicSourcePicker() }
             onQuickApp = { app ->
                 if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
             }
@@ -170,7 +185,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPrev = { prevTrack() }
             onNext = { nextTrack() }
             onOpenPlayer = { openPlayer() }
-            onOpenMap = { openMap() }
+            onPickSource = { showMusicSourcePicker() }
+            onPickSplitApp = { openSplitAppPicker(fromSettings = false) }
+            onRetrySplit = { reloadSplitApp() }
             onSeek = { ms -> seekMedia(ms) }
             onSplitChange = { ratio, final -> onNavSplitChanged(ratio, final) }
         }
@@ -182,14 +199,23 @@ class LauncherView(context: Context) : FrameLayout(context) {
             val inner = nav.mapInnerRect()
             addChild(embed, inner.left.toInt(), inner.top.toInt(), inner.width().toInt(), inner.height().toInt())
             embed.visibility = View.GONE
-            embed.onFailed = {
+            embed.onReady = {
+                nav.mapEmbedded = true
+                nav.splitFailed = false
+                nav.splitFailReason = ""
+                nav.invalidate()
+                embed.alpha = 1f
+            }
+            embed.onFailed = { reason ->
                 nav.mapEmbedded = false
+                nav.splitFailed = true
+                nav.splitFailReason = reason
                 if (page == PAGE_NAV) embed.visibility = View.GONE
+                embed.alpha = 1f
                 nav.invalidate()
             }
-            nav.mapEmbedded = embed.available && !embed.failed
-            Logx.i(LogTags.NAV_UI, "第二页高德嵌入", "available" to embed.available)
         }
+        refreshSplitTarget()
 
         status.apply {
             onSettings = { openSettings() }
@@ -348,26 +374,69 @@ class LauncherView(context: Context) : FrameLayout(context) {
         CardStyle.applyRadius(prefs.cardRadius)
     }
 
-    /** 根据偏好与文件状态切换 视频 / 自定义静态 / 预设风景 壁纸。 */
+    /** 根据偏好与文件状态切换 GIF 动图 / 视频 / 自定义静态 / 预设风景 壁纸（优先级：GIF > 视频 > 自定义 > 预设）。 */
     private fun applyWallpaper() {
         val night = prefs.nightMode
-        val videoFile = if (prefs.videoWallpaperEnabled) {
+        val gifFile = if (prefs.gifWallpaperEnabled) {
+            VideoSpec.chooseFile(GifWallpaper.dayFile(context), GifWallpaper.nightFile(context), night)
+        } else {
+            null
+        }
+        val videoFile = if (gifFile == null && prefs.videoWallpaperEnabled) {
             VideoSpec.chooseFile(VideoWallpaper.dayFile(context), VideoWallpaper.nightFile(context), night)
         } else {
             null
         }
-        if (videoFile != null && videoFile.absolutePath != videoFailedFor) {
-            background.videoActive = true
-            background.invalidate()
-            playVideoWallpaper(videoFile)
-        } else {
-            background.videoActive = false
+        if (gifFile != null) {
             stopVideoWallpaper()
+            background.videoActive = false
             background.invalidate()
+            showGifWallpaper(gifFile)
+        } else {
+            stopGifWallpaper()
+            if (videoFile != null && videoFile.absolutePath != videoFailedFor) {
+                background.videoActive = true
+                background.invalidate()
+                playVideoWallpaper(videoFile)
+            } else {
+                background.videoActive = false
+                stopVideoWallpaper()
+                background.invalidate()
+            }
         }
         scene.invalidate()
         nav.invalidate()
         (overlay as? SettingsCenter)?.invalidate()
+    }
+
+    private fun showGifWallpaper(file: File) {
+        val path = file.absolutePath
+        if (currentGifPath == path && gifView.visibility == View.VISIBLE) return
+        val drawable = runCatching { ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) }.getOrNull()
+        if (drawable == null) {
+            Logx.w(LogTags.SETTING, "GIF 壁纸解码失败", "path" to path)
+            stopGifWallpaper()
+            return
+        }
+        currentGifPath = path
+        gifView.setImageDrawable(drawable)
+        gifView.visibility = View.VISIBLE
+        if (drawable is AnimatedImageDrawable) {
+            runCatching {
+                drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                drawable.start()
+            }
+        }
+    }
+
+    private fun stopGifWallpaper() {
+        val drawable = gifView.drawable
+        if (drawable is AnimatedImageDrawable) runCatching { drawable.stop() }
+        if (currentGifPath != null || gifView.visibility == View.VISIBLE) {
+            gifView.setImageDrawable(null)
+            gifView.visibility = View.GONE
+            currentGifPath = null
+        }
     }
 
     private fun playVideoWallpaper(file: File) {
@@ -405,7 +474,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private fun checkWallpaperCarousel() {
         val enabled = prefs.wallpaperCarousel
-        val video = background.videoActive
+        val video = background.videoActive || currentGifPath != null
         val now = SystemClock.uptimeMillis()
         if (!enabled || video) {
             carouselSwitchedAt = now
@@ -429,6 +498,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         prefs.wallpaperCustom = false
         prefs.videoWallpaperEnabled = false
         prefs.videoWallpaper = false
+        prefs.gifWallpaperEnabled = false
+        prefs.gifWallpaper = false
         carouselSwitchedAt = SystemClock.uptimeMillis()
         videoFailedFor = null
         applyWallpaper()
@@ -484,7 +555,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
         page = next
         if (next != PAGE_SCENE && scene.quickEditing) scene.quickEditing = false
-        mapEmbed.visibility = if (next == PAGE_NAV && mapEmbed.available && !mapEmbed.failed) View.VISIBLE else View.GONE
+        syncMapEmbedVisibility()
         dock.splitActive = next == PAGE_NAV
         dock.invalidate()
         incoming.animate().cancel()
@@ -545,6 +616,113 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (prefs.sceneQuickAppsConfigured) return
         val all = installedApps()
         prefs.sceneQuickApps = List(4) { all.getOrNull(it)?.pkg ?: "" }
+    }
+
+    // ---------------------------------------------------------------- 分屏应用 & 音乐来源选择
+
+    /** 按偏好解析分屏应用并配置内嵌视图；失败/未选应用时由 NavPage 显示占位，不黑屏。 */
+    private fun refreshSplitTarget(restart: Boolean = false) {
+        val pref = prefs.splitAppPkg
+        val pkg = SplitScreen.resolvePackage(context, pref)
+        val explicitMissing = pref.isNotBlank() && !SplitScreen.isOff(pref) && pkg == null
+        val label = when {
+            pkg != null -> SplitScreen.label(context, pkg)
+            explicitMissing -> SplitScreen.label(context, pref).ifEmpty { pref }
+            else -> ""
+        }
+        nav.splitConfigured = pkg != null || explicitMissing
+        nav.splitAppLabel = label
+        nav.mapEmbedded = false
+        nav.splitFailed = explicitMissing
+        nav.splitFailReason = if (explicitMissing) "未找到所选分屏应用：$label" else ""
+        nav.invalidate()
+        mapEmbed.alpha = 0f
+        if (pkg != null) {
+            mapEmbed.setTarget(pkg, restart)
+            if (mapEmbed.failed) {
+                nav.splitFailed = true
+                nav.splitFailReason = mapEmbed.failReason
+            }
+            mapEmbed.visibility = if (page == PAGE_NAV && mapEmbed.available && !mapEmbed.failed) View.VISIBLE else View.GONE
+            mapEmbed.alpha = 0f
+        } else {
+            mapEmbed.setTarget(null, true)
+            mapEmbed.visibility = View.GONE
+        }
+        Logx.i(
+            LogTags.NAV_UI,
+            "分屏应用配置",
+            "pref" to pref.ifEmpty { "auto" },
+            "pkg" to (pkg ?: "none"),
+            "label" to label,
+            "missing" to explicitMissing,
+        )
+    }
+
+    /** 只切换内嵌分屏视图可见性：加载中保持透明（露出占位），出帧后 [MapEmbed.onReady] 把 alpha 置 1。 */
+    private fun syncMapEmbedVisibility() {
+        val show = page == PAGE_NAV && mapEmbed.available && !mapEmbed.failed
+        mapEmbed.visibility = if (show) View.VISIBLE else View.GONE
+        mapEmbed.alpha = if (show && nav.mapEmbedded) 1f else 0f
+    }
+
+    private fun reloadSplitApp() {
+        refreshSplitTarget(restart = true)
+    }
+
+    /** 选择分屏应用（复用全部应用选择器）；[fromSettings] 为 true 时选完后回到设置页。 */
+    private fun openSplitAppPicker(fromSettings: Boolean) {
+        val apps = installedApps().filter { it.pkg != context.packageName }
+        showOverlay(
+            DrawerPage(
+                context,
+                apps,
+                onOpenApp = {},
+                onClose = {
+                    closeOverlay(immediate = true)
+                    if (fromSettings) openSettings(initialKey = "dualpip")
+                },
+                pickTitle = "选择分屏应用",
+                showClear = true,
+                clearLabel = "自动（高德）",
+                onPick = { app ->
+                    closeOverlay(immediate = true)
+                    prefs.splitAppPkg = app?.pkg ?: SplitScreen.AUTO
+                    refreshSplitTarget(restart = true)
+                    toast(if (app == null) "分屏应用：自动（优先高德）" else "分屏应用已设为：${app.label}")
+                    if (fromSettings) openSettings(initialKey = "dualpip")
+                },
+            ),
+        )
+    }
+
+    /** 首页 / 分屏页音乐卡的「来源 ⌄」：直接弹出来源/播放器选择器，选中即切换并拉起已安装播放器。 */
+    private fun showMusicSourcePicker() {
+        if (overlay != null) return
+        showOverlay(
+            MusicSourcePickerPage(
+                context = context,
+                currentId = if (state.media.real && state.media.hasTrack) state.media.sourceId else prefs.musicSource,
+                opacity = prefs.dialogOpacity,
+                onPick = { source ->
+                    val canLaunch = MediaSources.launchIntent(context, source) != null
+                    prefs.musicSource = source.id
+                    prefs.defaultMusicSource = source.id
+                    mediaBridge.selectSource(context, source.id, launch = canLaunch)
+                    toast(
+                        when {
+                            canLaunch -> "已切换音乐来源：${source.label}"
+                            source.packages.isNotEmpty() -> "已切换来源：${source.label}（未安装）"
+                            else -> "已切换来源：${source.label}"
+                        },
+                    )
+                    closeOverlay(immediate = true)
+                    invalidateMedia()
+                    refreshAll()
+                },
+                onClose = { closeOverlay() },
+            ),
+        )
     }
 
     private fun openDrawer() {
@@ -698,6 +876,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
             },
             onPickImage = { night -> (context as? MainActivity)?.startWallpaperImport(night) },
             onPickVideo = { night -> (context as? MainActivity)?.startVideoWallpaperImport(night) },
+            onPickGif = { night -> (context as? MainActivity)?.startGifWallpaperImport(night) },
+            onPickSplitApp = { openSplitAppPicker(fromSettings = true) },
+            onSplitAppChanged = { refreshSplitTarget(restart = true) },
+            onReloadSplit = { reloadSplitApp() },
             onReprobe = { refreshPlatform() },
             onClose = { closeOverlay() },
             onCardLayoutChanged = {
@@ -746,110 +928,94 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }.start()
     }
 
-    fun onVideoWallpaperPicked(uri: Uri?, night: Boolean) {
-        if (uri == null) {
-            toast("已取消导入视频壁纸")
-            return
-        }
-        toast("正在导入视频壁纸…")
-        Thread {
-            val app = context.applicationContext
-            val temp = copyUriToCache(uri)
-            val verdict = temp?.let { VideoProbe.validate(it) }
-            val ok = if (verdict is VideoSpec.Verdict.Reject || temp == null) false else {
-                VideoWallpaper.importFromFile(app, temp, night)
-            }
-            temp?.let { runCatching { it.delete() } }
-            handler.post {
-                if (ok && verdict !is VideoSpec.Verdict.Reject) {
-                    prefs.videoWallpaperEnabled = true
-                    prefs.videoWallpaper = true
-                    prefs.wallpaperCustom = false
-                    videoFailedFor = null
-                    applyWallpaper()
-                    toast(
-                        when {
-                            night -> "夜间视频已导入"
-                            verdict is VideoSpec.Verdict.Warn -> verdict.reason
-                            else -> "视频壁纸已启用"
-                        },
-                    )
-                } else {
-                    toast((verdict as? VideoSpec.Verdict.Reject)?.reason ?: "视频壁纸导入失败")
-                }
-            }
-        }.start()
-    }
-
-    private fun copyUriToCache(uri: Uri): File? = runCatching {
-        val dir = File(context.cacheDir, "wallpaper_import").apply { mkdirs() }
-        val out = File(dir, "import_${System.currentTimeMillis()}.tmp")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            out.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        out
-    }.getOrNull()
-
-    fun openLibraryPicker(video: Boolean, night: Boolean) {
-        showOverlay(
-            LibraryPickerPage(
-                context = context,
-                video = video,
-                onPick = { path ->
-                    closeOverlay(immediate = true)
-                    importFromLibrary(File(path), video, night)
-                },
-                onClose = { closeOverlay() },
-            ),
-        )
-    }
-
-    /** 静态壁纸导入：直接打开应用内文件选择器（参考嘟嘟桌面：先看规格，再按目录选图看缩略图/大小）。 */
-    fun openWallpaperFilePicker(night: Boolean) {
+    /** 壁纸导入：静态图片 / 视频 / GIF 动图共用应用内选择器（先看规格，再按目录浏览缩略图/大小）。 */
+    fun openWallpaperFilePicker(kind: WallpaperPickerPage.Kind, night: Boolean) {
         closeOverlay(immediate = true)
         showOverlay(
             WallpaperPickerPage(
                 context = context,
                 onPick = { path ->
                     closeOverlay(immediate = true)
-                    importFromLibrary(File(path), video = false, night = night)
+                    importFromLibrary(File(path), kind, night)
                     openSettings(initialKey = "wallpaper")
                 },
                 onClose = {
                     closeOverlay(immediate = true)
                     openSettings(initialKey = "wallpaper")
                 },
+                kind = kind,
             ),
         )
     }
 
-    private fun importFromLibrary(file: File, video: Boolean, night: Boolean) {
-        toast(if (video) "正在导入视频壁纸…" else "正在导入静态壁纸…")
+    private fun importFromLibrary(file: File, kind: WallpaperPickerPage.Kind, night: Boolean) {
+        if (kind == WallpaperPickerPage.Kind.GIF && file.length() > GifWallpaper.MAX_BYTES) {
+            toast("动图超过 5MB")
+            return
+        }
+        if (kind == WallpaperPickerPage.Kind.VIDEO && file.length() >= VideoSpec.MAX_BYTES) {
+            toast("视频文件超过 500MB")
+            return
+        }
+        toast(
+            when (kind) {
+                WallpaperPickerPage.Kind.IMAGE -> "正在导入静态壁纸…"
+                WallpaperPickerPage.Kind.VIDEO -> "正在导入视频壁纸…"
+                WallpaperPickerPage.Kind.GIF -> "正在导入动图壁纸…"
+            },
+        )
         Thread {
             val app = context.applicationContext
-            val ok = if (video) {
-                val verdict = VideoProbe.validate(file)
-                if (verdict is VideoSpec.Verdict.Reject) false else VideoWallpaper.importFromFile(app, file, night)
-            } else {
-                CustomWallpaper.importFromFile(app, file, night)
+            val verdict = if (kind == WallpaperPickerPage.Kind.VIDEO) VideoProbe.validate(file) else null
+            val ok = when (kind) {
+                WallpaperPickerPage.Kind.IMAGE -> CustomWallpaper.importFromFile(app, file, night)
+                WallpaperPickerPage.Kind.VIDEO ->
+                    verdict !is VideoSpec.Verdict.Reject && VideoWallpaper.importFromFile(app, file, night)
+                WallpaperPickerPage.Kind.GIF -> GifWallpaper.importFromFile(app, file, night)
             }
             handler.post {
                 if (ok) {
-                    if (video) {
-                        prefs.videoWallpaperEnabled = true
-                        prefs.videoWallpaper = true
-                        prefs.wallpaperCustom = false
-                        videoFailedFor = null
-                    } else {
-                        prefs.wallpaperDefaultDayNight = false
-                        prefs.wallpaperCustom = true
-                        prefs.videoWallpaperEnabled = false
-                        prefs.videoWallpaper = false
+                    when (kind) {
+                        WallpaperPickerPage.Kind.IMAGE -> {
+                            prefs.wallpaperDefaultDayNight = false
+                            prefs.wallpaperCustom = true
+                            prefs.videoWallpaperEnabled = false
+                            prefs.videoWallpaper = false
+                            prefs.gifWallpaperEnabled = false
+                            prefs.gifWallpaper = false
+                        }
+                        WallpaperPickerPage.Kind.VIDEO -> {
+                            prefs.videoWallpaperEnabled = true
+                            prefs.videoWallpaper = true
+                            prefs.wallpaperCustom = false
+                            prefs.gifWallpaperEnabled = false
+                            prefs.gifWallpaper = false
+                            videoFailedFor = null
+                        }
+                        WallpaperPickerPage.Kind.GIF -> {
+                            prefs.gifWallpaperEnabled = true
+                            prefs.gifWallpaper = true
+                            prefs.wallpaperCustom = false
+                            prefs.videoWallpaperEnabled = false
+                            prefs.videoWallpaper = false
+                        }
                     }
                     applyWallpaper()
-                    toast(if (video) "视频壁纸已导入" else "静态壁纸已导入")
+                    toast(
+                        when (kind) {
+                            WallpaperPickerPage.Kind.IMAGE -> "静态壁纸已导入"
+                            WallpaperPickerPage.Kind.VIDEO -> if (verdict is VideoSpec.Verdict.Warn) verdict.reason else "视频壁纸已导入"
+                            WallpaperPickerPage.Kind.GIF -> "动图壁纸已导入"
+                        },
+                    )
                 } else {
-                    toast(if (video) "视频壁纸导入失败" else "导入失败：${CustomWallpaper.lastError ?: "这张图片解不出来"}")
+                    toast(
+                        when (kind) {
+                            WallpaperPickerPage.Kind.IMAGE -> "导入失败：${CustomWallpaper.lastError ?: "这张图片解不出来"}"
+                            WallpaperPickerPage.Kind.VIDEO -> (verdict as? VideoSpec.Verdict.Reject)?.reason ?: "视频壁纸导入失败"
+                            WallpaperPickerPage.Kind.GIF -> "动图导入失败：${GifWallpaper.lastError ?: "无法解码"}"
+                        },
+                    )
                 }
             }
         }.start()
@@ -887,19 +1053,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** 媒体卡空态 / 点击卡片：拉起真实播放器。 */
     private fun openPlayer() {
         if (!mediaBridge.openPlayer(context)) toast("没有可用的播放器应用")
-    }
-
-    /** 导航页空态：拉起高德车机版（真车诊断包优先，其次模拟器/其它车型包）。 */
-    private fun openMap() {
-        val pm = context.packageManager
-        val intent = listOf("com.autonavi.amapautp.yh", "com.autonavi.amapauto")
-            .firstNotNullOfOrNull { pkg -> runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() }
-        if (intent == null) {
-            toast("未安装高德地图车机版")
-            return
-        }
-        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { toast("无法打开高德地图") }
     }
 
     /** 顶栏驾驶模式胶囊：经济 → 舒适 → 运动 循环，并真实下发到车控通道。 */

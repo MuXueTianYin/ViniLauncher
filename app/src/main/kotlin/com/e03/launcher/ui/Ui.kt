@@ -181,6 +181,7 @@ object Icons {
         BACK, HOME, GRID, RECENTS, FAN, POWER, DEFROST, GEAR, PLAY, PAUSE, PREV, NEXT,
         PLUS, MINUS, CLOSE, MUSIC, TURN_RIGHT, CHECK, NAV, PIN, SUN, WIFI, BATTERY,
         HEART, SEAT_HEAT, SEAT_VENT, SWIRL, SPLIT, SEARCH,
+        KEY, TIMER, IMAGE, LYRICS, DOCK, LAYERS, CLOUD, UPDATE, LIGHT, CAMERA, CAR, WRENCH, ACTIVITY, FILE, INFO,
     }
 
     fun draw(c: Canvas, kind: Kind, cx: Float, cy: Float, size: Float, color: Int, filled: Boolean = false) {
@@ -417,6 +418,127 @@ object Icons {
                     p.close()
                 }
                 if (filled) Ui.fillPath(c, color) { heart(it) } else Ui.strokePath(c, color, w * 0.85f) { heart(it) }
+            }
+            Kind.KEY -> {
+                Ui.ring(c, cx - h * 0.3f, cy, h * 0.42f, color, w * 0.85f)
+                Ui.line(c, cx + h * 0.12f, cy, cx + h * 0.9f, cy, color, w)
+                Ui.line(c, cx + h * 0.55f, cy, cx + h * 0.55f, cy + h * 0.36f, color, w)
+                Ui.line(c, cx + h * 0.82f, cy, cx + h * 0.82f, cy + h * 0.32f, color, w)
+            }
+            Kind.TIMER -> {
+                Ui.ring(c, cx, cy + h * 0.1f, h * 0.66f, color, w * 0.85f)
+                Ui.line(c, cx, cy + h * 0.1f, cx, cy - h * 0.32f, color, w * 0.85f)
+                Ui.line(c, cx, cy + h * 0.1f, cx + h * 0.32f, cy + h * 0.28f, color, w * 0.85f)
+                Ui.line(c, cx - h * 0.22f, cy - h * 0.78f, cx + h * 0.22f, cy - h * 0.78f, color, w * 0.85f)
+            }
+            Kind.IMAGE -> {
+                Ui.strokeRound(c, Ui.rect(cx - h * 0.85f, cy - h * 0.68f, cx + h * 0.85f, cy + h * 0.68f), h * 0.24f, color, w * 0.85f)
+                Ui.circle(c, cx + h * 0.34f, cy - h * 0.26f, h * 0.14f, color)
+                Ui.strokePath(c, color, w * 0.8f) { p ->
+                    p.moveTo(cx - h * 0.65f, cy + h * 0.46f)
+                    p.lineTo(cx - h * 0.14f, cy - h * 0.06f)
+                    p.lineTo(cx + h * 0.18f, cy + h * 0.26f)
+                    p.lineTo(cx + h * 0.42f, cy + h * 0.08f)
+                    p.lineTo(cx + h * 0.7f, cy + h * 0.44f)
+                }
+            }
+            Kind.LYRICS -> {
+                for (i in -1..1) {
+                    val y = cy + i * h * 0.46f
+                    Ui.line(c, cx - h * 0.72f, y, cx + h * (if (i == 0) 0.72f else 0.36f), y, color, w * 0.85f)
+                }
+            }
+            Kind.DOCK -> {
+                Ui.strokeRound(c, Ui.rect(cx - h * 0.85f, cy - h * 0.68f, cx + h * 0.85f, cy + h * 0.68f), h * 0.26f, color, w * 0.85f)
+                Ui.fillRound(c, Ui.rect(cx - h * 0.62f, cy + h * 0.18f, cx + h * 0.62f, cy + h * 0.5f), h * 0.12f, color)
+            }
+            Kind.LAYERS -> {
+                Ui.strokePath(c, color, w * 0.8f) { p ->
+                    p.moveTo(cx, cy - h * 0.72f)
+                    p.lineTo(cx + h * 0.8f, cy - h * 0.26f)
+                    p.lineTo(cx, cy + h * 0.22f)
+                    p.lineTo(cx - h * 0.8f, cy - h * 0.26f)
+                    p.close()
+                }
+                Ui.strokePath(c, color, w * 0.8f) { p ->
+                    p.moveTo(cx - h * 0.8f, cy + h * 0.08f)
+                    p.lineTo(cx, cy + h * 0.56f)
+                    p.lineTo(cx + h * 0.8f, cy + h * 0.08f)
+                }
+            }
+            Kind.CLOUD -> {
+                Ui.strokePath(c, color, w * 0.9f) { p ->
+                    p.moveTo(cx - h * 0.55f, cy + h * 0.42f)
+                    p.cubicTo(cx - h * 1.02f, cy + h * 0.42f, cx - h * 1.0f, cy - h * 0.28f, cx - h * 0.45f, cy - h * 0.24f)
+                    p.cubicTo(cx - h * 0.35f, cy - h * 0.86f, cx + h * 0.5f, cy - h * 0.82f, cx + h * 0.5f, cy - h * 0.18f)
+                    p.cubicTo(cx + h * 0.98f, cy - h * 0.18f, cx + h * 1.0f, cy + h * 0.42f, cx + h * 0.55f, cy + h * 0.42f)
+                    p.close()
+                }
+            }
+            Kind.UPDATE -> {
+                Ui.arc(c, cx, cy, h * 0.68f, -230f, 280f, color, w * 0.9f)
+                Ui.strokePath(c, color, w * 0.9f) { p ->
+                    p.moveTo(cx + h * 0.2f, cy - h * 0.82f)
+                    p.lineTo(cx + h * 0.55f, cy - h * 0.52f)
+                    p.lineTo(cx + h * 0.16f, cy - h * 0.3f)
+                }
+            }
+            Kind.LIGHT -> {
+                Ui.ring(c, cx, cy - h * 0.16f, h * 0.48f, color, w * 0.9f)
+                Ui.line(c, cx - h * 0.24f, cy + h * 0.58f, cx + h * 0.24f, cy + h * 0.58f, color, w * 0.9f)
+                Ui.line(c, cx - h * 0.16f, cy + h * 0.84f, cx + h * 0.16f, cy + h * 0.84f, color, w * 0.9f)
+                Ui.line(c, cx - h * 0.16f, cy + h * 0.36f, cx + h * 0.16f, cy + h * 0.36f, color, w * 0.75f)
+            }
+            Kind.CAMERA -> {
+                Ui.strokeRound(c, Ui.rect(cx - h * 0.85f, cy - h * 0.56f, cx + h * 0.85f, cy + h * 0.62f), h * 0.24f, color, w * 0.85f)
+                Ui.ring(c, cx, cy + h * 0.04f, h * 0.32f, color, w * 0.85f)
+                Ui.fillRound(c, Ui.rect(cx - h * 0.32f, cy - h * 0.8f, cx + h * 0.24f, cy - h * 0.56f), h * 0.1f, color)
+            }
+            Kind.CAR -> {
+                Ui.strokePath(c, color, w * 0.85f) { p ->
+                    p.moveTo(cx - h * 0.78f, cy + h * 0.4f)
+                    p.lineTo(cx - h * 0.6f, cy - h * 0.22f)
+                    p.quadTo(cx - h * 0.52f, cy - h * 0.46f, cx - h * 0.24f, cy - h * 0.46f)
+                    p.lineTo(cx + h * 0.24f, cy - h * 0.46f)
+                    p.quadTo(cx + h * 0.52f, cy - h * 0.46f, cx + h * 0.6f, cy - h * 0.22f)
+                    p.lineTo(cx + h * 0.78f, cy + h * 0.4f)
+                    p.close()
+                }
+                Ui.circle(c, cx - h * 0.44f, cy + h * 0.54f, h * 0.16f, color)
+                Ui.circle(c, cx + h * 0.44f, cy + h * 0.54f, h * 0.16f, color)
+            }
+            Kind.WRENCH -> {
+                Ui.strokePath(c, color, w * 1.1f) { p ->
+                    p.moveTo(cx - h * 0.68f, cy + h * 0.68f)
+                    p.lineTo(cx + h * 0.24f, cy - h * 0.24f)
+                }
+                Ui.ring(c, cx + h * 0.46f, cy - h * 0.46f, h * 0.32f, color, w * 0.9f)
+            }
+            Kind.ACTIVITY -> Ui.strokePath(c, color, w * 0.9f) { p ->
+                p.moveTo(cx - h * 0.9f, cy + h * 0.06f)
+                p.lineTo(cx - h * 0.4f, cy + h * 0.06f)
+                p.lineTo(cx - h * 0.16f, cy - h * 0.58f)
+                p.lineTo(cx + h * 0.18f, cy + h * 0.58f)
+                p.lineTo(cx + h * 0.42f, cy - h * 0.1f)
+                p.lineTo(cx + h * 0.9f, cy - h * 0.1f)
+            }
+            Kind.FILE -> {
+                Ui.strokePath(c, color, w * 0.85f) { p ->
+                    p.moveTo(cx - h * 0.62f, cy - h * 0.82f)
+                    p.lineTo(cx + h * 0.16f, cy - h * 0.82f)
+                    p.lineTo(cx + h * 0.66f, cy - h * 0.32f)
+                    p.lineTo(cx + h * 0.66f, cy + h * 0.82f)
+                    p.lineTo(cx - h * 0.62f, cy + h * 0.82f)
+                    p.close()
+                    p.moveTo(cx + h * 0.16f, cy - h * 0.82f)
+                    p.lineTo(cx + h * 0.16f, cy - h * 0.32f)
+                    p.lineTo(cx + h * 0.66f, cy - h * 0.32f)
+                }
+            }
+            Kind.INFO -> {
+                Ui.ring(c, cx, cy, h * 0.78f, color, w * 0.9f)
+                Ui.circle(c, cx, cy - h * 0.34f, h * 0.12f, color)
+                Ui.line(c, cx, cy - h * 0.06f, cx, cy + h * 0.44f, color, w * 0.9f)
             }
             Kind.SEAT_HEAT, Kind.SEAT_VENT -> {
                 val vent = kind == Kind.SEAT_VENT

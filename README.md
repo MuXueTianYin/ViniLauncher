@@ -1,14 +1,14 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.9.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.10.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），同时兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 工程：`D:\code\project\android\ViniLauncher`（独立工程）
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.9.0`（`versionCode 9`）
+- 版本：`0.10.0`（`versionCode 10`）
 - 更新：2026-12-16
 - 构建：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 
-v0.9.0 主题：**首启高德不再被 MuMu 标签页抢走窗口 + Dock mac 风格重排 + 横滑切壁纸 + 嘟嘟风格静态壁纸导入 + 设置中心补齐与字号放大 + iOS 风格全部应用**。根因确认：MuMu `RecentTaskMonitor` 把虚拟屏上的新高德任务通过 `VAddressShellNotifier#notifyOpenTab` 以 `newTask=true` 交给宿主标签页管理器，宿主新开「高德地图」标签并把窗口切成竖屏/旋转 90°；`MapEmbed.launch` 改用 `applicationContext.startActivity` 启动（无来源 Activity，不触发新任务通知），首次进入分屏页高德正常、MuMu 不再出现高德标签。Dock 按 macOS 风格改为悬浮圆角底板并把「分屏」胶囊移到最左前；取消横滑进分屏页，仅首页横滑切换 9 张预设风景并持久化；静态壁纸导入改为嘟嘟桌面风格（规格提示 ≤5000×4000、应用内目录浏览 + 缩略图/文件大小 + 超限拒绝提示），移除壁纸页在线壁纸区域，动态视频壁纸保持不变；设置中心整体放大字号，补齐自动任务、桌面卡片、弹窗与浮层、氛围灯、启停控制（保留双画中画 / 云端应用 / 在线更新占位）；全部应用抽屉改为 iOS App Library 风格（磨砂面板 + 放大 squircle 图标 + 隐藏包名 + 搜索栏）。
+v0.10.0 主题：**视频/GIF 壁纸应用内导入（嘟嘟规格）+ 分屏应用可选任意应用与防黑屏回退 + 设置中心 iOS/macOS 分组卡片重构 + 音乐卡来源行直接切换播放器**。视频壁纸与新增的 GIF 动图壁纸（≤5MB）共用 `WallpaperPickerPage`（规格提示 → 应用内目录浏览 → 缩略图/大小/拒绝原因），视频上限对齐嘟嘟（≤2560×1440@60 帧、MP4、<500MB）；第二页分屏卡改为可配置应用（默认自动优先高德），设置「分屏与画中画」可从已安装应用中选择或直接点分屏占位上的「选择分屏应用」，加载失败/应用拒绝多屏/6 秒无画面自动回退占位并支持重试，另提供「打开系统画中画设置」入口；设置中心全部页面改为 iOS/macOS 风格（玻璃侧栏 + 彩色图标 + 圆角分组卡片 + iOS 拨动开关），并新增壁纸 GIF 分区与分屏页；首页与分屏页音乐卡左上角「来源 ⌄」点击即弹出 9 个音乐来源/播放器选择器，选中即切换并拉起已安装播放器。
 
 ---
 
@@ -16,17 +16,16 @@ v0.9.0 主题：**首启高德不再被 MuMu 标签页抢走窗口 + Dock mac �
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | 42 条全部通过（`DeskStateTest` 17 + `PlatformRulesTest` 11 + `Camera360PolicyTest` 4 + `RecentTasksTest` 3 + `LyricsTest` 2 + `SystemPolicyTest` 2 + `MediaSourcesTest` 1 + `ScheduledTasksTest` 2） |
+| JVM 单测 | 47 条全部通过（`DeskStateTest` 17 + `PlatformRulesTest` 11 + `Camera360PolicyTest` 4 + `RecentTasksTest` 3 + `LyricsTest` 2 + `SystemPolicyTest` 2 + `MediaSourcesTest` 1 + `ScheduledTasksTest` 2 + `WallpaperAndSplitTest` 5） |
 | 三变体构建 | `debug` / `release` / `system` 全部 BUILD SUCCESSFUL |
-| 包元数据校验 | 三者 `com.e03.launcher`、versionCode 9、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`；`release`/`system` 使用 AOSP testkey 平台证书，`system` 另带 `sharedUserId="android.uid.system"`；`debug` 为 Android Debug 证书 |
-| v0.9.0 实测（Android 9 / 10 / 12） | 首次进入第二页启动内嵌高德：`MapEmbed.launch` 改 `applicationContext.startActivity`，日志无高德 `notifyOpenTab`，MuMu 不再出现/切换「高德地图」标签，窗口保持 E03 桌面标签与正常比例（`03`、`03b`）；首页横滑 `横滑切换壁纸 to=1/2` 且不跳分屏页，第二页横滑不切壁纸（`02`）；Dock mac 风格悬浮圆角底板 + 左侧最前「分屏」胶囊（`01`）；嘟嘟风格静态壁纸选择器：规格提示、目录浏览（列表先出、缩略图懒加载）、`oversize_test.jpg 6000×4200` 被拒绝（`尺寸超限`）、`test_wall.png 1920×1080` 导入成功并回到壁纸页显示已导入（`06`–`09`）；壁纸页已移除在线壁纸（`05`）；设置字号放大（`04`）并补齐自动任务/桌面卡片/弹窗与浮层/氛围灯/启停控制（`11`–`15`），浮层透明度拖到 51% 实时生效（`13`）；全部应用 iOS 风格 13 个应用 3 行完整显示且隐藏包名（`10`）；两台 AVD 回归无崩溃（`16`、`17`） |
-| Android 10（API 29，`e03_api29` AVD，`emulator-5554`，1920×1080） | `system` 包 0.9.0-system（uid 1000）：安装启动首页 Dock 新布局正常，`logcat -b crash` 无本应用记录 |
-| Android 9（API 28，`e03_api28` AVD，`emulator-5580`，1920×1080） | `system` 包 0.9.0-system（uid 1000）：安装启动首页正常，`logcat -b crash` 无本应用记录 |
-| 模拟器（Android 12 / API 32，x86_64，1600×900 @240dpi） | `emulator-5560` 运行 `system` 包 0.9.0-system（uid 1000），完成 v0.9.0 全流程实测并截图留证 |
-| 默认桌面 | v0.7.0 起**启动强制接管**：`emulator-5560` 与两台 AVD 上均为 `com.e03.launcher/.MainActivity`（`isDefault=true`）；设置中心「默认设置」提供开关（`force_default_home`，默认 true）可关闭，原桌面恢复命令见 `docs/验收对照.md` §6 |
+| 包元数据校验 | 三者 `com.e03.launcher`、versionCode 10、minSdk 28、targetSdk 29、compileSdk 29、label `E03桌面`；`release`/`system` 使用 AOSP testkey 平台证书，`system` 另带 `sharedUserId="android.uid.system"`；`debug` 为 Android Debug 证书 |
+| v0.10.0 实测（MuMu Android 12 system 包） | 视频壁纸/GIF 动图壁纸共用应用内选择器：规格提示（视频 ≤2560×1440@60 帧/MP4/<500MB；GIF ≤5MB）→ Download 目录缩略图 → `test_anim.gif`（52.9KB）导入成功并启用、`big_anim.gif`（5.1MB）被拒；设置中心全部页面 iOS/macOS 分组卡片风格无溢出；分屏设置可选任意应用（高德/图库实测内嵌出画面、可交互），未启用/失败显示占位与重试，`PICTURE_IN_PICTURE_SETTINGS` 系统页可打开；首页/分屏音乐卡来源行弹出 9 来源选择器，选网易云音乐即切换并拉起；证据见 `docs/evidence/v0.10.0/` |
+| Android 9 / 10 兼容 | `minSdk 28` / `targetSdk 29`，仅使用 API 28+ 公开/反射能力（`ImageDecoder/AnimatedImageDrawable` 为 API 28 新增，`PICTURE_IN_PICTURE_SETTINGS` action 为 API 26+）；v0.9.0 在 Android 9/10 AVD 回归通过，v0.10.0 未引入更高 API |
+| 模拟器（Android 12 / API 32，x86_64，1600×900 @240dpi） | `emulator-5562` 运行 `system` 包 0.10.0-system（uid 1000），完成 v0.10.0 全流程实测并截图留证 |
+| 默认桌面 | v0.7.0 起**启动强制接管**：运行环境为 `com.e03.launcher/.MainActivity`（`isDefault=true`）；设置中心「默认设置」提供开关（`force_default_home`，默认 true）可关闭，原桌面恢复命令见 `docs/验收对照.md` §6 |
 | 图一还原 | 全部 UI 为纯 Kotlin Canvas 原创绘制，未复制 cardesk / uni-launcher 源码或资源 |
 
-证据文件清单与步骤见 [docs/验收对照.md](docs/验收对照.md)，截图与校验记录见 `docs/evidence/v0.9.0/`（v0.8.0 及更早证据归档在同名目录）。
+证据文件清单与步骤见 [docs/验收对照.md](docs/验收对照.md)，截图与校验记录见 `docs/evidence/v0.10.0/`（v0.9.0 及更早证据归档在同名目录）。
 
 ---
 
@@ -35,18 +34,18 @@ v0.9.0 主题：**首启高德不再被 MuMu 标签页抢走窗口 + Dock mac �
 | 模块 | 说明 |
 |------|------|
 | 顶栏 `ShellStatusBar` | 齿轮玻璃圆（设置）、驾驶模式胶囊、右侧自右向左：`时间` · `电量% + 电池` · `WiFi` · `气温° + 太阳` · `城市` · `定位`；下方 `PageDotsView` 两页胶囊（激活青色长条，可点击切页） |
-| 场景页（页 0） | 居中日期/大时钟/三行真实歌词（上一句/当前句/下一句，当前句按行时间高亮；无会话时不画模拟歌词）、右上天气；底部五卡：**快捷应用（4 格真实图标，右上「编辑/完成」：点格子选应用/清空、拖动交换，持久化 `scene_quick_apps`）** · 音乐（来源/封面/歌名/心形/播放，空态可点击打开）· 快捷车控 · 胎压（TPMS 或「—」）· 续航（AdaptAPI 或「—」） |
-| 导航页（页 1） | 左地图大卡（已装高德且 `system` 包时用自建 `VirtualDisplay + TextureView` **内嵌真实高德车机版画面**，按物理像素 1:1 建屏、可触摸、翻页往返保留、任务被关闭/清空后自动重新拉起；无高德或普通包时回退「未在导航」+「打开高德地图」按钮 + 静态底图）、右媒体大卡（来源/封面/歌名/三行歌词/**可拖动进度条 seek**/上一首·播放·下一首，空态可点开播放器）；**中间可拖动分隔条（默认地图 74%，比例持久化 `nav_split_ratio`）**，外边距 20 / 卡间 12，音乐卡按宽度响应式缩排 |
+| 场景页（页 0） | 居中日期/大时钟/三行真实歌词（上一句/当前句/下一句，当前句按行时间高亮；无会话时不画模拟歌词）、右上天气；底部五卡：**快捷应用（4 格真实图标，右上「编辑/完成」：点格子选应用/清空、拖动交换，持久化 `scene_quick_apps`）** · 音乐（**v0.10.0 左上角「来源 ⌄」可点击直接切换音乐来源/播放器**、封面/歌名/心形/播放，空态可点击打开）· 快捷车控 · 胎压（TPMS 或「—」）· 续航（AdaptAPI 或「—」） |
+| 导航页（页 1） | 左分屏大卡（**v0.10.0 内嵌任意已选应用**，默认自动优先高德；`settings → 分屏与画中画` 或点占位「选择分屏应用」均可选择；自建 `VirtualDisplay + TextureView` 1:1 建屏可触摸，首帧后显示；未启用/加载中/失败/6 秒无画面回退占位与原因提示，支持重试与直接换应用，不再黑屏）、右媒体大卡（**v0.10.0 来源行可直接点击切换来源**/封面/歌名/三行歌词/**可拖动进度条 seek**/上一首·播放·下一首，空态可点开播放器）；**中间可拖动分隔条（默认地图 74%，比例持久化 `nav_split_ratio`）**，外边距 20 / 卡间 12，音乐卡按宽度响应式缩排 |
 | 底部 Dock（96 高通栏） | **v0.9.0 按 macOS Dock 风格重排**：悬浮圆角玻璃底板（32..1888 × 10..86）、居中分组与分隔线；**分屏胶囊移到最左侧最前**（图标+文字，第二页高亮）→ 返回 · 主页 · 应用（全部应用抽屉）· 后台管理（叠放任务卡）· 360 · 迷你媒体（真实封面/曲名/歌手/进度/上一首·播放·下一首）· 电源 · 主驾温度组 · 风量 · 副驾温度组 · 前除霜 |
 | 最近任务（后台管理） | 真实任务列表、真实应用图标与名称、**真实任务快照缩略图**（API 28 `IActivityManager` / API 29+ `IActivityTaskManager`）、运行内存条、点击切回前台、单条关闭、锁定/清空（`IActivityManager.removeTask` 真实移除并回显「已关闭 / 已清理 N 个」）、空态/无权限/不支持降级；支持 Home 双击打开/自测 |
 | 应用管理 | 真实已安装应用列表（**v0.9.0 iOS App Library 风格**：磨砂面板 + 放大 squircle 图标 + 仅显示应用名隐藏包名 + 搜索栏 + 6 列纵向滚动 + 惯性 + 滚动条）、名称或包名搜索、点击启动；同一抽屉复用作快捷应用选择器（标题提示、可清空当前格） |
-| 真实媒体 | `MediaSession` + 网易云定向按键 + QQ 车机版广播/URI；场景/导航/Dock 同步真实数据与封面；**无会话时显示「暂无播放 / 未连接播放器」并点击打开播放器（优先正在播放 → 上次播放 `last_media_pkg` → 当前会话 → 媒体源列表）**；**启动后自动拉起并播放默认播放器**（默认源未指定时用上次真实播放的播放器）；9 个固定媒体源、默认源下拉、歌词时间轴；进度条支持点按/拖动 seek；普通包缺 `MEDIA_CONTENT_CONTROL` 时启动一次性引导通知使用权 |
+| 真实媒体 | `MediaSession` + 网易云定向按键 + QQ 车机版广播/URI；场景/导航/Dock 同步真实数据与封面；**无会话时显示「暂无播放 / 未连接播放器」并点击打开播放器（优先正在播放 → 上次播放 `last_media_pkg` → 当前会话 → 媒体源列表）**；**启动后自动拉起并播放默认播放器**（默认源未指定时用上次真实播放的播放器）；9 个固定媒体源、默认源下拉、**v0.10.0 桌面音乐卡来源行直接弹出选择器切换（已安装即拉起）**、歌词时间轴；进度条支持点按/拖动 seek；普通包缺 `MEDIA_CONTENT_CONTROL` 时启动一次性引导通知使用权 |
 | 默认桌面与状态栏 | 启动自动强制设为默认 HOME（`HomeGuard`：`IPackageManager.setHomeActivity` 两级反射 + `replacePreferredActivity` 兜底，设置页可关 `force_default_home`）；默认强制隐藏状态栏（`policy_control immersive.status=*` + `StatusBarManager.disable(0xC)`，`hide_status` 默认 true） |
 | 实时数据 | 高德车机标准广播、定位+网络天气、ECARX AdaptAPI 空调/360/驾驶模式写入与传感器读取、TPMS 四轮胎压；**未连接实车时数值显示「—」并标注来源，不伪造数据** |
 | 后台与自启 | 前台服务保活 + 可开关的桌面开机启动 + 语音键/方控增强 + Home 双击最近任务 + 方控仪表桥（探测/状态） |
 | 空调页 | 主/副驾温环（16.0–31.0）、风量 7 档 + 最大风量、A/C/AUTO/内循环/SYNC/前后除霜、座椅、7 种吹风模式；写入按 cardesk 口径修正风量/循环/SYNC/BLOWING |
-| 设置中心 | 双栏 Canvas 设置（v0.9.0 整体放大字号）：启动与开机、按键增强、方控仪表、**自动任务（示例/新建/开关/删除 + AlarmManager 开机任务 + 进桌面延迟任务）**、媒体源、日夜模式、**壁纸**、**桌面卡片（透明度/圆角滑杆 + 颜色胶囊 + 5 卡尺寸/显示 + 恢复默认）**、歌词、双画中画（占位）、Dock 与导航栏、**弹窗与浮层（空调/抽屉/最近任务/设置四档透明度 + 恢复默认）**、**局域网传输（真 HTTP 文件服务）**、云端应用（占位）、在线更新（占位）、**氛围灯（偏好保存 + 颜色预览，实车通道未接入如实提示）**、360 环影、**启停控制（ISS AdaptAPI 0x20020100 读写，未连接如实提示）**、**车辆信息**、**自动热点**、**ADB 调试**、**原厂设置**、**默认设置**、**系统诊断**、**重启车机**、**诊断日志**、关于 |
-| 壁纸 | 9 张预设风景（随日夜换色调）、默认日夜壁纸、自定义静态日/夜图（**v0.9.0 参考嘟嘟桌面：规格提示 ≤5000×4000 + 应用内目录浏览 + 缩略图懒加载/文件大小 + 超限拒绝与原因**）、视频壁纸日/夜（保持不变）、预设轮播（15 秒 / 30 秒 / 1 分钟 / 5 分钟）；**已移除在线壁纸区域**；首页横滑切换 9 张预设并持久化 |
+| 设置中心 | 双栏 Canvas 设置（**v0.10.0 iOS/macOS 风格重构：玻璃侧栏 + 分组标题 + 27 项彩色圆角图标 + 选中强调条；右侧圆角 26 分组卡片 + 内嵌分隔线 + 白色滑块 iOS 开关 + 分段胶囊**）：启动与开机、按键增强、方控仪表、**自动任务（示例/新建/开关/删除 + AlarmManager 开机任务 + 进桌面延迟任务）**、媒体源、日夜模式、**壁纸**、**桌面卡片（透明度/圆角滑杆 + 颜色胶囊 + 5 卡尺寸/显示 + 恢复默认）**、歌词、**分屏与画中画（v0.10.0 实页：选择任意已安装应用/恢复自动高德/关闭分屏/重新加载/打开系统画中画设置）**、Dock 与导航栏、**弹窗与浮层（空调/抽屉/最近任务/设置四档透明度 + 恢复默认）**、**局域网传输（真 HTTP 文件服务）**、云端应用（占位）、在线更新（占位）、**氛围灯（偏好保存 + 颜色预览，实车通道未接入如实提示）**、360 环影、**启停控制（ISS AdaptAPI 0x20020100 读写，未连接如实提示）**、**车辆信息**、**自动热点**、**ADB 调试**、**原厂设置**、**默认设置**、**系统诊断**、**重启车机**、**诊断日志**、关于 |
+| 壁纸 | 9 张预设风景（随日夜换色调）、默认日夜壁纸、自定义静态日/夜图（**v0.9.0 参考嘟嘟桌面：规格提示 ≤5000×4000 + 应用内目录浏览 + 缩略图懒加载/文件大小 + 超限拒绝与原因**）、视频壁纸日/夜（**v0.10.0 改为应用内选择器，嘟嘟规格 ≤2560×1440@60 帧/MP4/<500MB，目录内 `.mp4` 抽帧缩略图**）、**GIF 动图壁纸日/夜（v0.10.0 新增，≤5MB、GIF 格式，`AnimatedImageDrawable` 循环播放）**、预设轮播（15 秒 / 30 秒 / 1 分钟 / 5 分钟）；**已移除在线壁纸区域**；首页横滑切换 9 张预设并持久化；类型优先级 GIF > 视频 > 自定义静态 > 预设，互斥启用 |
 
 通用交互：**首页左右滑切换预设壁纸（v0.9.0，取消横滑进分屏页；y∈[84,984] 设计带内，避开快捷卡编辑区；第二页不响应横滑）**、分屏页走 Dock 左侧分屏胶囊 / 顶部两页胶囊 / Dock 迷你媒体，胶囊点击切页、浮层打开时禁用横滑、返回键「先关浮层→再回场景页→场景页不退出」、HOME 键「关浮层并回场景页」、1 秒 ticker 推进媒体进度与时钟。
 
@@ -59,7 +58,7 @@ v0.9.0 主题：**首启高德不再被 MuMu 标签页抢走窗口 + Dock mac �
 前置：JDK 17、Android SDK（`platforms/android-29` 等）。`local.properties` 中的 `sdk.dir` 不进仓库，换机后请新建。
 
 ```bash
-# 单测（纯 JVM，42 条）
+# 单测（纯 JVM，47 条）
 ./gradlew :app:testDebugUnitTest --offline
 
 # 三变体构建
@@ -126,8 +125,8 @@ e03-launcher/
 │     ├─ main/kotlin/com/e03/launcher/
 │     │  ├─ MainActivity.kt
 │     │  ├─ core/（Design、Palette、DeskState、PlatformProfile、Prefs、RecentTasks、HomeGuard、SystemPolicy、
-│     │  │        Wallpapers/CustomWallpaper/VideoWallpaper/VideoSpec/VideoProbe/WallpaperCarousel、
-│     │  │        wallpaperstore/WallpaperStore、SystemOps、SystemSettingsCatalog、
+│     │  │        Wallpapers/CustomWallpaper/VideoWallpaper/GifWallpaper/VideoSpec/VideoProbe/WallpaperCarousel、
+│     │  │        SplitScreen、wallpaperstore/WallpaperStore、SystemOps、SystemSettingsCatalog、
 │     │  │        HotspotController、AdbBridge/AdbDebug/AdbAutoStart、log/、net/LanServer、
 │     │  │        key/、live/、media/）
 │     │  ├─ service/LauncherBackendService.kt（前台保活 + 方控/360/媒体桥）
@@ -135,8 +134,8 @@ e03-launcher/
 │     │          widget/BackgroundView、MapEmbed、WallpaperRenderer、VideoFrameLuma、
 │     │          shell/ShellStatusBar、PageDotsView、DockBarView、
 │     │          pages/ScenePage、NavPage、DrawerPage、RecentsPage、ClimatePage、
-│     │                LibraryPickerPage、SettingsCenter、MockMap）
-│     └─ test/java/com/e03/launcher/core/（DeskStateTest、PlatformRulesTest、RecentTasksTest、NewFeaturesTest 共 7 个测试类 40 条）
+│     │                MusicSourcePickerPage、WallpaperPickerPage、SettingsCenter、MockMap）
+│     └─ test/java/com/e03/launcher/core/（9 个测试类 47 条；v0.10.0 新增 WallpaperAndSplitTest 5 条）
 ├─ docs/（README、配置.md、接口文档.md、调研案例.md、验收对照.md、evidence/v0.1.0..v0.8.0）
 ├─ README.md / CHANGELOG.md
 ```
@@ -152,7 +151,7 @@ e03-launcher/
 | Java / Kotlin 目标 | Java 8 / `jvmTarget = "1.8"` | `app/build.gradle.kts` |
 | JDK | 17（`org.gradle.java.home`） | `gradle.properties` |
 | Gradle / AGP / Kotlin | 8.3 / 8.1.0 / 1.8.22 | wrapper / `build.gradle.kts` |
-| 版本 | `0.8.0` / `8` | `version.properties` |
+| 版本 | `0.10.0` / `10` | `version.properties` |
 | 平台密钥 | `-PplatformKeyDir` > `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform`；缺失回落 debug 并告警 | `app/build.gradle.kts` |
 | 平台密钥文件 | `platform-key/platform.jks`（AOSP testkey，alias/password `platform`，SHA-256 `c8a2e9bc…192ab8`，公开测试密钥） | 本机文件，不入库 |
 | system 变体 | `initWith(release)` + `versionNameSuffix="-system"` + `src/system/AndroidManifest.xml` | `app/build.gradle.kts` |
@@ -171,8 +170,8 @@ e03-launcher/
 | [docs/README.md](docs/README.md) | 文档索引、证据清单（v0.1.0..v0.8.0）、已交付/未交付范围 |
 | [docs/配置.md](docs/配置.md) | 每个配置分节：SDK/Gradle/JDK、平台签名密钥（含 AOSP testkey）、构建变体与命令、平台识别与覆盖、MuMu 与 AVD 模拟器（含 AOSP default 镜像与端口占用坑）、Manifest 与权限、依赖、发版步骤 |
 | [docs/接口文档.md](docs/接口文档.md) | 分层结构、2 页 + Dock + 浮层 + 最近任务 + 设置中心的坐标与命中区、手势/按键语义、状态模型、HomeGuard / SystemPolicy / MapEmbed / RecentTasks（含任务快照转换）、平台接口、壁纸与系统能力接口、局域网服务、Prefs、后台服务 |
-| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论 + 60 个 GitHub 调研项目 + 历轮补充参考（图一 LynkDesk/cardesk、最近任务与平台签名、v0.5.0 壁纸/热点/ADB、v0.6.0 媒体/最近任务/LAN、v0.7.0 Dock/默认桌面/内嵌高德/状态栏、v0.8.0 车机 Dock 好评/进度 seek/分屏/快捷卡交互）+ 横向取舍 + 许可声明 |
-| [docs/验收对照.md](docs/验收对照.md) | 需求逐条对照（v0.8.0 九条 + 调研）、自动化检查、v0.8.0 实测（旋转/性能/分屏/seek 自动播放/快捷应用/Dock 图标/抽屉滚动）、历轮实测轨迹、debug 降级、API 29 / API 28 AVD 兼容轨迹、真机验收清单、已修复问题、已知限制 |
+| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论 + 60 个 GitHub 调研项目 + 历轮补充参考（图一 LynkDesk/cardesk、最近任务与平台签名、v0.5.0 壁纸/热点/ADB、v0.6.0 媒体/最近任务/LAN、v0.7.0 Dock/默认桌面/内嵌高德/状态栏、v0.8.0 车机 Dock 好评/进度 seek/分屏/快捷卡交互、v0.9.0 MuMu 标签页/嘟嘟壁纸导入/macOS Dock/iOS App Library、v0.10.0 iOS/macOS 设置分组/嘟嘟画中画与壁纸规格/GIF 动图/PIP 系统入口）+ 横向取舍 + 许可声明 |
+| [docs/验收对照.md](docs/验收对照.md) | 需求逐条对照（v0.10.0 四条 + 调研）、自动化检查、v0.10.0 实测（视频/GIF 导入与拒绝、分屏任意应用内嵌与占位回退、系统画中画入口、设置 macOS/iOS 风格、音乐来源直接切换）、历轮实测轨迹、debug 降级、API 29 / API 28 AVD 兼容轨迹、真机验收清单、已修复问题、已知限制 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 
 ---
@@ -189,7 +188,7 @@ e03-launcher/
 
 ## 已知限制（v0.8.0 范围外）
 
-- 第二页内嵌高德（`MapEmbed`）依赖已安装高德车机版（优先真车诊断包 `com.autonavi.amapautp.yh`，其次 `com.autonavi.amapauto`，`MainMapActivity` 全名 `com.autonavi.amapauto.MainMapActivity`）与 `system` 包（uid 1000 + `INJECT_EVENTS`）：自建 `VirtualDisplay` + `TextureView` 镜像，按实际屏幕物理像素 1:1 建屏（`setTransform` 放大铺满），API 32 触摸走 `InputManager.injectInputEvent` + `setDisplayId`（坐标按虚拟屏/视图比例缩放），API 28/29 优先 `createInputForwarder`；未装高德 / 普通包建屏失败时回退原静态占位 + 「打开高德地图」按钮。高德任务被最近任务关闭/清空后，再切回导航页或收起浮层会自动重新拉起；高德自身升级若改包名或主 Activity 类名需同步 `MapEmbed`。
+- 第二页分屏卡（`MapEmbed`，v0.10.0 起支持任意应用）依赖 `system` 包（uid 1000 + `INJECT_EVENTS`）：默认自动优先高德车机版（诊断包 `com.autonavi.amapautp.yh` → `com.autonavi.amapauto`，高德优先显式 `MainMapActivity`），也可在设置「分屏与画中画」或占位按钮选择任意已安装应用；自建 `VirtualDisplay` + `TextureView` 镜像，按实际屏幕物理像素 1:1 建屏（`setTransform` 放大铺满），API 32 触摸走 `InputManager.injectInputEvent` + `setDisplayId`，API 28/29 优先 `createInputForwarder`。未启用/未安装/建屏失败/应用拒绝多屏/6 秒无画面时自动回退占位并说明原因（可选「重试」「选择分屏应用」），不会黑屏；若应用拒绝虚拟屏并误在桌面新建任务导致迁移失败，仅清理本次新建任务以免抢占桌面。部分第三方应用声明仅主屏显示，此类应用会走上述回退，建议改用支持多屏的应用或打开系统画中画设置；高德自身升级若改包名或主 Activity 类名需同步 `SplitScreen`/`MapEmbed`。
 - 旋转 90° 修复（v0.8.0）：虚拟屏建屏瞬间 WMS 会先给一帧竖屏配置；`MapEmbed` 建屏后先 `setIgnoreOrientationRequest(displayId, true)` + `dontOverrideDisplayInfo`，延迟约 180ms 确认横屏配置生效后再启动高德，避免 MuMu 的 `RecentTaskMonitor/VAddressShellNotifier#notifyOpenTab` 带竖屏方向建标签页。Android 12 不调用 2 参 `updateTapExcludeRegion(IWindow, Region)`（实测会让主屏该矩形触摸被 InputDispatcher 丢弃），改为 `setFocusedTask`/`setFocusedRootTask` 回收焦点；Android 9/10 仍走 6 参旧路径。不同 ROM 对虚拟屏方向/焦点方法若有差异，以实车验证为准。
 - 内嵌高德性能：已缓存触摸转发与焦点回收反射方法、桌面 taskId，焦点只在 DOWN/UP 后回收，TextureView `isOpaque=true`，内嵌时跳过底层 MockMap 重绘，ticker 只刷新当前可见页；MuMu 上虚拟屏拖动出帧约 23fps（降低到 0.6x 分辨率仍约 23fps，模型/宿主机上限），真车表现以实车为准。
 - 默认桌面强制接管（`HomeGuard`，`force_default_home` 默认 true）启动时会把本桌面设为系统默认 HOME；需要还原原桌面时关闭设置页开关后执行 `cmd package set-home-activity <原桌面组件>`。普通 `debug` 包无权限时如实失败并走 `RoleManager` / 系统设置页降级。

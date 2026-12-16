@@ -21,8 +21,10 @@ import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.GifWallpaper
 import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
+import com.e03.launcher.core.ImageLibrary
 import com.e03.launcher.core.InstalledApps
 import com.e03.launcher.core.PlatformInfo
 import com.e03.launcher.core.PlatformRules
@@ -30,6 +32,7 @@ import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.ScheduledTask
 import com.e03.launcher.core.ScheduledTasks
 import com.e03.launcher.core.Skin
+import com.e03.launcher.core.SplitScreen
 import com.e03.launcher.core.SystemOps
 import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.SystemSettingsCatalog
@@ -73,6 +76,10 @@ class SettingsCenter(
     private val onWallpaperChanged: () -> Unit,
     private val onPickImage: (Boolean) -> Unit,
     private val onPickVideo: (Boolean) -> Unit,
+    private val onPickGif: (Boolean) -> Unit = {},
+    private val onPickSplitApp: () -> Unit = {},
+    private val onSplitAppChanged: () -> Unit = {},
+    private val onReloadSplit: () -> Unit = {},
     private val onReprobe: () -> Unit,
     private val onClose: () -> Unit,
     private val onCardLayoutChanged: () -> Unit = {},
@@ -143,7 +150,7 @@ class SettingsCenter(
             NavItem("wallpaper", "壁纸", "布局与显示"),
             NavItem("cards", "桌面卡片", "布局与显示"),
             NavItem("lyrics", "歌词", "布局与显示"),
-            NavItem("dualpip", "双画中画", "布局与显示"),
+            NavItem("dualpip", "分屏与画中画", "布局与显示"),
             NavItem("dock", "Dock 与导航栏", "布局与显示"),
             NavItem("overlays", "弹窗与浮层", "布局与显示"),
         ),
@@ -201,26 +208,62 @@ class SettingsCenter(
 
     private fun drawNav(c: Canvas) {
         val p = Skin.pal
-        var y = 100f
+        var y = 98f
         for ((group, items) in navGroups) {
-            Ui.text(c, group, 56f, y, 19f, p.accentLight, bold = true)
-            y += 26f
+            Ui.text(c, group, 54f, y, 16f, p.textFaint, bold = true)
+            y += 24f
             for (item in items) {
                 val selected = item.key == selectedKey
-                val row = Ui.rect(38f, y - 15f, 382f, y + 15f)
-                if (selected) Ui.fillRound(c, row, 20f, p.accentSoft)
-                Ui.text(c, item.label, 62f, y, 20f, if (selected) p.accentLight else p.text, bold = selected)
+                val row = Ui.rect(36f, y - 14f, 386f, y + 14f)
+                if (selected) {
+                    Ui.fillRound(c, row, 15f, p.accentSoft)
+                    Ui.fillRound(c, Ui.rect(36f, y - 10f, 39.5f, y + 10f), 2f, p.accent)
+                }
+                val (kind, tint) = navGlyph(item.key)
+                Ui.fillRound(c, Ui.rect(52f, y - 12f, 76f, y + 12f), 7f, tint)
+                Icons.draw(c, kind, 64f, y, 14f, 0xFFFFFFFF.toInt())
+                Ui.text(c, item.label, 88f, y, 19f, if (selected) p.accentLight else p.text, bold = selected)
                 navHits.add(row to item.key)
-                y += 28f
+                y += 29f
             }
             y += 6f
         }
     }
 
+    private fun navGlyph(key: String): Pair<Icons.Kind, Int> = when (key) {
+        "boot" -> Icons.Kind.POWER to 0xFF30D158.toInt()
+        "keys" -> Icons.Kind.KEY to 0xFFFF9F0A.toInt()
+        "cluster" -> Icons.Kind.GEAR to 0xFF8E8E93.toInt()
+        "tasks" -> Icons.Kind.TIMER to 0xFFFF9F0A.toInt()
+        "media" -> Icons.Kind.MUSIC to 0xFFFF375F.toInt()
+        "daynight" -> Icons.Kind.SUN to 0xFFFFD60A.toInt()
+        "wallpaper" -> Icons.Kind.IMAGE to 0xFF0A84FF.toInt()
+        "cards" -> Icons.Kind.GRID to 0xFFBF5AF2.toInt()
+        "lyrics" -> Icons.Kind.LYRICS to 0xFF64D2FF.toInt()
+        "dualpip" -> Icons.Kind.SPLIT to 0xFF5E5CE6.toInt()
+        "dock" -> Icons.Kind.DOCK to 0xFF0A84FF.toInt()
+        "overlays" -> Icons.Kind.LAYERS to 0xFF8E8E93.toInt()
+        "lan" -> Icons.Kind.WIFI to 0xFF0A84FF.toInt()
+        "apkstore" -> Icons.Kind.CLOUD to 0xFF64D2FF.toInt()
+        "update" -> Icons.Kind.UPDATE to 0xFF30D158.toInt()
+        "ambient" -> Icons.Kind.LIGHT to 0xFFBF5AF2.toInt()
+        "p360" -> Icons.Kind.CAMERA to 0xFF8E8E93.toInt()
+        "autostop" -> Icons.Kind.POWER to 0xFFFF9F0A.toInt()
+        "carinfo" -> Icons.Kind.CAR to 0xFFFF453A.toInt()
+        "hotspot" -> Icons.Kind.WIFI to 0xFFFF9F0A.toInt()
+        "adb" -> Icons.Kind.WRENCH to 0xFF8E8E93.toInt()
+        "oemsettings" -> Icons.Kind.GEAR to 0xFF8E8E93.toInt()
+        "native" -> Icons.Kind.HOME to 0xFF0A84FF.toInt()
+        "diagnostics" -> Icons.Kind.ACTIVITY to 0xFFFF453A.toInt()
+        "restart" -> Icons.Kind.POWER to 0xFFFF453A.toInt()
+        "logs" -> Icons.Kind.FILE to 0xFFFF9F0A.toInt()
+        else -> Icons.Kind.INFO to 0xFF8E8E93.toInt()
+    }
+
     private fun drawClose(c: Canvas) {
         val p = Skin.pal
         Ui.pill(c, closeRect, p.surfaceSoft, p.stroke)
-        Ui.text(c, "×", closeRect.centerX(), closeRect.centerY() - 2f, 28f, p.text, bold = true, align = Ui.Align.CENTER)
+        Icons.draw(c, Icons.Kind.CLOSE, closeRect.centerX(), closeRect.centerY(), 20f, p.text)
         hit(closeRect) { onClose() }
     }
 
@@ -242,6 +285,7 @@ class SettingsCenter(
             "daynight" -> drawDayNight(c)
             "wallpaper" -> drawWallpaper(c)
             "cards" -> drawCards(c)
+            "dualpip" -> drawSplit(c)
             "overlays" -> drawOverlays(c)
             "ambient" -> drawAmbient(c)
             "autostop" -> drawAutostop(c)
@@ -267,56 +311,66 @@ class SettingsCenter(
 
     private fun drawBoot(c: Canvas) {
         val p = Skin.pal
-        section(c, "开机自启", 170f)
+        section(c, "开机自启", 166f)
+        group(c, 186f, 384f)
         switchRow(c, 218f, "桌面开机启动", prefs.bootAutostart) {
             prefs.bootAutostart = it
             invalidate()
         }
-        line(c, 260f)
-        switchRow(c, 314f, "自动切换驾驶模式", prefs.startSwitchEnabled) {
+        line(c, 252f)
+        switchRow(c, 288f, "自动切换驾驶模式", prefs.startSwitchEnabled) {
             prefs.startSwitchEnabled = it
             invalidate()
         }
-        chipRow(c, 384f, "目标驾驶模式", Prefs.DRIVE_MODE_LABELS.asList(), Prefs.DRIVE_MODES.indexOf(prefs.startSwitchMode)) { idx ->
+        line(c, 316f)
+        chipRow(c, 350f, "目标驾驶模式", Prefs.DRIVE_MODE_LABELS.asList(), Prefs.DRIVE_MODES.indexOf(prefs.startSwitchMode)) { idx ->
             prefs.startSwitchMode = Prefs.DRIVE_MODES[idx]
             invalidate()
         }
-        Ui.text(c, "关闭「桌面开机启动」后，开机停在系统桌面，需要手动打开 E03桌面。", 460f, 462f, 20f, p.textDim)
-        Ui.text(c, "说明：真实车机不一定向普通应用派发 BOOT_COMPLETED，开机自启需实车验证。", 460f, 496f, 19f, p.textFaint)
+        Ui.text(c, "关闭「桌面开机启动」后，开机停在系统桌面，需要手动打开 E03桌面。", 460f, 442f, 19f, p.textDim)
+        Ui.text(c, "说明：真实车机不一定向普通应用派发 BOOT_COMPLETED，开机自启需实车验证。", 460f, 476f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 按键增强
 
     private fun drawKeys(c: Canvas) {
-        section(c, "语音助手 / * 键", 168f)
-        switchRow(c, 212f, "启用按键增强", prefs.keysEnhanced) {
+        section(c, "语音助手 / * 键", 166f)
+        group(c, 186f, if (prefs.keysEnhanced) 540f else 256f)
+        switchRow(c, 220f, "启用按键增强", prefs.keysEnhanced) {
             prefs.keysEnhanced = it
             invalidate()
         }
         if (!prefs.keysEnhanced) return
-        keySlot(c, 280f, "单击", prefs.voiceClickAction, { prefs.voiceClickAction = it }, prefs.voiceClickMode, { prefs.voiceClickMode = it })
-        keySlot(c, 370f, "双击", prefs.voiceDoubleAction, { prefs.voiceDoubleAction = it }, prefs.voiceDoubleMode, { prefs.voiceDoubleMode = it })
-        keySlot(c, 460f, "长按", prefs.voiceLongAction, { prefs.voiceLongAction = it }, prefs.voiceLongMode, { prefs.voiceLongMode = it })
+        line(c, 254f)
+        keySlot(c, 292f, "单击", prefs.voiceClickAction, { prefs.voiceClickAction = it }, prefs.voiceClickMode, { prefs.voiceClickMode = it })
+        keySlot(c, 382f, "双击", prefs.voiceDoubleAction, { prefs.voiceDoubleAction = it }, prefs.voiceDoubleMode, { prefs.voiceDoubleMode = it })
+        keySlot(c, 472f, "长按", prefs.voiceLongAction, { prefs.voiceLongAction = it }, prefs.voiceLongMode, { prefs.voiceLongMode = it })
 
         section(c, "按键通路（车机广播）", 566f)
+        group(c, 586f, 682f)
         val lastKey = prefs.lastKeyDiag.ifEmpty { "还没收到（在车上按一下语音键）" }
-        valueRow(c, 602f, "最近按键", lastKey)
-        chipRow(c, 646f, "自测", listOf("单击", "长按"), -1) { idx ->
+        valueRow(c, 618f, "最近按键", lastKey)
+        line(c, 642f)
+        chipRow(c, 666f, "自测", listOf("单击", "长按"), -1) { idx ->
             KeyRuntimeBridge.simulate(context, if (idx == 0) "CLICK" else "LONG")
             invalidate()
         }
 
-        section(c, "Home 键", 706f)
-        switchRow(c, 748f, "双击 Home 打开最近任务", prefs.homeDoubleRecents) {
+        section(c, "Home 键", 720f)
+        group(c, 740f, 1008f)
+        switchRow(c, 772f, "双击 Home 打开最近任务", prefs.homeDoubleRecents) {
             prefs.homeDoubleRecents = it
             HomeKeyRuntime.reset()
             if (!it) RecentsSuppressor.release(context, prefs) else RecentsSuppressor.sync(context, prefs)
             invalidate()
         }
-        valueRow(c, 798f, "Home 键接管", HomeKeyRuntime.interceptorStatus)
-        valueRow(c, 838f, "原车最近任务", RecentsSuppressor.status(context, prefs))
-        valueRow(c, 878f, "最近 Home", prefs.lastHomeDiag.ifEmpty { "还没收到（在车上按一下 Home 键）" })
-        chipRow(c, 924f, "自测", listOf("单击", "双击"), -1) { idx ->
+        line(c, 806f)
+        valueRow(c, 834f, "Home 键接管", HomeKeyRuntime.interceptorStatus)
+        line(c, 862f)
+        valueRow(c, 886f, "原车最近任务", RecentsSuppressor.status(context, prefs))
+        line(c, 912f)
+        valueRow(c, 934f, "最近 Home", prefs.lastHomeDiag.ifEmpty { "还没收到（在车上按一下 Home 键）" })
+        chipRow(c, 972f, "自测", listOf("单击", "双击"), -1) { idx ->
             repeat(if (idx == 0) 1 else 2) { i ->
                 HomeKeyRuntime.simulate(prefs, dispatch = (idx == 0) || i == 1)
             }
@@ -351,14 +405,17 @@ class SettingsCenter(
 
     private fun drawCluster(c: Canvas) {
         val p = Skin.pal
-        switchRow(c, 218f, "桥接开关", prefs.sessionBridgeEnabled) {
+        section(c, "方控仪表桥接", 166f)
+        group(c, 186f, 338f)
+        switchRow(c, 220f, "桥接开关", prefs.sessionBridgeEnabled) {
             prefs.sessionBridgeEnabled = it
             onSessionBridgeChanged(it)
             invalidate()
         }
-        valueRow(c, 290f, "桥接状态", InstrumentBridge.status)
-        Ui.text(c, "关闭后 E03桌面 不再接收方控按键，全部交还车机原厂逻辑。", 460f, 360f, 20f, p.textDim)
-        Ui.text(c, "原车 MediaCenter 桥需要平台签名、权限与实车 SDK；模拟器显示不可用。", 460f, 396f, 19f, p.textFaint)
+        line(c, 256f)
+        valueRow(c, 294f, "桥接状态", InstrumentBridge.status)
+        Ui.text(c, "关闭后 E03桌面 不再接收方控按键，全部交还车机原厂逻辑。", 460f, 386f, 19f, p.textDim)
+        Ui.text(c, "原车 MediaCenter 桥需要平台签名、权限与实车 SDK；模拟器显示不可用。", 460f, 422f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 媒体源
@@ -366,20 +423,23 @@ class SettingsCenter(
     private fun drawMedia(c: Canvas) {
         val p = Skin.pal
         val current = MediaSources.byId(prefs.defaultMusicSource)
-        valueRow(c, 184f, "默认媒体源", current.label, clickable = true) {
+        group(c, 158f, 288f)
+        valueRow(c, 194f, "默认媒体源", current.label, clickable = true) {
             pickerOpen = true
             invalidate()
         }
-        switchRow(c, 250f, "启动后自动启动并播放", prefs.autoLaunchMediaApp) {
+        line(c, 224f)
+        switchRow(c, 258f, "启动后自动启动并播放", prefs.autoLaunchMediaApp) {
             prefs.autoLaunchMediaApp = it
             invalidate()
         }
-        Ui.text(c, "通用音乐 / 蓝牙 / USB 为兜底来源，不锁定具体播放器包。", 460f, 300f, 19f, p.textFaint)
-        section(c, "媒体来源（固定 9 个）", 356f)
+        Ui.text(c, "通用音乐 / 蓝牙 / USB 为兜底来源，不锁定具体播放器包。", 460f, 318f, 18f, p.textFaint)
+        section(c, "媒体来源（固定 9 个）", 360f)
+        group(c, 382f, 662f)
         val left = MediaSources.LIST.take(5)
         val right = MediaSources.LIST.drop(5)
-        drawSourceColumn(c, left, 460f, 408f)
-        drawSourceColumn(c, right, 1160f, 408f)
+        drawSourceColumn(c, left, 460f, 424f)
+        drawSourceColumn(c, right, 1160f, 424f)
     }
 
     private fun drawSourceColumn(c: Canvas, list: List<com.e03.launcher.core.media.MediaSource>, x: Float, startY: Float) {
@@ -449,16 +509,20 @@ class SettingsCenter(
 
     private fun drawLyrics(c: Canvas) {
         val p = Skin.pal
-        switchRow(c, 218f, "显示桌面歌词", prefs.sceneLyricEnabled) {
+        section(c, "桌面歌词", 166f)
+        group(c, 186f, 396f)
+        switchRow(c, 220f, "显示桌面歌词", prefs.sceneLyricEnabled) {
             prefs.sceneLyricEnabled = it
             onUiPrefsChanged()
             invalidate()
         }
-        switchRow(c, 278f, "播放器无歌词时联网查询", prefs.onlineLyricEnabled) {
+        line(c, 254f)
+        switchRow(c, 288f, "播放器无歌词时联网查询", prefs.onlineLyricEnabled) {
             prefs.onlineLyricEnabled = it
             invalidate()
         }
-        chipRow(c, 354f, "歌词字号（${prefs.sceneLyricScalePct}%）", listOf("缩小", "默认", "放大"), -1) { idx ->
+        line(c, 322f)
+        chipRow(c, 360f, "歌词字号（${prefs.sceneLyricScalePct}%）", listOf("缩小", "默认", "放大"), -1) { idx ->
             prefs.sceneLyricScalePct = when (idx) {
                 0 -> prefs.sceneLyricScalePct - 10
                 1 -> 100
@@ -467,51 +531,60 @@ class SettingsCenter(
             onUiPrefsChanged()
             invalidate()
         }
-        Ui.text(c, "歌词优先使用播放器自带内容；联网兜底会按歌名/歌手查询公开歌词接口。", 460f, 420f, 19f, p.textFaint)
+        Ui.text(c, "歌词优先使用播放器自带内容；联网兜底会按歌名/歌手查询公开歌词接口。", 460f, 436f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 360 环影
 
     private fun drawCamera360(c: Canvas) {
         val p = Skin.pal
-        switchRow(c, 210f, "启用 360 环影增强", prefs.camera360Enabled) {
+        section(c, "360 环影增强", 166f)
+        group(c, 186f, 624f)
+        switchRow(c, 218f, "启用 360 环影增强", prefs.camera360Enabled) {
             prefs.camera360Enabled = it
             Camera360Link.refresh()
             invalidate()
         }
-        chipRow(c, 274f, "视角延迟", listOf("100ms", "300ms", "800ms"), Prefs.CAMERA360_DELAYS.indexOf(prefs.camera360DelayMs)) { idx ->
+        line(c, 250f)
+        chipRow(c, 282f, "视角延迟", listOf("100ms", "300ms", "800ms"), Prefs.CAMERA360_DELAYS.indexOf(prefs.camera360DelayMs)) { idx ->
             prefs.camera360DelayMs = Prefs.CAMERA360_DELAYS[idx]
             Camera360Link.refresh()
             invalidate()
         }
-        viewCycleRow(c, 326f, "按键视角", prefs.camera360KeyView) { prefs.camera360KeyView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 372f, "倒车视角", prefs.camera360ReverseView) { prefs.camera360ReverseView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 418f, "R→D 视角", prefs.camera360RdView) { prefs.camera360RdView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 464f, "D 挡视角", prefs.camera360DView) { prefs.camera360DView = it; Camera360Link.refresh(); invalidate() }
-        switchRow(c, 518f, "N/P 挡关闭环影", prefs.camera360NpClose) {
+        line(c, 314f)
+        viewCycleRow(c, 344f, "按键视角", prefs.camera360KeyView) { prefs.camera360KeyView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 388f, "倒车视角", prefs.camera360ReverseView) { prefs.camera360ReverseView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 432f, "R→D 视角", prefs.camera360RdView) { prefs.camera360RdView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 476f, "D 挡视角", prefs.camera360DView) { prefs.camera360DView = it; Camera360Link.refresh(); invalidate() }
+        line(c, 506f)
+        switchRow(c, 534f, "N/P 挡关闭环影", prefs.camera360NpClose) {
             prefs.camera360NpClose = it
             Camera360Link.refresh()
             invalidate()
         }
-        switchRow(c, 570f, "雷达图形触发", prefs.camera360RadarOpen) {
+        line(c, 566f)
+        switchRow(c, 594f, "雷达图形触发", prefs.camera360RadarOpen) {
             prefs.camera360RadarOpen = it
             Camera360Link.refresh()
             invalidate()
         }
-        section(c, "调试", 626f)
-        chipRow(c, 668f, "模拟挡位", listOf("P", "R", "N", "D"), listOf("P", "R", "N", "D").indexOf(prefs.camera360SimGear)) { idx ->
+        section(c, "调试", 648f)
+        group(c, 668f, 850f)
+        chipRow(c, 702f, "模拟挡位", listOf("P", "R", "N", "D"), listOf("P", "R", "N", "D").indexOf(prefs.camera360SimGear)) { idx ->
             val gear = listOf("P", "R", "N", "D")[idx]
             prefs.camera360SimGear = gear
             Camera360Link.simulateGear(gear)
             invalidate()
         }
-        switchRow(c, 720f, "模拟雷达触发", prefs.camera360SimRadar) {
+        line(c, 736f)
+        switchRow(c, 766f, "模拟雷达触发", prefs.camera360SimRadar) {
             prefs.camera360SimRadar = it
             Camera360Link.simulateRadar(it)
             invalidate()
         }
-        valueRow(c, 780f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
-        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；未检测到原车车控时 Dock 仅提示，不显示模拟页。", 460f, 842f, 19f, p.textFaint)
+        line(c, 796f)
+        valueRow(c, 822f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
+        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；未检测到原车车控时 Dock 仅提示，不显示模拟页。", 460f, 884f, 18f, p.textFaint)
     }
 
     private fun viewCycleRow(c: Canvas, y: Float, label: String, value: Int, onChange: (Int) -> Unit) {
@@ -527,23 +600,28 @@ class SettingsCenter(
 
     private fun drawSystemBars(c: Canvas) {
         val p = Skin.pal
+        section(c, "系统栏", 166f)
+        group(c, 186f, 418f)
         switchRow(c, 218f, "隐藏原车状态栏", prefs.hideStatus) {
             prefs.hideStatus = it
             val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             invalidate()
         }
-        switchRow(c, 278f, "隐藏原车 Dock（全局）", prefs.hideDock) {
+        line(c, 250f)
+        switchRow(c, 280f, "隐藏原车 Dock（全局）", prefs.hideDock) {
             prefs.hideDock = it
             val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             invalidate()
         }
+        line(c, 312f)
         val canWrite = SystemPolicy.canWrite(context)
         valueRow(c, 344f, "策略写入权限", if (canWrite) "可用" else "不可用（需 system 包/平台签名）")
-        valueRow(c, 390f, "当前 policy_control", SystemPolicy.current(context))
-        Ui.text(c, "隐藏原车 Dock 为全局生效，其它应用底部可能失去原车导航栏；默认关闭。", 460f, 450f, 19f, p.textFaint)
-        Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 482f, 19f, p.textFaint)
+        line(c, 370f)
+        valueRow(c, 394f, "当前 policy_control", SystemPolicy.current(context))
+        Ui.text(c, "隐藏原车 Dock 为全局生效，其它应用底部可能失去原车导航栏；默认关闭。", 460f, 454f, 18f, p.textFaint)
+        Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 486f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 默认设置 / 权限自检
@@ -551,7 +629,8 @@ class SettingsCenter(
     private fun drawNative(c: Canvas) {
         val p = Skin.pal
         val info = profile
-        section(c, "默认桌面", 170f)
+        section(c, "默认桌面", 166f)
+        group(c, 186f, 330f)
         actionRow(
             c,
             218f,
@@ -566,7 +645,8 @@ class SettingsCenter(
                 "系统设置" to { openSystemSettings() },
             ),
         )
-        switchRow(c, 282f, "启动时强制设为默认桌面", prefs.forceHome) { on ->
+        line(c, 252f)
+        switchRow(c, 288f, "启动时强制设为默认桌面", prefs.forceHome) { on ->
             prefs.forceHome = on
             if (on) {
                 HomeGuard.enforce(context)
@@ -574,14 +654,14 @@ class SettingsCenter(
             }
             invalidate()
         }
-        line(c, 318f)
 
-        section(c, "权限自检", 356f)
+        section(c, "权限自检", 372f)
         val notificationGranted = MediaBridge.get().notificationAccessGranted(context)
         val mediaControlGranted = checkPermission("android.permission.MEDIA_CONTENT_CONTROL")
+        group(c, 392f, 772f)
         actionRow(
             c,
-            404f,
+            424f,
             "媒体会话读取",
             when {
                 mediaControlGranted -> "MEDIA_CONTENT_CONTROL 已授权"
@@ -590,16 +670,18 @@ class SettingsCenter(
             },
             listOf("通知使用权" to { MediaBridge.get().openNotificationAccess(context) }),
         )
+        line(c, 456f)
         actionRow(
             c,
-            456f,
+            478f,
             "最近任务控制",
             if (checkPermission("android.permission.REMOVE_TASKS")) "REMOVE_TASKS 已授权" else "未授权（需 system 包）",
             listOf("应用详情" to { openAppDetails() }),
         )
+        line(c, 510f)
         actionRow(
             c,
-            508f,
+            532f,
             "状态栏 / 系统设置写入",
             when {
                 !SystemPolicy.canWrite(context) -> "未授权（需 system 包）"
@@ -612,9 +694,10 @@ class SettingsCenter(
                 invalidate()
             }),
         )
+        line(c, 564f)
         actionRow(
             c,
-            560f,
+            586f,
             "定位（天气）",
             if (checkPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)) "已授权" else "未授权",
             listOf("去授权" to { openAppDetails() }),
@@ -623,9 +706,10 @@ class SettingsCenter(
             (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
                 ?.isIgnoringBatteryOptimizations(context.packageName) == true
         }.getOrDefault(false)
+        line(c, 610f)
         actionRow(
             c,
-            612f,
+            632f,
             "电池优化",
             if (ignoringBattery) "已忽略（后台更稳）" else "未忽略（后台可能被清）",
             listOf("申请忽略" to { requestIgnoreBattery() }),
@@ -635,15 +719,17 @@ class SettingsCenter(
         } else {
             "Android 10+ 免存储权限"
         }
-        actionRow(c, 664f, "存储", storageLabel, listOf("应用详情" to { openAppDetails() }))
+        line(c, 656f)
+        actionRow(c, 678f, "存储", storageLabel, listOf("应用详情" to { openAppDetails() }))
+        line(c, 702f)
         actionRow(
             c,
-            716f,
+            724f,
             "系统身份",
             "平台签名 ${if (info.platformSigned) "是" else "否"} · 系统 UID ${if (info.systemUid) "是（1000）" else "否"}",
             emptyList(),
         )
-        Ui.text(c, "权限缺失时点对应按钮申请；system 包（平台签名 + uid 1000）安装后签名级权限自动授予。", 460f, 790f, 19f, p.textFaint)
+        Ui.text(c, "权限缺失时点对应按钮申请；system 包（平台签名 + uid 1000）安装后签名级权限自动授予。", 460f, 812f, 18f, p.textFaint)
     }
 
     private fun checkPermission(name: String): Boolean =
@@ -674,26 +760,28 @@ class SettingsCenter(
 
     private fun drawDayNight(c: Canvas) {
         val p = Skin.pal
-        Ui.text(c, "外观", 460f, 170f, 22f, p.textDim)
-        chipRow(c, 220f, "主题", listOf("日间", "夜间"), if (prefs.nightMode) 1 else 0) { idx ->
+        section(c, "外观主题", 166f)
+        group(c, 186f, 268f)
+        chipRow(c, 226f, "主题", listOf("日间", "夜间"), if (prefs.nightMode) 1 else 0) { idx ->
             val dark = idx == 1
             if (dark != prefs.nightMode) onNightChange(dark)
             invalidate()
         }
-        Ui.text(c, "夜间 / 日间主题会同步切换桌面、浮层与设置中心配色。", 460f, 290f, 20f, p.textDim)
+        Ui.text(c, "夜间 / 日间主题会同步切换桌面、浮层与设置中心配色。", 460f, 308f, 18f, p.textFaint)
     }
 
     private fun drawAbout(c: Canvas) {
         val p = Skin.pal
-        Ui.text(c, "外观", 460f, 170f, 20f, p.textDim)
-        chipRow(c, 206f, "主题", listOf("日间", "夜间"), if (prefs.nightMode) 1 else 0) { idx ->
+        section(c, "外观与平台", 166f)
+        group(c, 186f, 380f)
+        chipRow(c, 218f, "主题", listOf("日间", "夜间"), if (prefs.nightMode) 1 else 0) { idx ->
             val dark = idx == 1
             if (dark != prefs.nightMode) onNightChange(dark)
             invalidate()
         }
-        Ui.text(c, "平台", 460f, 262f, 20f, p.textDim)
+        line(c, 250f)
         val override = prefs.platformOverride
-        chipRow(c, 298f, "平台覆盖", listOf("自动", "E03", "820A"), when (override) {
+        chipRow(c, 282f, "平台覆盖", listOf("自动", "E03", "820A"), when (override) {
             PlatformRules.OVERRIDE_E03 -> 1
             PlatformRules.OVERRIDE_E820A -> 2
             else -> 0
@@ -704,8 +792,11 @@ class SettingsCenter(
         }
         val info = profile
         val mode = if (info.overridden) "手动指定" else "自动识别"
-        Ui.text(c, "当前：${info.platform.label}（$mode） · 网关顺序 ${info.gatewayOrder}", 460f, 352f, 20f, p.textDim)
-        line(c, 386f)
+        line(c, 314f)
+        Ui.text(c, "当前：${info.platform.label}（$mode） · 网关顺序 ${info.gatewayOrder}", 460f, 346f, 18f, p.textDim)
+
+        section(c, "系统信息", 402f)
+        group(c, 422f, 632f)
         val rows = listOf(
             "系统" to "Android ${PlatformRules.androidName(info.sdkInt)}（API ${info.sdkInt}） · ${info.abi.ifEmpty { "—" }}",
             "屏幕" to "${info.screenWidth}×${info.screenHeight} · ${info.densityDpi}dpi · 缩放 ${String.format(Locale.US, "%.3f", info.designScale)}",
@@ -713,21 +804,103 @@ class SettingsCenter(
             "版本" to "v$versionName（$versionCode） · 默认桌面 " + (if (info.defaultLauncher) "是" else "否"),
         )
         rows.forEachIndexed { i, (k, v) ->
-            val y = 430f + i * 42f
+            val y = 456f + i * 46f
+            if (i > 0) line(c, y - 24f)
             Ui.text(c, k, 460f, y, 19f, p.textDim)
-            Ui.text(c, v, 580f, y, 20f, p.text)
+            Ui.text(c, Ui.fitText(v, 19f, 1230f), 590f, y, 19f, p.text)
         }
-        button(c, 460f, 612f, "媒体授权", 150f) { MediaBridge.get().openNotificationAccess(context) }
+        group(c, 648f, 736f)
+        button(c, 460f, 668f, "媒体授权", 150f) { MediaBridge.get().openNotificationAccess(context) }
         val granted = MediaBridge.get().notificationAccessGranted(context)
-        Ui.text(c, if (granted) "通知使用权：已授权" else "通知使用权：未授权", 640f, 642f, 20f, p.textDim)
-        Ui.text(c, "数据来源", 460f, 710f, 20f, p.textDim)
+        Ui.text(c, if (granted) "通知使用权：已授权" else "通知使用权：未授权", 636f, 692f, 19f, p.textDim)
+
+        section(c, "数据来源", 760f)
+        group(c, 780f, 940f)
         listOf(
             "媒体：${state.mediaSource}",
             "导航：${state.navSource}",
             "天气：${state.weatherSource}",
             "车辆：${state.vehicleSource}",
         ).forEachIndexed { i, lineText ->
-            Ui.text(c, lineText, 460f, 746f + i * 32f, 20f, p.textDim)
+            Ui.text(c, Ui.fitText(lineText, 19f, 1360f), 460f, 812f + i * 34f, 19f, p.textDim)
+        }
+    }
+
+    // ---------------------------------------------------------------- 分屏与画中画
+
+    private fun drawSplit(c: Canvas) {
+        val p = Skin.pal
+        val pref = prefs.splitAppPkg
+        val pkg = SplitScreen.resolvePackage(context, pref)
+        val off = SplitScreen.isOff(pref)
+        val missing = pref.isNotBlank() && !off && pkg == null
+        val current = when {
+            off -> "已关闭分屏"
+            pkg != null -> SplitScreen.label(context, pkg) + if (pref.isBlank()) "（自动）" else ""
+            missing -> "未安装：${SplitScreen.label(context, pref).ifEmpty { pref }}"
+            else -> "未检测到可用应用（自动）"
+        }
+        section(c, "分屏应用", 166f)
+        group(c, 186f, 382f)
+        valueRow(c, 218f, "当前分屏应用", current)
+        line(c, 244f)
+        actionRow(
+            c,
+            276f,
+            "选择分屏应用",
+            "默认优先高德，可改为任意已安装应用",
+            listOf("选择应用" to { onPickSplitApp() }),
+        )
+        line(c, 302f)
+        buttonRow(
+            c,
+            332f,
+            listOf(
+                "恢复自动（高德）" to {
+                    prefs.splitAppPkg = SplitScreen.AUTO
+                    onSplitAppChanged()
+                    toast("分屏应用：自动（优先高德）")
+                    invalidate()
+                },
+                "关闭分屏" to {
+                    prefs.splitAppPkg = SplitScreen.OFF
+                    onSplitAppChanged()
+                    toast("已关闭分屏")
+                    invalidate()
+                },
+                "重新加载" to {
+                    onReloadSplit()
+                    toast("正在重新加载分屏应用…")
+                },
+            ),
+        )
+        Ui.text(c, "第二页分屏卡内嵌显示所选应用并支持触摸；未选应用、应用不支持多屏或超时无画面时自动回退占位，不会黑屏。", 460f, 426f, 18f, p.textFaint)
+        Ui.text(c, "也可以直接点击第二页分屏占位上的「选择分屏应用」添加。", 460f, 458f, 18f, p.textFaint)
+
+        section(c, "系统画中画", 508f)
+        group(c, 528f, 704f)
+        valueRow(c, 560f, "系统画中画设置", "用于在系统层二次更改画中画 / 分屏软件与权限")
+        button(c, 460f, 592f, "打开系统画中画设置", 280f) { openPiPSettings() }
+        Ui.text(c, "若车机没有系统画中画设置页，会自动回退到所选应用详情 / 系统设置。", 460f, 674f, 18f, p.textFaint)
+        Ui.text(c, "内嵌依赖 VirtualDisplay（需 system 包）；部分应用仅允许主屏显示，会在约 6 秒内提示无法显示并提供重试 / 更换应用。", 460f, 742f, 18f, p.textFaint)
+    }
+
+    private fun openPiPSettings() {
+        val pip = Intent("android.settings.PICTURE_IN_PICTURE_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(pip) }.isSuccess) return
+        val pkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
+        if (pkg != null) {
+            val det = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", pkg, null),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(det) }.isSuccess) {
+                toast("已打开系统应用详情")
+                return
+            }
+        }
+        if (runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure) {
+            toast("本机没有可打开的系统设置页")
         }
     }
 
@@ -741,13 +914,23 @@ class SettingsCenter(
         val hasDayVideo = VideoWallpaper.hasDay(context)
         val hasNightVideo = VideoWallpaper.hasNight(context)
         val hasVideo = hasDayVideo || hasNightVideo
-        val usingVideo = prefs.videoWallpaperEnabled && hasVideo
-        val usingCustom = !usingVideo && prefs.wallpaperCustom && hasCustom
-        val usingDefault = !usingVideo && !usingCustom && prefs.wallpaperDefaultDayNight
+        val hasDayGif = GifWallpaper.hasDay(context)
+        val hasNightGif = GifWallpaper.hasNight(context)
+        val hasGif = hasDayGif || hasNightGif
+        val usingGif = prefs.gifWallpaperEnabled && hasGif
+        val usingVideo = !usingGif && prefs.videoWallpaperEnabled && hasVideo
+        val usingCustom = !usingGif && !usingVideo && prefs.wallpaperCustom && hasCustom
+        val usingDefault = !usingGif && !usingVideo && !usingCustom && prefs.wallpaperDefaultDayNight
         val spec = Wallpapers.spec(prefs.wallpaper)
 
-        section(c, "当前壁纸", 170f)
-        valueRow(c, 212f, "当前生效", when {
+        section(c, "当前壁纸", 166f)
+        group(c, 184f, 272f)
+        valueRow(c, 204f, "当前生效", when {
+            usingGif -> "GIF 动图壁纸" + when {
+                hasDayGif && hasNightGif -> "（日夜双图）"
+                hasNightGif -> "（夜间版）"
+                else -> "（日间版）"
+            }
             usingVideo -> "动态视频壁纸" + when {
                 hasDayVideo && hasNightVideo -> "（日夜双片）"
                 hasNightVideo -> "（夜间版）"
@@ -761,20 +944,21 @@ class SettingsCenter(
             usingDefault -> "默认日夜壁纸 · ${spec.name}"
             else -> "${spec.name} · ${spec.desc}"
         })
-        switchRow(c, 258f, "默认日夜壁纸（随日夜模式自动切换）", prefs.wallpaperDefaultDayNight) { on ->
+        switchRow(c, 244f, "默认日夜壁纸（随日夜模式自动切换）", prefs.wallpaperDefaultDayNight) { on ->
             prefs.wallpaperDefaultDayNight = on
             if (on) usePresetWallpaper(keepDefaultDayNight = true)
             onWallpaperChanged()
             invalidate()
         }
 
-        section(c, "预设风景（9 张）", 306f)
+        section(c, "预设风景（9 张）", 290f)
+        group(c, 306f, 358f)
         chipRow(
             c,
-            350f,
+            330f,
             "点选切换",
             Wallpapers.NAMES,
-            if (usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
+            if (usingGif || usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
         ) { idx ->
             prefs.wallpaper = idx
             usePresetWallpaper(keepDefaultDayNight = false)
@@ -782,18 +966,21 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "自定义静态壁纸", 402f)
-        if (hasCustom && !usingCustom && !usingVideo) {
-            button(c, 1636f, 374f, "使用自定义壁纸", 220f) {
+        section(c, "自定义静态壁纸", 370f)
+        group(c, 388f, 482f)
+        if (hasCustom && !usingCustom && !usingVideo && !usingGif) {
+            button(c, 1596f, 338f, "使用自定义壁纸", 260f) {
                 prefs.wallpaperCustom = true
                 prefs.wallpaperDefaultDayNight = false
                 prefs.videoWallpaperEnabled = false
                 prefs.videoWallpaper = false
+                prefs.gifWallpaperEnabled = false
+                prefs.gifWallpaper = false
                 onWallpaperChanged()
                 invalidate()
             }
         }
-        actionRow(c, 446f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
+        actionRow(c, 412f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
             add("导入" to { onPickImage(false) })
             if (hasDayCustom) {
                 add("删除" to {
@@ -804,7 +991,7 @@ class SettingsCenter(
                 })
             }
         })
-        actionRow(c, 492f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
+        actionRow(c, 454f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
             add("导入" to { onPickImage(true) })
             if (hasNightCustom) {
                 add("删除" to {
@@ -816,8 +1003,9 @@ class SettingsCenter(
             }
         })
 
-        section(c, "动态视频壁纸", 544f)
-        switchRow(c, 586f, "启用视频壁纸", usingVideo) { on ->
+        section(c, "动态视频壁纸", 494f)
+        group(c, 510f, 654f)
+        switchRow(c, 542f, "启用视频壁纸", usingVideo) { on ->
             if (on && !hasVideo) {
                 toast("请先导入视频壁纸")
                 return@switchRow
@@ -827,13 +1015,15 @@ class SettingsCenter(
             if (on) {
                 prefs.wallpaperCustom = false
                 prefs.wallpaperDefaultDayNight = false
+                prefs.gifWallpaperEnabled = false
+                prefs.gifWallpaper = false
             }
             onWallpaperChanged()
             invalidate()
         }
         actionRow(
             c,
-            632f,
+            584f,
             "日间视频",
             if (hasDayVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.sizeBytes(context))}" else "未导入",
             buildList {
@@ -853,7 +1043,7 @@ class SettingsCenter(
         )
         actionRow(
             c,
-            678f,
+            624f,
             "夜间视频",
             if (hasNightVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
             buildList {
@@ -872,14 +1062,74 @@ class SettingsCenter(
             },
         )
 
-        section(c, "壁纸轮播", 730f)
-        switchRow(c, 772f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
+        section(c, "GIF 动图壁纸", 658f)
+        group(c, 674f, 820f)
+        switchRow(c, 708f, "启用动图壁纸", usingGif) { on ->
+            if (on && !hasGif) {
+                toast("请先导入 GIF 动图壁纸")
+                return@switchRow
+            }
+            prefs.gifWallpaperEnabled = on
+            prefs.gifWallpaper = on
+            if (on) {
+                prefs.wallpaperCustom = false
+                prefs.wallpaperDefaultDayNight = false
+                prefs.videoWallpaperEnabled = false
+                prefs.videoWallpaper = false
+            }
+            onWallpaperChanged()
+            invalidate()
+        }
+        actionRow(
+            c,
+            748f,
+            "日间动图",
+            if (hasDayGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.sizeBytes(context))}" else "未导入",
+            buildList {
+                add("导入" to { onPickGif(false) })
+                if (hasDayGif) {
+                    add("删除" to {
+                        GifWallpaper.delete(context)
+                        if (!GifWallpaper.has(context)) {
+                            prefs.gifWallpaperEnabled = false
+                            prefs.gifWallpaper = false
+                        }
+                        onWallpaperChanged()
+                        invalidate()
+                    })
+                }
+            },
+        )
+        actionRow(
+            c,
+            790f,
+            "夜间动图",
+            if (hasNightGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
+            buildList {
+                add("导入" to { onPickGif(true) })
+                if (hasNightGif) {
+                    add("删除" to {
+                        GifWallpaper.deleteNight(context)
+                        if (!GifWallpaper.has(context)) {
+                            prefs.gifWallpaperEnabled = false
+                            prefs.gifWallpaper = false
+                        }
+                        onWallpaperChanged()
+                        invalidate()
+                    })
+                }
+            },
+        )
+
+        section(c, "壁纸轮播", 822f)
+        group(c, 838f, 940f)
+        switchRow(c, 868f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
             prefs.wallpaperCarousel = it
             invalidate()
         }
         chipRow(
             c,
-            818f,
+            908f,
             "轮播间隔",
             WallpaperCarousel.INTERVAL_SECONDS.map { if (it >= 60) "${it / 60} 分钟" else "$it 秒" },
             WallpaperCarousel.INTERVAL_SECONDS.indexOf(prefs.wallpaperCarouselIntervalSec),
@@ -889,11 +1139,13 @@ class SettingsCenter(
         }
     }
 
-    /** 切回预设风景壁纸：关掉自定义静态与视频壁纸（[keepDefaultDayNight] 时保留「默认日夜壁纸」标记）。 */
+    /** 切回预设风景壁纸：关掉自定义静态、视频与 GIF 动图壁纸（[keepDefaultDayNight] 时保留「默认日夜壁纸」标记）。 */
     private fun usePresetWallpaper(keepDefaultDayNight: Boolean) {
         prefs.wallpaperCustom = false
         prefs.videoWallpaperEnabled = false
         prefs.videoWallpaper = false
+        prefs.gifWallpaperEnabled = false
+        prefs.gifWallpaper = false
         prefs.wallpaperDefaultDayNight = keepDefaultDayNight
     }
 
@@ -902,7 +1154,7 @@ class SettingsCenter(
     private fun drawTasks(c: Canvas) {
         val p = Skin.pal
         val tasks = ScheduledTasks.load(prefs)
-        button(c, 460f, 152f, "导入示例", 170f) {
+        button(c, 460f, 148f, "导入示例", 170f) {
             val list = ScheduledTasks.load(prefs)
             val ids = list.map { it.id }.toSet()
             val added = ScheduledTasks.examples().filter { it.id !in ids }
@@ -916,21 +1168,24 @@ class SettingsCenter(
             }
             invalidate()
         }
-        button(c, 650f, 152f, "+ 新建任务", 190f) { openTaskEditor() }
-        section(c, "任务列表（${tasks.size}）", 238f)
+        button(c, 646f, 148f, "+ 新建任务", 190f) { openTaskEditor() }
+        section(c, "任务列表（${tasks.size}）", 232f)
         if (tasks.isEmpty()) {
-            Ui.text(c, "暂无自动任务，可点击「导入示例」或「+ 新建任务」创建规则", 460f, 290f, 22f, p.textDim)
-            Ui.text(c, "支持：开机完成后 / 进入桌面后 → 打开应用 / 开启或关闭热点（可设 0–30 秒延迟）。", 460f, 334f, 19f, p.textFaint)
+            group(c, 252f, 404f)
+            Ui.text(c, "暂无自动任务，可点击「导入示例」或「+ 新建任务」创建规则", 460f, 302f, 21f, p.textDim)
+            Ui.text(c, "支持：开机完成后 / 进入桌面后 → 打开应用 / 开启或关闭热点（可设 0–30 秒延迟）。", 460f, 338f, 18f, p.textFaint)
             return
         }
-        tasks.take(9).forEachIndexed { i, task ->
-            val y = 284f + i * 64f
-            Ui.text(c, Ui.fitText(ScheduledTasks.actionLabel(task, appLabel(task.target)), 24f, 1080f, bold = true), 460f, y + 4f, 24f, p.text, bold = true)
-            Ui.text(c, ScheduledTasks.conditionLabel(task) + if (task.enabled) "" else " · 已停用", 460f, y + 32f, 20f, p.textDim)
-            val swTrack = Ui.rect(1780f, y + 2f, 1848f, y + 32f)
-            Ui.pill(c, swTrack, if (task.enabled) p.accent else p.surfaceSoft, if (task.enabled) null else p.stroke)
-            Ui.circle(c, if (task.enabled) 1833f else 1795f, y + 17f, 11f, if (task.enabled) p.accentInk else p.textDim)
-            hit(Ui.rect(1760f, y - 8f, 1860f, y + 42f)) {
+        val shown = tasks.take(9)
+        val groupBottom = minOf(930f, 270f + shown.size * 68f + 6f)
+        group(c, 252f, groupBottom)
+        shown.forEachIndexed { i, task ->
+            val rowTop = 270f + i * 68f
+            if (i > 0) line(c, rowTop - 4f)
+            Ui.text(c, Ui.fitText(ScheduledTasks.actionLabel(task, appLabel(task.target)), 23f, 1060f, bold = true), 460f, rowTop + 16f, 23f, p.text, bold = true)
+            Ui.text(c, ScheduledTasks.conditionLabel(task) + if (task.enabled) "" else " · 已停用", 460f, rowTop + 44f, 19f, p.textDim)
+            iosSwitch(c, rowTop + 30f, task.enabled, right = 1846f)
+            hit(Ui.rect(1756f, rowTop + 2f, 1858f, rowTop + 60f)) {
                 val list = ScheduledTasks.load(prefs)
                 val idx = list.indexOfFirst { it.id == task.id }
                 if (idx >= 0) {
@@ -941,9 +1196,9 @@ class SettingsCenter(
                 }
                 invalidate()
             }
-            val delRect = Ui.rect(1636f, y - 2f, 1736f, y + 36f)
-            Ui.pill(c, delRect, p.surfaceSoft, p.stroke)
-            Ui.text(c, "删除", delRect.centerX(), delRect.centerY(), 19f, p.danger, bold = true, align = Ui.Align.CENTER)
+            val delRect = Ui.rect(1608f, rowTop + 12f, 1730f, rowTop + 48f)
+            Ui.fillRound(c, delRect, 12f, p.surfaceSoft)
+            Ui.text(c, "删除", delRect.centerX(), delRect.centerY(), 18f, p.danger, bold = true, align = Ui.Align.CENTER)
             hit(delRect) {
                 val list = ScheduledTasks.load(prefs).filter { it.id != task.id }.toMutableList()
                 ScheduledTasks.save(prefs, list)
@@ -953,9 +1208,10 @@ class SettingsCenter(
             }
         }
         if (tasks.size > 9) {
-            Ui.text(c, "仅显示前 9 条，共 ${tasks.size} 条", 460f, 900f, 19f, p.textFaint)
+            Ui.text(c, "仅显示前 9 条，共 ${tasks.size} 条", 460f, 892f, 18f, p.textFaint)
         }
-        Ui.text(c, "开机任务在开机广播后按延迟触发；进桌面任务在每次桌面进程启动后按延迟触发。", 460f, 936f, 19f, p.textFaint)
+        val noteY = if (tasks.size > 9) 928f else 894f
+        Ui.text(c, "开机任务在开机广播后按延迟触发；进桌面任务在每次桌面进程启动后按延迟触发。", 460f, noteY, 18f, p.textFaint)
     }
 
     private fun appLabel(pkg: String): String? {
@@ -1048,8 +1304,9 @@ class SettingsCenter(
 
     private fun drawCards(c: Canvas) {
         val p = Skin.pal
-        section(c, "卡片风格", 170f)
-        sliderRow(c, 216f, "卡片透明度", prefs.cardOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
+        section(c, "卡片风格", 166f)
+        group(c, 186f, 398f)
+        sliderRow(c, 218f, "卡片透明度", prefs.cardOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
             prefs.cardOpacity = v
             onCardStyleChanged()
         }
@@ -1063,28 +1320,27 @@ class SettingsCenter(
             onCardStyleChanged()
             invalidate()
         }
-        uiText13(c, "自选颜色会按日/夜主题自动派生卡片内嵌层级；透明度对卡片与内嵌块同时生效。", 366f)
+        uiText13(c, "自选颜色会按日/夜主题自动派生卡片内嵌层级；透明度对卡片与内嵌块同时生效。", 372f)
 
-        section(c, "桌面卡片（首页底部卡片行）", 420f)
+        section(c, "桌面卡片（首页底部卡片行）", 418f)
+        group(c, 438f, 836f)
         val layout = CardLayout.normalize(cardStore.load() ?: CardLayout.DEFAULT)
         val sizeLabels = CardLayout.Size.values().map { it.label }
         layout.forEachIndexed { i, slot ->
-            val y = 462f + i * 58f
-            Ui.text(c, "${CardLayout.title(slot.id)}卡", 460f, y, 24f, p.text, bold = true)
-            val widths = sizeLabels.map { Ui.textWidth(it, 19f, bold = true) + 30f }
+            val y = 472f + i * 54f
+            Ui.text(c, "${CardLayout.title(slot.id)}卡", 460f, y, 22f, p.text, bold = true)
+            val widths = sizeLabels.map { Ui.textWidth(it, 18f, bold = true) + 26f }
             val gap = 10f
             val total = widths.sum() + gap * (widths.size - 1)
-            optionChips(c, 1780f - total - 140f, y, sizeLabels, slot.size.ordinal, 19f, hits) { idx ->
+            optionChips(c, 1780f - total - 140f, y, sizeLabels, slot.size.ordinal, 18f, hits) { idx ->
                 val next = CardLayout.withSize(layout, slot.id, CardLayout.Size.values()[idx])
                 cardStore.save(next)
                 onCardLayoutChanged()
                 invalidate()
             }
-            val track = Ui.rect(1780f, y - 13f, 1848f, y + 17f)
-            Ui.text(c, "显示", 1740f, y + 2f, 19f, p.textDim, align = Ui.Align.RIGHT)
-            Ui.pill(c, track, if (slot.visible) p.accent else p.surfaceSoft, if (slot.visible) null else p.stroke)
-            Ui.circle(c, if (slot.visible) 1833f else 1795f, y + 2f, 11f, if (slot.visible) p.accentInk else p.textDim)
-            hit(Ui.rect(1750f, y - 22f, 1860f, y + 26f)) {
+            Ui.text(c, "显示", 1746f, y + 1f, 18f, p.textDim, align = Ui.Align.RIGHT)
+            iosSwitch(c, y + 1f, slot.visible)
+            hit(Ui.rect(1730f, y - 22f, 1862f, y + 26f)) {
                 val next = CardLayout.withVisible(layout, slot.id, !slot.visible)
                 if (next == layout) {
                     toast("至少保留一张可见卡片")
@@ -1095,10 +1351,10 @@ class SettingsCenter(
                 invalidate()
             }
         }
-        val resetRect = Ui.rect(460f, 758f, 760f, 808f)
-        val quickRect = Ui.rect(780f, 758f, 1060f, 808f)
-        Ui.pill(c, resetRect, p.surfaceSoft, p.stroke)
-        Ui.text(c, "恢复默认布局与风格", resetRect.centerX(), resetRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
+        val resetRect = Ui.rect(460f, 748f, 760f, 796f)
+        val quickRect = Ui.rect(776f, 748f, 1056f, 796f)
+        Ui.fillRound(c, resetRect, 14f, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x14))
+        Ui.text(c, "恢复默认布局与风格", resetRect.centerX(), resetRect.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
         hit(resetRect) {
             cardStore.save(CardLayout.DEFAULT)
             prefs.cardOpacity = CardStyle.DEFAULT_OPACITY
@@ -1109,10 +1365,10 @@ class SettingsCenter(
             toast("已恢复默认卡片布局与风格")
             invalidate()
         }
-        Ui.pill(c, quickRect, p.accentSoft, p.accent)
-        Ui.text(c, "配置快捷应用卡…", quickRect.centerX(), quickRect.centerY(), 21f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        Ui.fillRound(c, quickRect, 14f, p.accentSoft)
+        Ui.text(c, "配置快捷应用卡…", quickRect.centerX(), quickRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
         hit(quickRect) { onOpenQuickEdit() }
-        uiText13(c, "尺寸档位：自适应 / 小 / 中 / 大；隐藏最后一张会被拒绝。", 846f)
+        uiText13(c, "尺寸档位：自适应 / 小 / 中 / 大；隐藏最后一张会被拒绝。", 870f)
     }
 
     private fun uiText13(c: Canvas, text: String, y: Float) {
@@ -1123,28 +1379,31 @@ class SettingsCenter(
 
     private fun drawOverlays(c: Canvas) {
         val p = Skin.pal
-        section(c, "车控弹窗", 170f)
+        section(c, "车控弹窗", 166f)
+        group(c, 186f, 246f)
         sliderRow(c, 216f, "空调弹窗透明度", prefs.climateOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
             prefs.climateOpacity = v
             onUiPrefsChanged()
         }
-        section(c, "桌面浮层", 286f)
-        sliderRow(c, 332f, "应用抽屉透明度", prefs.drawerOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
+        section(c, "桌面浮层", 282f)
+        group(c, 302f, 424f)
+        sliderRow(c, 334f, "应用抽屉透明度", prefs.drawerOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
             prefs.drawerOpacity = v
             onUiPrefsChanged()
         }
-        sliderRow(c, 382f, "最近任务浮层透明度", prefs.floatOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
+        sliderRow(c, 386f, "最近任务浮层透明度", prefs.floatOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
             prefs.floatOpacity = v
             onUiPrefsChanged()
         }
-        section(c, "系统弹窗", 446f)
-        sliderRow(c, 492f, "设置与通用弹窗透明度", prefs.dialogOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
+        section(c, "系统弹窗", 458f)
+        group(c, 478f, 618f)
+        sliderRow(c, 510f, "设置与通用弹窗透明度", prefs.dialogOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
             prefs.dialogOpacity = v
             onUiPrefsChanged()
         }
-        val resetRect = Ui.rect(460f, 560f, 820f, 612f)
-        Ui.pill(c, resetRect, p.accentSoft, p.accent)
-        Ui.text(c, "恢复全部浮层默认透明度", resetRect.centerX(), resetRect.centerY(), 21f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        val resetRect = Ui.rect(460f, 548f, 820f, 596f)
+        Ui.fillRound(c, resetRect, 14f, p.accentSoft)
+        Ui.text(c, "恢复全部浮层默认透明度", resetRect.centerX(), resetRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
         hit(resetRect) {
             prefs.climateOpacity = 100
             prefs.drawerOpacity = 100
@@ -1154,67 +1413,75 @@ class SettingsCenter(
             toast("已恢复全部浮层默认透明度")
             invalidate()
         }
-        uiText13(c, "四档透明度互相独立：分别作用于空调弹窗、全部应用抽屉、最近任务与设置/通用弹窗的卡面（0–100%）。", 664f)
-        uiText13(c, "透明度只影响卡面与内嵌块，1px 描边与文字保持清晰可读。", 700f)
+        uiText13(c, "四档透明度互相独立：分别作用于空调弹窗、全部应用抽屉、最近任务与设置/通用弹窗的卡面（0–100%）。", 660f)
+        uiText13(c, "透明度只影响卡面与内嵌块，1px 描边与文字保持清晰可读。", 696f)
     }
 
     // ---------------------------------------------------------------- 氛围灯（参考 cardesk，如实降级）
 
     private fun drawAmbient(c: Canvas) {
         val p = Skin.pal
-        section(c, "音乐律动氛围灯", 170f)
-        switchRow(c, 216f, "启用氛围灯", prefs.ambientEnabled) {
+        val mode = prefs.ambientMode
+        section(c, "音乐律动氛围灯", 166f)
+        group(c, 186f, 358f)
+        switchRow(c, 218f, "启用氛围灯", prefs.ambientEnabled) {
             prefs.ambientEnabled = it
             invalidate()
         }
-        switchRow(c, 272f, "仅夜间模式启用", prefs.ambientNightOnly) {
+        line(c, 250f)
+        switchRow(c, 280f, "仅夜间模式启用", prefs.ambientNightOnly) {
             prefs.ambientNightOnly = it
             invalidate()
         }
         val active = prefs.ambientEnabled && (!prefs.ambientNightOnly || prefs.nightMode)
-        valueRow(c, 332f, "当前状态", if (active) "已启用（偏好已保存）" else "未启用 / 当前模式不生效")
-        Ui.text(c, "车控通道：${VehicleBridge.source} · 实车氛围灯适配层尚未接入，本页仅保存偏好并在下方预览。", 460f, 378f, 20f, p.textFaint)
-        section(c, "颜色与亮度", 448f)
-        chipRow(c, 494f, "颜色模式", listOf("随音乐律动", "固定色"), prefs.ambientMode) { idx ->
+        line(c, 312f)
+        valueRow(c, 336f, "当前状态", if (active) "已启用（偏好已保存）" else "未启用 / 当前模式不生效")
+        Ui.text(c, "车控通道：${VehicleBridge.source} · 实车氛围灯适配层尚未接入，本页仅保存偏好并在下方预览。", 460f, 394f, 18f, p.textFaint)
+
+        val brightY = if (mode == 1) 588f else 538f
+        section(c, "颜色与亮度", 438f)
+        group(c, 458f, brightY + 36f)
+        chipRow(c, 492f, "颜色模式", listOf("随音乐律动", "固定色"), mode) { idx ->
             prefs.ambientMode = idx
             invalidate()
         }
-        if (prefs.ambientMode == 1) {
-            chipRow(c, 546f, "固定颜色", ambientColors.map { it.first }, prefs.ambientFixedColor) { idx ->
+        if (mode == 1) {
+            chipRow(c, 540f, "固定颜色", ambientColors.map { it.first }, prefs.ambientFixedColor) { idx ->
                 prefs.ambientFixedColor = idx
                 invalidate()
             }
         }
-        val brightY = if (prefs.ambientMode == 1) 606f else 560f
         sliderRow(c, brightY, "亮度", prefs.ambientBrightness, 10, 100, "%") { v ->
             prefs.ambientBrightness = v
             invalidate()
         }
-        section(c, "颜色预览", 680f)
-        val rect = Ui.rect(460f, 706f, 1856f, 812f)
+        section(c, "颜色预览", brightY + 76f)
+        val rect = Ui.rect(460f, brightY + 100f, 1856f, brightY + 202f)
+        group(c, brightY + 86f, brightY + 224f)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         val a = (prefs.ambientBrightness / 100f).coerceIn(0.1f, 1f)
-        if (prefs.ambientMode == 0) {
+        if (mode == 0) {
             val colors = intArrayOf(
                 0xFFFF4D4F.toInt(), 0xFFFF9F1C.toInt(), 0xFFFFE066.toInt(),
                 0xFF34D399.toInt(), 0xFF16C2B2.toInt(), 0xFF3B82F6.toInt(), 0xFF9B6DFF.toInt(),
             ).map { Ui.withAlpha(it, (((it ushr 24) and 0xFF) * a).toInt().coerceIn(0, 255)) }.toIntArray()
             paint.shader = android.graphics.LinearGradient(rect.left, 0f, rect.right, 0f, colors, null, android.graphics.Shader.TileMode.CLAMP)
-            c.drawRoundRect(rect, 26f, 26f, paint)
+            c.drawRoundRect(rect, 18f, 18f, paint)
         } else {
             val color = ambientColors[prefs.ambientFixedColor].second
-            Ui.fillRound(c, rect, 26f, Ui.withAlpha(color, (((color ushr 24) and 0xFF) * a).toInt().coerceIn(0, 255)))
+            Ui.fillRound(c, rect, 18f, Ui.withAlpha(color, (((color ushr 24) and 0xFF) * a).toInt().coerceIn(0, 255)))
         }
-        Ui.strokeRound(c, rect, 26f, p.stroke, 1.2f)
-        Ui.text(c, "以上仅为界面预览；接入原车氛围灯 SDK 后可同步下发颜色与亮度。", 460f, 852f, 20f, p.textFaint)
+        Ui.strokeRound(c, rect, 18f, p.stroke, 1.1f)
+        Ui.text(c, "以上仅为界面预览；接入原车氛围灯 SDK 后可同步下发颜色与亮度。", 460f, brightY + 256f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 启停控制（参考 cardesk）
 
     private fun drawAutostop(c: Canvas) {
         val p = Skin.pal
-        section(c, "发动机启停（ISS）", 170f)
-        switchRow(c, 216f, "开机后自动关闭启停", prefs.issKeepEnabled) { on ->
+        section(c, "发动机启停（ISS）", 166f)
+        group(c, 186f, 292f)
+        switchRow(c, 218f, "开机后自动关闭启停", prefs.issKeepEnabled) { on ->
             prefs.issKeepEnabled = on
             if (on) {
                 writeIss(false)
@@ -1223,24 +1490,25 @@ class SettingsCenter(
             }
             invalidate()
         }
-        Ui.text(c, "开启后会在桌面启动时尝试向车控写入关闭启停；关闭则不改动车机逻辑。", 460f, 264f, 20f, p.textDim)
-        section(c, "车机当前状态", 330f)
+        Ui.text(c, "开启后会在桌面启动时尝试向车控写入关闭启停；关闭则不改动车机逻辑。", 460f, 262f, 18f, p.textDim)
+        section(c, "车机当前状态", 328f)
+        group(c, 348f, 514f)
         if (issState == null && !issLoading) refreshIssState()
-        valueRow(c, 374f, "启停", issState ?: "读取中…")
-        val offRect = Ui.rect(460f, 424f, 700f, 478f)
-        val onRect = Ui.rect(724f, 424f, 964f, 478f)
-        val refreshRect = Ui.rect(988f, 424f, 1168f, 478f)
-        Ui.pill(c, offRect, p.accentSoft, p.accent)
-        Ui.text(c, "立即关闭启停", offRect.centerX(), offRect.centerY(), 21f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        valueRow(c, 382f, "启停", issState ?: "读取中…")
+        val offRect = Ui.rect(460f, 430f, 700f, 478f)
+        val onRect = Ui.rect(716f, 430f, 956f, 478f)
+        val refreshRect = Ui.rect(972f, 430f, 1152f, 478f)
+        Ui.fillRound(c, offRect, 14f, p.accentSoft)
+        Ui.text(c, "立即关闭启停", offRect.centerX(), offRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
         hit(offRect) { writeIss(false) }
-        Ui.pill(c, onRect, p.surfaceSoft, p.stroke)
-        Ui.text(c, "立即开启启停", onRect.centerX(), onRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.fillRound(c, onRect, 14f, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x14))
+        Ui.text(c, "立即开启启停", onRect.centerX(), onRect.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
         hit(onRect) { writeIss(true) }
-        Ui.pill(c, refreshRect, p.surfaceSoft, p.stroke)
-        Ui.text(c, "刷新状态", refreshRect.centerX(), refreshRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.fillRound(c, refreshRect, 14f, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x14))
+        Ui.text(c, "刷新状态", refreshRect.centerX(), refreshRect.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
         hit(refreshRect) { issState = null; refreshIssState(); invalidate() }
-        Ui.text(c, "写入口径：AdaptAPI 功能号 SETTING_FUNC_ENGINE_STOP_START（0x20020100），仅 0/1 有效。", 460f, 540f, 20f, p.textFaint)
-        Ui.text(c, "模拟器 / 未连接车控时如实提示不可用，不假装写入成功。", 460f, 576f, 20f, p.textFaint)
+        Ui.text(c, "写入口径：AdaptAPI 功能号 SETTING_FUNC_ENGINE_STOP_START（0x20020100），仅 0/1 有效。", 460f, 556f, 18f, p.textFaint)
+        Ui.text(c, "模拟器 / 未连接车控时如实提示不可用，不假装写入成功。", 460f, 588f, 18f, p.textFaint)
     }
 
     private fun refreshIssState() {
@@ -1279,21 +1547,22 @@ class SettingsCenter(
         val p = Skin.pal
         SystemSettingsCatalog.warmAsync(context)
         val entries = SystemSettingsCatalog.entries()
-        button(c, 1420f, 92f, "重新扫描", 160f) {
+        button(c, 1420f, 90f, "重新扫描", 160f) {
             SystemSettingsCatalog.invalidate()
             SystemSettingsCatalog.warmAsync(context)
             toast("正在重新扫描原厂设置入口…")
             postDelayed({ invalidate() }, 800L)
         }
-        button(c, 1596f, 92f, "系统设置", 200f) { openSystemSettings() }
+        button(c, 1592f, 90f, "系统设置", 200f) { openSystemSettings() }
         section(c, "原厂设置入口", 178f)
         if (entries.isEmpty()) {
             val warmed = SystemSettingsCatalog.isWarmed()
+            group(c, 198f, 292f)
             Ui.text(
                 c,
                 if (warmed) "这台车机没有解析到原厂设置入口（原厂设置包可能未安装或被禁用）" else "正在扫描原厂设置入口…",
                 460f,
-                222f,
+                240f,
                 20f,
                 p.textDim,
             )
@@ -1301,17 +1570,19 @@ class SettingsCenter(
             return
         }
         val shown = entries.take(38)
+        val rows = (shown.size + 1) / 2
+        group(c, 198f, minOf(1016f, 222f + rows * 42f + 10f))
         shown.forEachIndexed { i, entry ->
             val left = 460f + (i % 2) * 700f
             val y = 222f + (i / 2) * 42f
-            Ui.text(c, Ui.fitText(entry.label, 20f, 400f), left, y, 20f, p.text)
-            Ui.text(c, Ui.fitText(entry.source, 18f, 240f), left + 660f, y, 18f, p.textDim, align = Ui.Align.RIGHT)
-            hit(Ui.rect(left - 12f, y - 20f, left + 672f, y + 20f)) {
+            Ui.text(c, Ui.fitText(entry.label, 19f, 420f), left, y + 12f, 19f, p.text)
+            Ui.text(c, Ui.fitText(entry.source, 17f, 240f), left + 664f, y + 12f, 17f, p.textDim, align = Ui.Align.RIGHT)
+            hit(Ui.rect(left - 12f, y - 8f, left + 676f, y + 34f)) {
                 if (!SystemSettingsCatalog.open(context, entry)) toast("打不开：${entry.label}")
             }
         }
         if (entries.size > shown.size) {
-            Ui.text(c, "仅显示前 ${shown.size} 项，共 ${entries.size} 项", 460f, 1024f, 20f, p.textFaint)
+            Ui.text(c, "仅显示前 ${shown.size} 项，共 ${entries.size} 项", 460f, 1024f, 18f, p.textFaint)
         }
     }
 
@@ -1319,8 +1590,9 @@ class SettingsCenter(
 
     private fun drawLan(c: Canvas) {
         val p = Skin.pal
-        section(c, "局域网传输", 170f)
-        Ui.text(c, "车机开一个 HTTP 服务：同一局域网 / 车机热点下的电脑用浏览器即可浏览、上传、下载车机文件。", 460f, 214f, 19f, p.textDim)
+        section(c, "局域网传输", 166f)
+        group(c, 186f, 504f)
+        Ui.text(c, "车机开一个 HTTP 服务：同一局域网 / 车机热点下的电脑用浏览器即可浏览、上传、下载车机文件。", 460f, 216f, 18f, p.textDim)
         val ip = LanServer.localIpv4() ?: "未连接网络"
         valueRow(c, 262f, "服务状态", if (LanServer.running) "运行中 · 端口 ${LanServer.PORT}" else "已停止")
         valueRow(c, 304f, "访问地址", "http://$ip:${LanServer.PORT}/")
@@ -1341,21 +1613,23 @@ class SettingsCenter(
                 "刷新" to { invalidate() },
             ),
         )
-        Ui.text(c, "目录在应用外部私有目录（免存储权限），adb 或电脑浏览器都能直接读写。", 460f, 510f, 19f, p.textFaint)
+        Ui.text(c, "目录在应用外部私有目录（免存储权限），adb 或电脑浏览器都能直接读写。", 460f, 530f, 18f, p.textFaint)
 
-        section(c, "目录内容", 560f)
+        section(c, "目录内容", 574f)
         val files = LanServer.root(context).listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
         if (files.isEmpty()) {
-            Ui.text(c, "目录为空：在电脑浏览器打开上面的地址上传文件。", 460f, 602f, 20f, p.textDim)
+            group(c, 594f, 664f)
+            Ui.text(c, "目录为空：在电脑浏览器打开上面的地址上传文件。", 460f, 628f, 19f, p.textDim)
             return
         }
+        group(c, 594f, minOf(1008f, 606f + minOf(files.size, 10) * 34f + 14f))
         files.take(10).forEachIndexed { i, f ->
-            val y = 602f + i * 34f
+            val y = 626f + i * 34f
             Ui.text(c, Ui.fitText(f.name, 19f, 900f), 460f, y, 19f, p.text)
-            Ui.text(c, Diagnostics.humanBytes(f.length()), 1856f, y, 20f, p.textDim, align = Ui.Align.RIGHT)
+            Ui.text(c, Diagnostics.humanBytes(f.length()), 1856f, y, 19f, p.textDim, align = Ui.Align.RIGHT)
         }
         if (files.size > 10) {
-            Ui.text(c, "仅显示最近 10 个，共 ${files.size} 个", 460f, 602f + 10 * 34f, 20f, p.textFaint)
+            Ui.text(c, "仅显示最近 10 个，共 ${files.size} 个", 460f, 606f + 10 * 34f + 26f, 18f, p.textFaint)
         }
     }
 
@@ -1363,46 +1637,56 @@ class SettingsCenter(
 
     private fun drawVehicleInfo(c: Canvas) {
         val p = Skin.pal
-        section(c, "车控通道", 170f)
-        valueRow(c, 212f, "数据来源", state.vehicleSource)
-        valueRow(c, 254f, "车辆连接", if (state.vehicleReal) "已连接实车 · 写入生效" else "未连接车辆 · 数据未接入")
-        valueRow(c, 296f, "最近错误", VehicleBridge.lastError ?: "—")
-        button(c, 460f, 330f, "重新探测", 160f) {
+        section(c, "车控通道", 166f)
+        group(c, 186f, 406f)
+        valueRow(c, 220f, "数据来源", state.vehicleSource)
+        line(c, 246f)
+        valueRow(c, 268f, "车辆连接", if (state.vehicleReal) "已连接实车 · 写入生效" else "未连接车辆 · 数据未接入")
+        line(c, 294f)
+        valueRow(c, 316f, "最近错误", VehicleBridge.lastError ?: "—")
+        button(c, 460f, 342f, "重新探测", 160f) {
             VehicleBridge.start(context)
             onReprobe()
             invalidate()
         }
 
-        section(c, "行驶数据", 400f)
+        section(c, "行驶数据", 432f)
         val v = state.vehicle
         val real = state.vehicleReal
-        valueRow(c, 442f, "续航", if (real) "${v.rangeKm} km" else "—")
-        valueRow(c, 484f, "燃料", if (real) String.format(Locale.US, "%.1f L · %d%%", v.fuelL, v.fuelPct) else "—")
-        valueRow(c, 526f, "总里程", if (real) "${v.odoKm} km" else "—")
-        valueRow(c, 568f, "四轮胎压", if (real) v.tiresKpa.joinToString(" / ") { "$it" } + " kPa" else "—")
+        group(c, 452f, 628f)
+        valueRow(c, 486f, "续航", if (real) "${v.rangeKm} km" else "—")
+        line(c, 510f)
+        valueRow(c, 530f, "燃料", if (real) String.format(Locale.US, "%.1f L · %d%%", v.fuelL, v.fuelPct) else "—")
+        line(c, 554f)
+        valueRow(c, 574f, "总里程", if (real) "${v.odoKm} km" else "—")
+        line(c, 598f)
+        valueRow(c, 616f, "四轮胎压", if (real) v.tiresKpa.joinToString(" / ") { "$it" } + " kPa" else "—")
 
         val cl = state.climate
-        section(c, "空调", 620f)
+        section(c, "空调", 652f)
+        group(c, 672f, 766f)
         valueRow(
             c,
-            662f,
+            704f,
             "当前状态",
             if (!real) "—" else (if (cl.power) "运行中" else "已关闭") +
                 String.format(Locale.US, " · 主驾 %.1f℃ · 副驾 %.1f℃ · 风量 %d 档", cl.driverTemp, cl.passengerTemp, cl.fan),
         )
-        valueRow(c, 704f, "最近写入", state.lastVehicleWrite.ifEmpty { "还没有操作" })
+        line(c, 730f)
+        valueRow(c, 744f, "最近写入", state.lastVehicleWrite.ifEmpty { "还没有操作" })
 
-        section(c, "其它", 756f)
+        section(c, "其它", 794f)
+        group(c, 814f, 900f)
         val modeIndex = Prefs.DRIVE_MODES.indexOf(state.driveMode).coerceAtLeast(0)
-        valueRow(c, 798f, "驾驶模式", Prefs.DRIVE_MODE_LABELS.getOrElse(modeIndex) { "—" })
-        valueRow(c, 840f, "360 环影", if (VehicleBridge.is360On) "开启" else "关闭")
+        valueRow(c, 842f, "驾驶模式", Prefs.DRIVE_MODE_LABELS.getOrElse(modeIndex) { "—" })
+        valueRow(c, 878f, "360 环影", if (VehicleBridge.is360On) "开启" else "关闭")
 
         Ui.text(
             c,
             "续航 / 燃料 / 总里程来自 AdaptAPI SensorManager，胎压来自 TPMS 通道；未连接实车时显示「—」，不拿模拟值充数。",
             460f,
-            900f,
-            19f,
+            932f,
+            18f,
             p.textFaint,
         )
     }
@@ -1412,63 +1696,71 @@ class SettingsCenter(
     private fun drawDiagnostics(c: Canvas) {
         val p = Skin.pal
         val info = profile
-        section(c, "设备与平台", 170f)
-        valueRow(c, 212f, "系统", "Android ${PlatformRules.androidName(info.sdkInt)}（API ${info.sdkInt}） · ${info.abi.ifEmpty { "—" }}")
-        valueRow(c, 254f, "屏幕", "${info.screenWidth}×${info.screenHeight} · ${info.densityDpi}dpi · 缩放 ${String.format(Locale.US, "%.3f", info.designScale)}")
-        valueRow(c, 296f, "平台", "${info.platform.label}（${if (info.overridden) "手动指定" else "自动识别"}）")
-        valueRow(c, 338f, "签名", "平台签名 ${if (info.platformSigned) "是" else "否"} · 系统 UID ${if (info.systemUid) "是（1000）" else "否"}")
-        valueRow(c, 380f, "车控通道", VehicleBridge.source)
-        button(c, 460f, 410f, "重新探测", 160f) {
+        section(c, "设备与平台", 166f)
+        group(c, 186f, 478f)
+        valueRow(c, 220f, "系统", "Android ${PlatformRules.androidName(info.sdkInt)}（API ${info.sdkInt}） · ${info.abi.ifEmpty { "—" }}")
+        line(c, 246f)
+        valueRow(c, 266f, "屏幕", "${info.screenWidth}×${info.screenHeight} · ${info.densityDpi}dpi · 缩放 ${String.format(Locale.US, "%.3f", info.designScale)}")
+        line(c, 292f)
+        valueRow(c, 312f, "平台", "${info.platform.label}（${if (info.overridden) "手动指定" else "自动识别"}）")
+        line(c, 336f)
+        valueRow(c, 358f, "签名", "平台签名 ${if (info.platformSigned) "是" else "否"} · 系统 UID ${if (info.systemUid) "是（1000）" else "否"}")
+        line(c, 380f)
+        valueRow(c, 404f, "车控通道", VehicleBridge.source)
+        button(c, 460f, 424f, "重新探测", 160f) {
             caps = null
             onReprobe()
         }
-        section(c, "系统能力", 486f)
+        section(c, "系统能力", 520f)
+        group(c, 540f, 804f)
         val list = caps ?: SystemOps.capabilityReport(context).also { caps = it }
         list.forEachIndexed { i, (capability, ok) ->
             val left = 460f + (i % 2) * 700f
-            val y = 528f + (i / 2) * 40f
+            val y = 576f + (i / 2) * 40f
             Ui.text(c, capability.label, left, y, 19f, p.text)
             val pill = Ui.rect(left + 520f, y - 16f, left + 660f, y + 16f)
-            Ui.pill(c, pill, if (ok) p.accentSoft else p.surfaceSoft, if (ok) null else p.stroke)
+            Ui.fillRound(c, pill, 16f, if (ok) p.accentSoft else Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x14))
             Ui.text(
                 c,
                 if (ok) "可用" else "不可用",
                 pill.centerX(),
                 pill.centerY(),
-                18f,
+                17f,
                 if (ok) p.accentLight else p.textDim,
                 bold = ok,
                 align = Ui.Align.CENTER,
             )
         }
-        Ui.text(c, "「不可用」表示当前包没有对应权限；system 包（平台签名 + uid 1000）才会全部可用。", 460f, 800f, 19f, p.textFaint)
+        Ui.text(c, "「不可用」表示当前包没有对应权限；system 包（平台签名 + uid 1000）才会全部可用。", 460f, 838f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 重启车机
 
     private fun drawRestart(c: Canvas) {
         val p = Skin.pal
-        section(c, "重启车机", 170f)
-        Ui.text(c, "将关闭所有应用并重新启动系统，约需 40 秒。行驶中请勿操作。", 460f, 222f, 20f, p.textDim)
-        Ui.text(c, "需要 REBOOT 权限（system 包）或 root；无权限时会如实提示失败。", 460f, 258f, 19f, p.textFaint)
+        section(c, "重启车机", 166f)
+        group(c, 186f, if (restartArmed) 448f else 404f)
+        Ui.text(c, "将关闭所有应用并重新启动系统，约需 40 秒。行驶中请勿操作。", 460f, 222f, 19f, p.textDim)
+        Ui.text(c, "需要 REBOOT 权限（system 包）或 root；无权限时会如实提示失败。", 460f, 256f, 18f, p.textFaint)
+        line(c, 282f)
         valueRow(
             c,
-            306f,
+            310f,
             "重启能力",
             if (SystemOps.isAvailable(context, SystemOps.Capability.REBOOT)) "可用" else "不可用（需 system 包）",
         )
         if (!restartArmed) {
-            button(c, 460f, 350f, "立即重启", 220f) {
+            button(c, 460f, 342f, "立即重启", 220f) {
                 restartArmed = true
                 invalidate()
             }
         } else {
-            button(c, 460f, 350f, "确认重启车机", 260f) { reboot() }
-            button(c, 740f, 350f, "取消", 140f) {
+            button(c, 460f, 342f, "确认重启车机", 260f) { reboot() }
+            button(c, 736f, 342f, "取消", 140f) {
                 restartArmed = false
                 invalidate()
             }
-            Ui.text(c, "再点一次「确认重启车机」才会真正重启。", 460f, 432f, 20f, p.warn)
+            Ui.text(c, "再点一次「确认重启车机」才会真正重启。", 460f, 414f, 19f, p.warn)
         }
     }
 
@@ -1487,14 +1779,17 @@ class SettingsCenter(
     private fun drawLogs(c: Canvas) {
         val p = Skin.pal
         val levels = listOf(LogLevel.ERROR, LogLevel.WARN, LogLevel.INFO, LogLevel.DEBUG)
-        section(c, "日志级别", 170f)
-        chipRow(c, 214f, "落盘级别", listOf("仅错误", "错误+警告", "错误+警告+信息", "全部（含调试）"), levels.indexOf(Logx.level())) { idx ->
+        section(c, "日志级别", 166f)
+        group(c, 186f, 412f)
+        chipRow(c, 220f, "落盘级别", listOf("仅错误", "错误+警告", "错误+警告+信息", "全部（含调试）"), levels.indexOf(Logx.level())) { idx ->
             Logx.setLevel(levels[idx])
             invalidate()
         }
-        valueRow(c, 262f, "当前占用", Diagnostics.humanBytes(Logx.totalBytes()))
-        valueRow(c, 304f, "导出目录", "Download/E03Launcher/")
-        buttonRow(c, 336f, listOf(
+        line(c, 252f)
+        valueRow(c, 276f, "当前占用", Diagnostics.humanBytes(Logx.totalBytes()))
+        line(c, 302f)
+        valueRow(c, 324f, "导出目录", "Download/E03Launcher/")
+        buttonRow(c, 348f, listOf(
             "导出诊断包" to { LogTools.export(context) { msg -> LogTools.toast(context, msg) } },
             "导出并分享" to { LogTools.exportAndShare(context) { msg -> if (msg.isNotEmpty()) LogTools.toast(context, msg) } },
             "清空日志" to {
@@ -1504,9 +1799,10 @@ class SettingsCenter(
                 }
             },
         ))
-        section(c, "最近日志", 426f)
+        section(c, "最近日志", 436f)
+        group(c, 456f, 952f)
         LogTools.preview(16).split('\n').filter { it.isNotBlank() }.forEachIndexed { i, text ->
-            Ui.text(c, Ui.fitText(text, 18f, 1370f), 460f, 468f + i * 30f, 18f, p.textDim)
+            Ui.text(c, Ui.fitText(text, 17f, 1370f), 460f, 490f + i * 28f, 17f, p.textDim)
         }
     }
 
@@ -1514,25 +1810,29 @@ class SettingsCenter(
 
     private fun drawHotspot(c: Canvas) {
         val p = Skin.pal
-        section(c, "自动热点", 170f)
-        switchRow(c, 214f, "开机 / 进桌面自动开启热点", prefs.hotspotAuto) {
+        section(c, "自动热点", 166f)
+        group(c, 186f, 256f)
+        switchRow(c, 218f, "开机 / 进桌面自动开启热点", prefs.hotspotAuto) {
             prefs.hotspotAuto = it
             invalidate()
         }
-        section(c, "当前状态", 268f)
+        section(c, "当前状态", 286f)
+        group(c, 306f, 410f)
         val state = HotspotController.getApState(context)
         val ssid = HotspotController.readSsid(context)
-        valueRow(c, 310f, "热点状态", HotspotController.stateLabel(state) + if (ssid.isNullOrEmpty()) "" else " · $ssid")
-        valueRow(c, 352f, "最近自动执行", prefs.stringValue(HotspotController.KEY_AUTO_LAST_RESULT, "").ifEmpty { "尚未执行" })
-        section(c, "手动控制", 406f)
-        chipRow(c, 450f, "立即操作", listOf("开启热点", "关闭热点"), -1) { idx ->
+        valueRow(c, 338f, "热点状态", HotspotController.stateLabel(state) + if (ssid.isNullOrEmpty()) "" else " · $ssid")
+        line(c, 364f)
+        valueRow(c, 386f, "最近自动执行", prefs.stringValue(HotspotController.KEY_AUTO_LAST_RESULT, "").ifEmpty { "尚未执行" })
+        section(c, "手动控制", 440f)
+        group(c, 460f, 536f)
+        chipRow(c, 494f, "立即操作", listOf("开启热点", "关闭热点"), -1) { idx ->
             HotspotController.setEnabledAsync(context, idx == 0, "设置页手动操作") { res ->
                 toast(res.message)
                 invalidate()
             }
         }
-        Ui.text(c, "需要 system 包与 TETHER_PRIVILEGED / NETWORK_SETTINGS 权限；普通包只能查看状态。", 460f, 520f, 19f, p.textFaint)
-        Ui.text(c, "自动热点带 10 分钟冷却：手动关闭后不会立刻被自动拉起。", 460f, 552f, 19f, p.textFaint)
+        Ui.text(c, "需要 system 包与 TETHER_PRIVILEGED / NETWORK_SETTINGS 权限；普通包只能查看状态。", 460f, 574f, 18f, p.textFaint)
+        Ui.text(c, "自动热点带 10 分钟冷却：手动关闭后不会立刻被自动拉起。", 460f, 606f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- ADB 调试
@@ -1541,29 +1841,33 @@ class SettingsCenter(
         val p = Skin.pal
         val state = adbState ?: AdbBridge.AdbRuntime.state(context).also { adbState = it }
         val support = adbSupport ?: AdbBridge.AdbRuntime.support(context).also { adbSupport = it }
-        section(c, "当前状态", 170f)
-        valueRow(c, 212f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台签名")
-        valueRow(c, 254f, "开发者选项", AdbDiagnostics.settingLabel(state.devSetting))
+        section(c, "当前状态", 166f)
+        group(c, 186f, 568f)
+        valueRow(c, 216f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台签名")
+        valueRow(c, 256f, "开发者选项", AdbDiagnostics.settingLabel(state.devSetting))
         valueRow(c, 296f, "USB 调试", AdbDiagnostics.settingLabel(state.adbSetting))
-        valueRow(c, 338f, "ADB 服务", state.adbdService.ifEmpty { "<空>" })
-        valueRow(c, 380f, "无线端口", state.wirelessPort.ifEmpty { "未配置" })
-        valueRow(c, 422f, "本机 5555", if (state.portOpen) "接受连接" else "未接受连接")
-        valueRow(c, 464f, "本机 IPv4", state.localIp)
-        valueRow(c, 506f, "恢复记录", state.restoreSummary)
-        valueRow(c, 548f, "前置检查", support.reason)
-        section(c, "自动开关", 598f)
-        switchRow(c, 640f, "开机自动开启 USB 调试", prefs.adbAuto) { on ->
+        valueRow(c, 336f, "ADB 服务", state.adbdService.ifEmpty { "<空>" })
+        valueRow(c, 376f, "无线端口", state.wirelessPort.ifEmpty { "未配置" })
+        valueRow(c, 416f, "本机 5555", if (state.portOpen) "接受连接" else "未接受连接")
+        valueRow(c, 456f, "本机 IPv4", state.localIp)
+        valueRow(c, 496f, "恢复记录", state.restoreSummary)
+        valueRow(c, 536f, "前置检查", support.reason)
+        section(c, "自动开关", 592f)
+        group(c, 612f, 756f)
+        switchRow(c, 646f, "开机自动开启 USB 调试", prefs.adbAuto) { on ->
             prefs.adbAuto = on
             if (on) runAdbAction("自动 ADB") { it.enableDebug() }
             invalidate()
         }
-        switchRow(c, 686f, "开机自动开启无线 ADB（5555）", prefs.adbWirelessAuto) { on ->
+        line(c, 682f)
+        switchRow(c, 712f, "开机自动开启无线 ADB（5555）", prefs.adbWirelessAuto) { on ->
             prefs.adbWirelessAuto = on
             if (on) runAdbAction("无线 ADB 自启") { it.enableWirelessSession() }
             invalidate()
         }
-        section(c, "操作", 736f)
-        buttonRow(c, 764f, listOf(
+        section(c, "操作", 778f)
+        group(c, 798f, 880f)
+        buttonRow(c, 816f, listOf(
             "开启 USB 调试" to { runAdbAction("开启 USB 调试") { it.enableUsbSession() } },
             "开启无线 ADB" to { runAdbAction("开启无线 ADB") { it.enableWirelessSession() } },
             "恢复全部设置" to { runAdbAction("恢复全部设置") { it.restoreAll() } },
@@ -1572,10 +1876,10 @@ class SettingsCenter(
             },
         ))
         if (adbLast.isNotEmpty()) {
-            Ui.text(c, Ui.fitText(adbLast, 19f, 1370f), 460f, 846f, 19f, p.accentLight)
+            Ui.text(c, Ui.fitText(adbLast, 18f, 1370f), 460f, 908f, 18f, p.accentLight)
         }
-        Ui.text(c, "无线 ADB 开启期间，同网段任何设备都能连上车机；不用时请「恢复全部设置」。", 460f, 880f, 19f, p.textFaint)
-        Ui.text(c, "需要 system 包（平台签名 + uid 1000）；普通包只能查看状态。", 460f, 912f, 19f, p.textFaint)
+        Ui.text(c, "无线 ADB 开启期间，同网段任何设备都能连上车机；不用时请「恢复全部设置」。", 460f, 942f, 18f, p.textFaint)
+        Ui.text(c, "需要 system 包（平台签名 + uid 1000）；普通包只能查看状态。", 460f, 974f, 18f, p.textFaint)
     }
 
     private fun runAdbAction(action: String, block: (AdbController) -> AdbOutcome) {
@@ -1595,6 +1899,25 @@ class SettingsCenter(
     }
 
     // ---------------------------------------------------------------- 控件 helper
+
+    /** iOS 分组内嵌卡片：圆角 26 的半透明底 + 1px 描边（标题在各卡片上方）。 */
+    private fun group(c: Canvas, top: Float, bottom: Float) {
+        val p = Skin.pal
+        val r = Ui.rect(440f, top, 1876f, bottom)
+        Ui.fillRound(c, r, 26f, if (p.dark) Ui.withAlpha(p.text, 0x1C) else 0xE8FFFFFF.toInt())
+        Ui.strokeRound(c, r, 26f, p.stroke, 1.1f)
+    }
+
+    /** iOS 拨动开关（66×34，白色圆形滑块）。 */
+    private fun iosSwitch(c: Canvas, cy: Float, value: Boolean, right: Float = 1856f) {
+        val p = Skin.pal
+        val track = Ui.rect(right - 66f, cy - 17f, right, cy + 17f)
+        Ui.fillRound(c, track, 17f, if (value) p.accent else Ui.withAlpha(p.text, if (p.dark) 0x2B else 0x24))
+        if (!value) Ui.strokeRound(c, track, 17f, p.stroke, 1f)
+        val cx = if (value) right - 18f else right - 48f
+        Ui.circle(c, cx, cy + 1f, 14.5f, 0x22000000)
+        Ui.circle(c, cx, cy, 14f, 0xFFFFFFFF.toInt())
+    }
 
     private fun optionChips(
         c: Canvas,
@@ -1634,13 +1957,14 @@ class SettingsCenter(
         onChange: (Int) -> Unit,
     ) {
         val p = Skin.pal
-        Ui.text(c, label, 460f, y, 23f, p.text)
-        val track = Ui.rect(1180f, y - 4f, 1750f, y + 4f)
-        Ui.fillRound(c, track, 4f, p.surfaceSoft)
+        Ui.text(c, label, 460f, y, 22f, p.text)
+        val track = Ui.rect(1180f, y - 4f, 1730f, y + 4f)
+        Ui.fillRound(c, track, 4f, Ui.withAlpha(p.text, if (p.dark) 0x24 else 0x1A))
         val frac = if (max > min) ((value - min).toFloat() / (max - min)).coerceIn(0f, 1f) else 0f
         if (frac > 0f) Ui.fillRound(c, Ui.rect(track.left, track.top, track.left + track.width() * frac, track.bottom), 4f, p.accent)
-        Ui.circle(c, track.left + track.width() * frac, y, 13f, p.accentLight)
-        Ui.text(c, "$value$unit", 1846f, y, 22f, p.accentLight, bold = true, align = Ui.Align.RIGHT)
+        Ui.circle(c, track.left + track.width() * frac, y + 1f, 14f, 0x22000000)
+        Ui.circle(c, track.left + track.width() * frac, y, 13f, 0xFFFFFFFF.toInt())
+        Ui.text(c, "$value$unit", 1850f, y, 21f, p.accentLight, bold = true, align = Ui.Align.RIGHT)
         sliders.add(SliderHit(track, min, max) { v -> onChange(v) })
     }
 
@@ -1652,11 +1976,11 @@ class SettingsCenter(
     }
 
     private fun section(c: Canvas, text: String, y: Float) {
-        Ui.text(c, text, 460f, y, 21f, Skin.pal.accentLight, bold = true)
+        Ui.text(c, text, 460f, y, 18f, Skin.pal.textDim, bold = true)
     }
 
     private fun line(c: Canvas, y: Float) {
-        Ui.line(c, 460f, y, 1856f, y, Skin.pal.stroke, 1.2f)
+        Ui.line(c, 478f, y, 1856f, y, Ui.withAlpha(Skin.pal.text, if (Skin.pal.dark) 0x18 else 0x14), 1f)
     }
 
     private fun hit(rect: RectF, action: () -> Unit) {
@@ -1665,32 +1989,35 @@ class SettingsCenter(
 
     private fun switchRow(c: Canvas, y: Float, label: String, value: Boolean, onChange: (Boolean) -> Unit) {
         val p = Skin.pal
-        Ui.text(c, label, 460f, y, 25f, p.text)
-        val track = Ui.rect(1780f, y - 15f, 1848f, y + 15f)
-        Ui.pill(c, track, if (value) p.accent else p.surfaceSoft, if (value) null else p.stroke)
-        Ui.circle(c, if (value) 1833f else 1795f, y, 11f, if (value) p.accentInk else p.textDim)
+        Ui.text(c, label, 460f, y, 23f, p.text)
+        iosSwitch(c, y, value)
         hit(Ui.rect(460f, y - 24f, 1860f, y + 24f)) { onChange(!value) }
-        hit(track) { onChange(!value) }
     }
 
     private fun valueRow(c: Canvas, y: Float, label: String, value: String, clickable: Boolean = false, onClick: (() -> Unit)? = null) {
         val p = Skin.pal
-        Ui.text(c, label, 460f, y, 24f, p.text)
+        Ui.text(c, label, 460f, y, 22f, p.text)
         if (clickable) {
-            val rect = Ui.rect(1500f, y - 22f, 1856f, y + 22f)
-            Ui.pill(c, rect, p.surfaceSoft, p.stroke)
-            Ui.text(c, Ui.fitText(value, 22f, 320f), rect.centerX(), rect.centerY(), 22f, p.accentLight, align = Ui.Align.CENTER)
+            val rect = Ui.rect(1490f, y - 20f, 1856f, y + 20f)
+            Ui.fillRound(c, rect, 13f, p.accentSoft)
+            val shown = Ui.fitText(value, 20f, 300f, bold = true)
+            Ui.text(c, shown, rect.right - 34f, y, 20f, p.accentLight, bold = true, align = Ui.Align.RIGHT)
+            Ui.strokePath(c, p.accentLight, 2.2f) { path ->
+                path.moveTo(rect.right - 25f, y - 5f)
+                path.lineTo(rect.right - 20f, y)
+                path.lineTo(rect.right - 25f, y + 5f)
+            }
             if (onClick != null) hit(rect, onClick)
         } else {
-            Ui.text(c, Ui.fitText(value, 22f, 760f), 1856f, y, 22f, p.textDim, align = Ui.Align.RIGHT)
+            Ui.text(c, Ui.fitText(value, 20f, 760f), 1856f, y, 20f, p.textDim, align = Ui.Align.RIGHT)
         }
     }
 
     private fun button(c: Canvas, x: Float, y: Float, label: String, width: Float, onClick: () -> Unit) {
         val p = Skin.pal
         val rect = Ui.rect(x, y, x + width, y + 48f)
-        Ui.pill(c, rect, p.accentSoft, p.accent)
-        Ui.text(c, label, rect.centerX(), rect.centerY(), 22f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        Ui.fillRound(c, rect, 14f, p.accentSoft)
+        Ui.text(c, label, rect.centerX(), rect.centerY(), 21f, p.accentLight, bold = true, align = Ui.Align.CENTER)
         hit(rect, onClick)
     }
 
@@ -1698,9 +2025,9 @@ class SettingsCenter(
     private fun buttonRow(c: Canvas, y: Float, actions: List<Pair<String, () -> Unit>>) {
         var x = 460f
         for ((label, action) in actions) {
-            val width = Ui.textWidth(label, 22f, bold = true) + 44f
+            val width = Ui.textWidth(label, 21f, bold = true) + 40f
             button(c, x, y, label, width, action)
-            x += width + 14f
+            x += width + 12f
         }
     }
 
@@ -1713,17 +2040,17 @@ class SettingsCenter(
         actions: List<Pair<String, () -> Unit>>,
     ) {
         val p = Skin.pal
-        Ui.text(c, label, 460f, y, 23f, p.text)
+        Ui.text(c, label, 460f, y, 22f, p.text)
         var x = 1856f
         for ((text, action) in actions.asReversed()) {
-            val width = Ui.textWidth(text, 19f, bold = true) + 32f
-            val rect = Ui.rect(x - width, y - 22f, x, y + 22f)
-            Ui.pill(c, rect, p.accentSoft, p.accent)
-            Ui.text(c, text, rect.centerX(), rect.centerY(), 19f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            val width = Ui.textWidth(text, 18f, bold = true) + 28f
+            val rect = Ui.rect(x - width, y - 19f, x, y + 19f)
+            Ui.fillRound(c, rect, 12f, p.accentSoft)
+            Ui.text(c, text, rect.centerX(), rect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
             hit(rect, action)
-            x -= width + 12f
+            x -= width + 10f
         }
-        Ui.text(c, Ui.fitText(status, 20f, x - 640f), x - 12f, y, 20f, p.textDim, align = Ui.Align.RIGHT)
+        Ui.text(c, Ui.fitText(status, 19f, x - 640f), x - 10f, y, 19f, p.textDim, align = Ui.Align.RIGHT)
     }
 
     private fun chipRow(
@@ -1735,15 +2062,18 @@ class SettingsCenter(
         onSelect: (Int) -> Unit,
     ) {
         val p = Skin.pal
-        Ui.text(c, label, 460f, y, 23f, p.text)
-        val gap = 12f
-        val widths = labels.map { Ui.textWidth(it, 19f, bold = true) + 30f }
+        Ui.text(c, label, 460f, y, 22f, p.text)
+        val gap = 10f
+        val widths = labels.map { Ui.textWidth(it, 18f, bold = true) + 26f }
         var x = 1856f - widths.sum() - gap * (labels.size - 1).coerceAtLeast(0)
         for (i in labels.indices) {
-            val rect = Ui.rect(x, y - 21f, x + widths[i], y + 21f)
+            val rect = Ui.rect(x, y - 19f, x + widths[i], y + 19f)
             val selected = i == selectedIndex
-            Ui.pill(c, rect, if (selected) p.accent else p.surfaceSoft, if (selected) null else p.stroke)
-            Ui.text(c, labels[i], rect.centerX(), rect.centerY(), 19f, if (selected) p.accentInk else p.text, bold = selected, align = Ui.Align.CENTER)
+            Ui.fillRound(
+                c, rect, 19f,
+                if (selected) p.accent else Ui.withAlpha(p.text, if (p.dark) 0x22 else 0x14),
+            )
+            Ui.text(c, labels[i], rect.centerX(), rect.centerY(), 18f, if (selected) p.accentInk else p.text, bold = selected, align = Ui.Align.CENTER)
             hit(rect) { onSelect(i) }
             x += widths[i] + gap
         }

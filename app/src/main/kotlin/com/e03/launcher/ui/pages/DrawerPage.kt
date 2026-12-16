@@ -38,6 +38,7 @@ class DrawerPage(
     private val onClose: () -> Unit,
     private val pickTitle: String = "",
     private val showClear: Boolean = false,
+    private val clearLabel: String = "清空该格",
     private val onPick: ((InstalledApp?) -> Unit)? = null,
 ) : EditText(context) {
     private val prefs = Prefs(context)
@@ -107,7 +108,7 @@ class DrawerPage(
         val pickMode = onPick != null
         Ui.text(canvas, Ui.fitText(pickTitle.ifEmpty { "全部应用" }, 44f, 660f, bold = true), 108f, 150f, 44f, p.text, bold = true)
         val subtitle = if (pickMode) {
-            "共 ${apps.size} 个应用 · 点击替换当前格，可输入关键字搜索"
+            "共 ${apps.size} 个应用 · 点击选择，可输入关键字搜索"
         } else {
             "共 ${apps.size} 个应用 · 输入关键字搜索，点击图标启动"
         }
@@ -125,7 +126,7 @@ class DrawerPage(
 
         if (showClear) {
             Ui.pill(canvas, clearRect, p.surfaceSoft, p.stroke)
-            Ui.text(canvas, "清空该格", clearRect.centerX(), clearRect.centerY(), 21f, p.textDim, bold = true, align = Ui.Align.CENTER)
+            Ui.text(canvas, Ui.fitText(clearLabel, 21f, clearRect.width() - 20f, bold = true), clearRect.centerX(), clearRect.centerY(), 21f, p.textDim, bold = true, align = Ui.Align.CENTER)
         }
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
@@ -182,7 +183,7 @@ class DrawerPage(
         val footer = when {
             shown.isEmpty() -> "没有匹配的应用"
             maxScroll > 0f -> "共 ${shown.size} 个匹配应用 · 上下滑动查看更多"
-            pickMode -> "点击应用即可替换到当前格"
+            pickMode -> "点击应用即可选择"
             else -> "点击应用图标即可启动"
         }
         Ui.text(canvas, footer, panel.centerX(), 922f, 19f, p.textDim, align = Ui.Align.CENTER)

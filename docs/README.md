@@ -3,8 +3,8 @@
 领克 03（E03 车机）纯 Kotlin 车机桌面：**自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）**。
 
 - 工程：`e03-launcher`（`com.e03.launcher`）
-- 版本：`0.9.0`（`versionCode 9`）
-- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.9.0 在 Android 9 / Android 10 AOSP AVD 与 Android 12（API 32）MuMu 均以 `system` 包（uid 1000）实测
+- 版本：`0.10.0`（`versionCode 10`）
+- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.10.0 在 MuMu Android 12（API 32）以 `system` 包（uid 1000）实测；Android 9/10 沿用 v0.9.0 AVD 回归记录，本轮新增接口均 ≤ API 28
 - 更新：2026-12-16
 
 ## 文档清单
@@ -14,14 +14,34 @@
 | [../README.md](../README.md) | 项目概览、当前状态、功能一览、快速开始（MuMu / AVD）、目录结构、关键配置速查、独立实现与许可声明 |
 | [配置.md](./配置.md) | 每一项配置分开写：应用标识/SDK、Gradle/JDK/工具链、平台签名密钥（含 AOSP testkey）、构建类型与命令、平台识别与覆盖、模拟器（MuMu 与 AVD）、Manifest 与权限、依赖策略、版本与发版步骤 |
 | [接口文档.md](./接口文档.md) | 分层结构、设计坐标与缩放、调色板、2 页 + Dock + 浮层 + 最近任务 + 设置中心（壁纸 / 系统页 / 车辆信息 / 局域网传输 / 默认设置）的坐标与命中区、手势/按键/HOME 语义、状态模型、HomeGuard / SystemPolicy / MapEmbed / NavPage 可拖动分屏与 seek / DrawerPage 滚动 / RecentTasks（含任务快照转换）接口、平台接口、壁纸与系统能力接口、局域网服务、Prefs、权限与后台服务 |
-| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏 / v0.8.0 车机 Dock 好评·进度 seek·分屏·快捷卡交互 / v0.9.0 MuMu 标签页通知源码·嘟嘟壁纸导入·macOS Dock·iOS App Library）与横向结论、许可声明 |
-| [验收对照.md](./验收对照.md) | 需求逐条对照（v0.9.0 六条 + v0.8.0 九条等历轮）、自动化检查（42 条单测/三变体/元数据/签名）、v0.9.0 实测（MuMu 首启高德无标签/横滑切壁纸/Dock/壁纸导入/设置补齐/字号/全部应用 iOS）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.9.0 / 0.8.0 / 0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
+| [调研案例.md](./调研案例.md) | 先回答「E03 打包配置在哪里」，再列 60 个调研项目（车机 29 + 其他桌面/Flutter 对照 21 + AOSP/原生 Launcher 对照 10）、历轮补充参考（图一 / cardesk / 最近任务 / 平台签名 / v0.5.0 壁纸·热点·ADB / v0.6.0 媒体·任务快照·LAN / v0.7.0 Dock·默认桌面·内嵌高德·状态栏 / v0.8.0 车机 Dock 好评·进度 seek·分屏·快捷卡交互 / v0.9.0 MuMu 标签页通知源码·嘟嘟壁纸导入·macOS Dock·iOS App Library / v0.10.0 iOS·macOS 设置分组·嘟嘟画中画与壁纸规格·GIF·PIP 系统入口）与横向结论、许可声明 |
+| [验收对照.md](./验收对照.md) | 需求逐条对照（v0.10.0 四条 + v0.9.0 六条 + 历轮）、自动化检查（47 条单测/三变体/元数据/签名）、v0.10.0 实测（视频/GIF 导入与超限拒绝、分屏任意应用内嵌与占位回退、系统画中画入口、设置 iOS/macOS 风格、音乐来源直接切换）、历轮实测轨迹、API 29 / API 28 AVD 兼容轨迹、车机真机验收清单、已修复问题、已知限制 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（0.10.0 / 0.9.0 / 0.8.0 / 0.7.0 / 0.6.0 / 0.5.0 / 0.4.0 / 0.3.0 / 0.2.0 / 0.1.0） |
 | [reference/dudu-e03-1.015017/README.md](./reference/dudu-e03-1.015017/README.md) | 嘟嘟桌面（领克专享 1.015017）APK 反编译参考资料归档：jadx 全量输出 zip、APK 元信息、关键类与壁纸导入规格索引；**仅作本地研究对照，不参与构建**（用户口径：嘟嘟 E03 配置已实测；cardesk 的 car 适配来自 820A 改） |
 
 ## 证据目录（`docs/evidence/`）
 
-### v0.9.0（`docs/evidence/v0.9.0/`，本轮，`00-verify-v090.txt` + `00-verify-reboot-v090.txt` + 23 张截图）
+### v0.10.0（`docs/evidence/v0.10.0/`，本轮，`00-verify-v0100.txt` + 19 张截图）
+
+MuMu Android 12 `emulator-5562`（`system` 包 0.10.0-system，uid 1000，1600×900，设计缩放 0.8333）：
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v0100.txt` | 47 条单测、三变体构建与 SHA-256、包元数据/签名、关键日志与崩溃检查 |
+| `01-home.png` | 首页：音乐卡来源行显示「网易云音乐 ⌄」 |
+| `02-music-source-picker.png` / `02b-music-source-switched.png` | 音乐卡来源行点击弹出 9 来源选择器；选网易云音乐后切换并拉起播放器（toast） |
+| `03-settings-ios-boot.png` | 设置中心 iOS/macOS 分组卡片风格（启动与开机） |
+| `04-settings-wallpaper.png` | 壁纸页：自定义静态 / 动态视频 / GIF 动图三大导入模块 |
+| `05-gif-import-notice.png` / `06-gif-picker-download.png` / `07-gif-wallpaper-applied.png` | GIF 规格提示（≤5MB/GIF）→ 应用内下载目录（5.1MB 超限与 52.9KB 正常）→ 导入成功并启用动图 |
+| `08-video-import-notice.png` / `09-video-wallpaper-applied.png` | 视频壁纸规格提示（≤2560×1440@60 帧 / MP4 / <500MB）→ 导入成功并启用，GIF 自动互斥关闭 |
+| `10-split-settings.png` / `11-split-app-picker.png` | 分屏与画中画设置页；选择任意已安装应用选择器 |
+| `12-split-amap-embed.png` | 第二页内嵌高德地图实际出画面 |
+| `13-split-disabled-settings.png` / `14-split-disabled-placeholder.png` | 关闭分屏设置与「未启用分屏应用」占位 + 选择分屏应用按钮 |
+| `15-settings-cards.png` / `16-settings-ambient.png` | 其他设置页（桌面卡片 / 氛围灯）iOS/macOS 风格核对 |
+| `17-system-pip-settings.png` | 「打开系统画中画设置」打开系统画中画设置页 |
+| `18-split-failed-fallback.png` | debug 包无权限/启动失败时的占位回退（重试 / 选择分屏应用，不黑屏） |
+
+### v0.9.0（`docs/evidence/v0.9.0/`，`00-verify-v090.txt` + `00-verify-reboot-v090.txt` + 23 张截图）
 
 Android 12 MuMu `emulator-5560`（`system` 包 0.9.0-system，uid 1000，1600×900，设计缩放 0.8333）与 Android 9 / 10 AOSP AVD（`system` 包 0.9.0-system，1920×1080）：
 

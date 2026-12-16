@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.10.0] - 2026-12-16
+
+落实 4 条使用需求（参考嘟嘟桌面与 iOS/macOS 设置风格）：视频壁纸与 GIF 动图壁纸共用应用内导入模块；第二页分屏卡可配置任意已安装应用（默认高德），修复启动黑屏并增加失败/超时回退占位与系统画中画设置入口；设置中心整体重构为 iOS/macOS 分组卡片风格；首页/分屏页音乐卡来源行可直接点击切换音乐来源/播放器。
+
+### 新增
+
+- **GIF 动图壁纸（参考嘟嘟桌面规格：动画文件不大于 5MB、GIF 格式）**：新增 `core/GifWallpaper.kt`（日/夜双槽落盘 `filesDir/gif_wallpaper/`，`MAX_BYTES=5MB`，纯函数 `isGifHeader/validate` 与 `importFromFile` 校验文件头、大小、首帧可解码并原子写入，失败写 `lastError`）；`Prefs` 新增 `gifWallpaper` / `gifWallpaperEnabled`；`LauncherView` 新增 `gifView`（`ImageDecoder.createSource` + `AnimatedImageDrawable` 循环播放，优先级 GIF > 视频 > 自定义静态 > 预设，轮播/横滑切预设时自动关闭 GIF）。
+- **壁纸导入模块统一**：`WallpaperPickerPage` 新增 `Kind = IMAGE / VIDEO / GIF`；三种类型共用规格提示 → 应用内目录浏览 → 缩略图/文件大小 → 返回上一级流程，视频缩略图用 `MediaMetadataRetriever` 抽帧（前 48 个）、GIF 用首帧；`LauncherView.openWallpaperFilePicker(kind, night)` / `importFromLibrary(file, kind, night)` 统一校验、导入、启用与互斥切换；`MainActivity.startVideoWallpaperImport/startGifWallpaperImport` 直接打开应用内选择器（不再依赖系统 DocumentsUI 视频选择器）。
+- **视频壁纸规格对齐嘟嘟桌面**：`VideoSpec` 硬上限改为 `2560×1440 / 60fps / <500MB`（新增 `MAX_BYTES=500MB` 并在 `check` 中拒绝超限），`VideoWallpaper.MAX_BYTES = VideoSpec.MAX_BYTES`；软上限保持 1080p30，超出仅提示可能卡顿。
+- **分屏应用可选任意已安装应用（参考嘟嘟桌面画中画）**：新增 `core/SplitScreen.kt`（`AUTO=""` 自动优先高德诊断包→正式包→其它 `com.autonavi.*`；`OFF="__none__"` 关闭分屏；显式包名校验已安装；`isAuto/isOff/isAmap/resolvePackage/label`）；`Prefs.splitAppPkg`（key `split_app_pkg`）。
+- **设置中心「分屏与画中画」页**（原「双画中画」占位改为实页）：当前分屏应用/状态；「选择应用」复用 `DrawerPage` 全部应用选择器（排除自身，清空=自动（高德）、可搜索/滚动）；「恢复自动（高德）」「关闭分屏」「重新加载」；「打开系统画中画设置」优先 `android.settings.PICTURE_IN_PICTURE_SETTINGS`，无入口时回退所选应用详情 / 系统设置；说明内嵌、回退与系统包要求。
+- **`MapEmbed` 通用化与防黑屏**：`setTarget(pkg, restart)` 支持任意应用（高德优先显式 `MainMapActivity`，其它用启动 Intent）；新增 `onReady`（首帧后 `alpha 1` 露出内嵌画面）、`onFailed(reason)`、`failReason`、`BLACK_TIMEOUT_MS=6000` 看门狗、迁移失败判定、`runningAppTaskIds()/removeStrayTask()`（应用拒绝虚拟屏、任务误落主屏且迁移失败时仅清理本次新建任务，不抢占桌面）；`moveTaskToDisplay` 兼容 3/4+ 参签名并记录迁移结果；`ensureDisplay` 仅在配置有效且未失败时建屏。
+- **`NavPage` 分屏占位与音乐来源点击**：新增 `splitConfigured/splitFailed/splitFailReason/splitAppLabel`、`onPickSplitApp/onRetrySplit/onPickSource`；未启用/加载中/失败三态占位（失败显示原因与「重试 / 选择分屏应用」），彻底替代旧「未在导航」静态地图占位；`pickSplitRect()/retrySplitRect()` 可点；音乐卡「来源 ⌄」命中区触发 `onPickSource`。
+- **音乐卡直接选择音乐来源/播放器**：新增 `ui/pages/MusicSourcePickerPage.kt`（居中面板 560..1360 × 116..964，列出固定 9 个来源：色块音乐图标、名称、已安装/兜底来源/当前、勾选当前）；`ScenePage.onPickSource`、`NavPage.onPickSource` 与 `LauncherView.showMusicSourcePicker()`：选中即写 `musicSource/defaultMusicSource` 并调用 `MediaBridge.selectSource(launch=true)` 拉起已安装播放器，Toast 区分已拉起/未安装/兜底来源。
+- **设置中心 iOS / macOS 风格重构**：左侧玻璃导航栏改为分组标题 + 彩色圆角图标（新增 `Icons.Kind`：KEY/TIMER/IMAGE/LYRICS/DOCK/LAYERS/CLOUD/UPDATE/LIGHT/CAMERA/CAR/WRENCH/ACTIVITY/FILE/INFO）+ 选中强调条；右侧每页改为圆角 26 内嵌分组卡片（`group()`，暗色半透明底 + 1px 描边）+ 内缩分隔线（`line()`）；新增 iOS 拨动开关（`iosSwitch()` 66×34 白色滑块）、分段式胶囊、胶囊按钮/操作按钮统一圆角与层级；全部 27 个设置页（启动/按键/方控/任务/媒体/日夜/壁纸/卡片/歌词/分屏/导航栏/浮层/局域网/云端/更新/氛围灯/360/启停/车辆信息/热点/ADB/原厂设置/默认设置/系统诊断/重启/日志/关于）重新排版分组与相对坐标，保留全部原功能与命中区。
+- **WallpaperPickerPage 文案与列表适配**：按类型显示标题「请选择一张壁纸文件 / 一段视频文件 / 一段动图文件」、规格行（图片 ≤5000×4000；视频 ≤2560×1440@60帧、MP4、<500MB；GIF ≤5MB、GIF 格式）、目录计数单位（张图片/个视频/个动图），视频仅列出 `.mp4`、GIF 仅列出 `.gif`。
+- **单测**：新增 `WallpaperAndSplitTest` 5 条（GIF 头/规格校验、视频 2560×1440/60fps/500MB 硬上限、分屏偏好语义），JVM 单测 42 → 47 条。
+
+### 变更
+
+- `version.properties`：`0.9.0`（9）→ `0.10.0`（10）。
+- `LauncherView` 新增 `refreshSplitTarget/syncMapEmbedVisibility/reloadSplitApp/openSplitAppPicker/showMusicSourcePicker`；移除旧 `openMap/onVideoWallpaperPicked/copyUriToCache/openLibraryPicker`；`openSettings` 传入 `onPickGif/onPickSplitApp/onSplitAppChanged/onReloadSplit`；`showPage` 用 `syncMapEmbedVisibility()`（加载中透明露出占位，出帧后 alpha 1）。
+- `SettingsCenter` 构造新增 `onPickGif/onPickSplitApp/onSplitAppChanged/onReloadSplit`，`dualpip` 导航标题改为「分屏与画中画」并接入 `drawSplit`；壁纸页新增「GIF 动图壁纸」开关/日间动图/夜间动图（导入/删除/大小）并整体压缩行距；`usePresetWallpaper` 同步关闭 GIF。
+- `DrawerPage` 选择器模式副标题/底部文案改为通用「点击选择 / 点击应用即可选择」，新增 `clearLabel` 参数（分屏选择器清空为「自动（高德）」）。
+- `MainActivity` 移除旧系统视频选择器策略链与 `REQ_VIDEO_WALLPAPER*` 结果分支，视频/GIF 壁纸统一走应用内选择器。
+- `LauncherView.importFromLibrary` 静态/视频/GIF 三类互斥启用（选中 GIF 关闭视频/静态/默认日夜，反之亦然）。
+
+### 修复
+
+- **分屏卡启动黑屏**：加载期间不再直接显示黑屏 `TextureView`，而是占位文案 + 首帧后 `onReady` 淡出；建屏失败/应用拒绝多屏/迁移失败/6 秒无画面统一 `onFailed` 回退占位并给出原因，提供「重试」「选择分屏应用」按钮；未配置或关闭分屏时显示「未启用分屏应用」引导，不再黑屏。
+- **视频壁纸导入失败/依赖系统选择器**：改为应用内选目录 + 规格提示 + 缩略图，车机没有 DocumentsUI 视频选择器也能导入；超 500MB / 超 2560×1440 / 超 60fps 在导入前拒绝并提示原因。
+- **误落主屏抢占**：`MapEmbed` 记录启动前任务集合，若目标应用拒绝虚拟屏并在主屏新建任务且迁移失败，仅移除本次新建任务后回退占位，避免把桌面顶掉。
+- 音乐卡「网易云音乐 ⌄」等来源行可点击切换，不再只能进设置页或点空卡。
+
 ## [0.9.0] - 2026-12-16
 
 修 6 条使用需求：首次进入分屏页打开内嵌高德不再被 MuMu 标签页管理器抢走窗口/旋转 90°；Dock 按 macOS 风格重排并把分屏键移到最左前；取消横滑进分屏页改为首页横滑切换 9 张预设壁纸；参考嘟嘟桌面重做静态壁纸导入并移除在线壁纸区域；设置中心放大字号并补齐自动任务/桌面卡片/弹窗与浮层/氛围灯/启停控制；全部应用抽屉改为 iOS App Library 风格（磨砂 + 大图标 + 隐藏包名）。

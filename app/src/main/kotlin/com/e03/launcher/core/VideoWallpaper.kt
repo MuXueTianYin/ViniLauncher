@@ -39,8 +39,8 @@ import kotlin.math.roundToInt
  */
 object VideoWallpaper {
 
-    /** 视频的最大字节数（64 MB）。 */
-    const val MAX_BYTES: Long = 64L * 1024 * 1024
+    /** 视频的最大字节数（参考嘟嘟桌面规格：小于 500MB）。 */
+    const val MAX_BYTES: Long = VideoSpec.MAX_BYTES
 
     private const val DIR = "video_wallpaper"
 

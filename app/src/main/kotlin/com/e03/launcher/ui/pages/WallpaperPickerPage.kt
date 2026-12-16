@@ -4,9 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
+import android.media.MediaMetadataRetriever
 import android.os.Environment
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -24,15 +24,19 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 静态壁纸导入选择器（参考嘟嘟桌面「我的壁纸 → 导入壁纸」）：
- * 先弹出规格提示（图片尺寸 ≤ 5000×4000、支持 PNG/JPG/JPEG 等），
- * 再用应用内文件浏览器按目录浏览图片（缩略图 + 文件大小），不依赖系统相册 / DocumentsUI。
+ * 壁纸导入选择器（参考嘟嘟桌面「我的壁纸 → 导入壁纸」）：
+ * 先弹出规格提示（图片 ≤5000×4000、视频 ≤2560×1440@60帧/MP4/<500MB、GIF ≤5MB），
+ * 再用应用内文件浏览器按目录浏览（缩略图 + 文件大小），不依赖系统相册 / DocumentsUI。
+ * 静态图片、动态视频、GIF 动图共用本模块（[Kind]）。
  */
 class WallpaperPickerPage(
     context: Context,
     private val onPick: (String) -> Unit,
     private val onClose: () -> Unit,
+    private val kind: Kind = Kind.IMAGE,
 ) : View(context) {
+    enum class Kind { IMAGE, VIDEO, GIF }
+
     private class Entry(
         val file: File,
         val isDir: Boolean,
@@ -106,7 +110,8 @@ class WallpaperPickerPage(
             for (entry in list) {
                 if (token != scanToken) break
                 if (entry.isDir) continue
-                entry.thumb = decodeThumb(entry.file)
+                if (kind == Kind.VIDEO && decoded >= 48) continue
+                entry.thumb = if (kind == Kind.VIDEO) decodeVideoThumb(entry.file) else decodeThumb(entry.file)
                 decoded++
                 if (decoded % 3 == 0) {
                     post { if (token == scanToken) invalidate() }
@@ -128,16 +133,22 @@ class WallpaperPickerPage(
             if (name.startsWith(".")) continue
             if (child.isDirectory) {
                 val count = runCatching {
-                    child.listFiles()?.count { !it.isDirectory && ImageLibrary.isImagePath(it.name) } ?: 0
+                    child.listFiles()?.count { !it.isDirectory && acceptFile(it.name) } ?: 0
                 }.getOrDefault(0)
                 dirs.add(Entry(child, true, count, 0L, null))
-            } else if (child.isFile && ImageLibrary.isImagePath(name)) {
+            } else if (child.isFile && acceptFile(name)) {
                 files.add(Entry(child, false, 0, child.length(), null))
             }
         }
         dirs.sortBy { it.file.name.lowercase() }
         files.sortWith(compareByDescending<Entry> { it.file.lastModified() }.thenBy { it.file.name.lowercase() })
         return (dirs + files).take(MAX_ITEMS)
+    }
+
+    private fun acceptFile(name: String): Boolean = when (kind) {
+        Kind.IMAGE -> ImageLibrary.isImagePath(name)
+        Kind.VIDEO -> name.lowercase().endsWith(".mp4")
+        Kind.GIF -> name.lowercase().endsWith(".gif")
     }
 
     private fun decodeThumb(file: File): Bitmap? = runCatching {
@@ -148,6 +159,27 @@ class WallpaperPickerPage(
         while (bounds.outWidth / (sample * 2) >= THUMB && bounds.outHeight / (sample * 2) >= THUMB) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        centerCrop(bmp)
+    }.getOrNull()
+
+    private fun decodeVideoThumb(file: File): Bitmap? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(file.absolutePath)
+            val frame = mmr.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: mmr.getFrameAtTime(0L)
+                ?: return null
+            val out = centerCrop(frame)
+            if (out !== frame) frame.recycle()
+            out
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
+    private fun centerCrop(bmp: Bitmap): Bitmap {
         val scale = max(THUMB.toFloat() / bmp.width, THUMB.toFloat() / bmp.height)
         val nw = max(1, (bmp.width * scale).toInt())
         val nh = max(1, (bmp.height * scale).toInt())
@@ -157,8 +189,8 @@ class WallpaperPickerPage(
         val y = ((nh - THUMB) / 2).coerceAtLeast(0)
         val out = Bitmap.createBitmap(scaled, x, y, THUMB, THUMB)
         if (out !== scaled) scaled.recycle()
-        out
-    }.getOrNull()
+        return out
+    }
 
     override fun onDraw(canvas: Canvas) {
         val p = Skin.pal
@@ -166,7 +198,7 @@ class WallpaperPickerPage(
         canvas.drawColor(p.scrim)
         Ui.card(canvas, panel, 40f, strong = true)
 
-        Ui.text(canvas, "请选择一张壁纸文件", 140f, 132f, 38f, p.text, bold = true)
+        Ui.text(canvas, pickerTitle(), 140f, 132f, 38f, p.text, bold = true)
         val pathText = currentDir.absolutePath
         Ui.text(canvas, Ui.fitText(pathText, 20f, 1180f), 140f, 186f, 20f, p.textDim)
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
@@ -180,8 +212,8 @@ class WallpaperPickerPage(
         when {
             loading -> Ui.text(canvas, "正在读取目录…", panel.centerX(), 520f, 25f, p.textDim, align = Ui.Align.CENTER)
             items.isEmpty() -> {
-                Ui.text(canvas, "该目录下没有可导入的图片", panel.centerX(), 500f, 25f, p.textDim, align = Ui.Align.CENTER)
-                Ui.text(canvas, "可返回上一级目录，或把图片放到 Pictures / Download 后重试", panel.centerX(), 546f, 19f, p.textFaint, align = Ui.Align.CENTER)
+                Ui.text(canvas, "该目录下没有可导入的${kindUnit()}", panel.centerX(), 500f, 25f, p.textDim, align = Ui.Align.CENTER)
+                Ui.text(canvas, "可返回上一级目录，或把${kindUnit()}放到 Download 后重试", panel.centerX(), 546f, 19f, p.textFaint, align = Ui.Align.CENTER)
             }
         }
 
@@ -221,7 +253,7 @@ class WallpaperPickerPage(
         }
 
         if (!loading && items.isNotEmpty()) {
-            Ui.text(canvas, "点图片导入 · 点文件夹进入 · 共 ${items.size} 项", panel.centerX(), 974f, 18f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(canvas, "点${kindUnit()}导入 · 点文件夹进入 · 共 ${items.size} 项", panel.centerX(), 974f, 18f, p.textDim, align = Ui.Align.CENTER)
         }
     }
 
@@ -232,6 +264,45 @@ class WallpaperPickerPage(
         cellHits.add(rect to Entry(rootDir, true, -1, 0L, null))
     }
 
+    private fun pickerTitle(): String = when (kind) {
+        Kind.IMAGE -> "请选择一张壁纸文件"
+        Kind.VIDEO -> "请选择一段视频文件"
+        Kind.GIF -> "请选择一段动图文件"
+    }
+
+    private fun kindUnit(): String = when (kind) {
+        Kind.IMAGE -> "图片"
+        Kind.VIDEO -> "视频"
+        Kind.GIF -> "动图"
+    }
+
+    private fun noticeTitle(): String = when (kind) {
+        Kind.IMAGE -> "导入壁纸规格"
+        Kind.VIDEO -> "导入视频壁纸规格"
+        Kind.GIF -> "导入动图壁纸规格"
+    }
+
+    private fun noticeLines(): List<String> = when (kind) {
+        Kind.IMAGE -> listOf(
+            "图片尺寸不大于 5000×4000",
+            "支持 PNG、JPG、JPEG、WEBP、BMP 格式",
+            "建议使用 16:9 横图（如 1920×1080），导入后居中裁切",
+            "超出尺寸或无法解码的图片会被拒绝并提示原因",
+        )
+        Kind.VIDEO -> listOf(
+            "视频不大于 2560×1440（60 帧）",
+            "支持 MP4 格式，文件小于 500MB",
+            "建议 1920×1080 / 30 帧以内播放更流畅",
+            "超出规格或无法解码的视频会被拒绝并提示原因",
+        )
+        Kind.GIF -> listOf(
+            "动画文件不大于 5MB，GIF 格式",
+            "建议使用 16:9 横屏动图（如 1280×720）",
+            "导入后按屏幕等比铺满，日夜可分别设置",
+            "超出大小或无法解码的动图会被拒绝并提示原因",
+        )
+    }
+
     private fun drawNotice(c: Canvas) {
         val p = Skin.pal
         c.drawRect(panel.left, panel.top, panel.right, panel.bottom, android.graphics.Paint().apply { color = p.scrim })
@@ -239,13 +310,8 @@ class WallpaperPickerPage(
         val cx = noticeCard.centerX()
         Ui.ring(c, cx, noticeCard.top + 74f, 26f, p.accentLight, 3.5f)
         Ui.text(c, "!", cx, noticeCard.top + 74f, 32f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-        Ui.text(c, "导入壁纸规格", cx, noticeCard.top + 132f, 32f, p.text, bold = true, align = Ui.Align.CENTER)
-        listOf(
-            "图片尺寸不大于 5000×4000",
-            "支持 PNG、JPG、JPEG、WEBP、BMP 格式",
-            "建议使用 16:9 横图（如 1920×1080），导入后居中裁切",
-            "超出尺寸或无法解码的图片会被拒绝并提示原因",
-        ).forEachIndexed { i, line ->
+        Ui.text(c, noticeTitle(), cx, noticeCard.top + 132f, 32f, p.text, bold = true, align = Ui.Align.CENTER)
+        noticeLines().forEachIndexed { i, line ->
             Ui.text(c, line, cx, noticeCard.top + 206f + i * 54f, 23f, p.textDim, align = Ui.Align.CENTER)
         }
         Ui.pill(c, knowRect, p.accent, null)
@@ -259,7 +325,7 @@ class WallpaperPickerPage(
         if (entry.isDir) {
             drawFolder(c, cx, top + 48f, p.accentLight, p.accentSoft)
             Ui.text(c, Ui.fitText(entry.file.name, 21f, cellW - 20f, bold = true), cx, top + 122f, 21f, p.text, bold = true, align = Ui.Align.CENTER)
-            Ui.text(c, "文件夹 · ${entry.count} 张图片", cx, top + 154f, 17f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(c, "文件夹 · ${entry.count} ${kindUnit()}", cx, top + 154f, 17f, p.textDim, align = Ui.Align.CENTER)
         } else {
             val tile = Ui.rect(cx - THUMB / 2f, top + 22f, cx + THUMB / 2f, top + 22f + THUMB)
             val bmp = entry.thumb
@@ -272,7 +338,7 @@ class WallpaperPickerPage(
             } else {
                 Ui.fillRound(c, tile, 20f, p.surfaceSoft)
                 Ui.strokeRound(c, tile, 20f, p.stroke, 1.2f)
-                Ui.text(c, "图片", cx, tile.centerY(), 19f, p.textFaint, align = Ui.Align.CENTER)
+                Ui.text(c, kindUnit(), cx, tile.centerY(), 19f, p.textFaint, align = Ui.Align.CENTER)
             }
             Ui.text(c, Ui.fitText(entry.file.name, 20f, cellW - 16f, bold = true), cx, top + 132f, 20f, p.text, bold = true, align = Ui.Align.CENTER)
             Ui.text(c, "文件大小: ${ImageLibrary.formatSize(entry.sizeBytes)}", cx, top + 162f, 17f, p.textDim, align = Ui.Align.CENTER)

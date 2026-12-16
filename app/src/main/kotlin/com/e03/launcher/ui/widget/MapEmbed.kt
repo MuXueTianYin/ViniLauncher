@@ -17,27 +17,27 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import com.e03.launcher.core.Design
+import com.e03.launcher.core.SplitScreen
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import java.lang.reflect.Method
 import kotlin.math.roundToInt
 
 /**
- * 第二页地图卡：把高德地图车机版嵌进桌面。
+ * 第二页分屏卡：把选定应用（默认高德车机版，可在设置中选择任意已安装应用）嵌进桌面。
  *
  * 口径对照 cardesk 的镜像路线：自己建 VirtualDisplay，输出接到 TextureView，
- * 用 `ActivityOptions.setLaunchDisplayId` 把高德启动到虚拟屏，触摸经
- * `InputManager.createInputForwarder(displayId)` 转发。
- * 需要平台签名 / uid 1000；不可用（未装高德、建屏失败）时 [available]=false，由 NavPage 保留静态占位。
+ * 用 `ActivityOptions.setLaunchDisplayId` 把应用启动到虚拟屏，触摸经
+ * `InputManager.createInputForwarder(displayId)` / 注入转发。
+ * 需要平台签名 / uid 1000；不可用（未选应用、未安装、建屏失败、应用拒绝多屏/超时无画面）时
+ * [failed] / [available] 通知宿主显示占位，绝不留下黑屏。
  * 不依赖 `android.app.ActivityView`（Android 12 上该类不存在）。
  */
 class MapEmbed(context: Context) : FrameLayout(context) {
     companion object {
-        // 真车 E03 是高德诊断包（com.autonavi.amapautp.yh），模拟器/其它车型是 com.autonavi.amapauto
-        private val CANDIDATES = listOf("com.autonavi.amapautp.yh", "com.autonavi.amapauto")
-        private const val MAIN_ACTIVITY = "com.autonavi.amapauto.MainMapActivity"
         private const val FLAG_PUBLIC = 1
         private const val FLAG_OWN_CONTENT_ONLY = 8
+        private const val BLACK_TIMEOUT_MS = 6000L
         private val WM_GLOBAL_CLASSES = arrayOf(
             "android.view.WindowManagerGlobal",
             "com.android.internal.view.WindowManagerGlobal",
@@ -47,12 +47,21 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     var available: Boolean = false
         private set
 
-    /** 建虚拟屏失败（普通签名 / ROM 限制），宿主据此隐藏嵌入、露出 NavPage 的静态占位。 */
+    /** 建屏失败 / 启动失败 / 超时无画面 / 应用拒绝多屏：宿主据此隐藏嵌入、露出占位。 */
     var failed: Boolean = false
         private set
-    var onFailed: (() -> Unit)? = null
+    var failReason: String = ""
+        private set
+    var onFailed: ((String) -> Unit)? = null
+    /** 首次真正出帧（用于把占位切换为真实分屏画面）。 */
+    var onReady: (() -> Unit)? = null
 
-    private var amapPkg: String = ""
+    private var configured = false
+    private var appPkg: String = ""
+    private var appLabel: String = ""
+    private var surfaceTexture: SurfaceTexture? = null
+    private var framesSeen = false
+    private var readyNotified = false
 
     private val texture: TextureView = TextureView(context).apply {
         isOpaque = true
@@ -95,54 +104,103 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     }
 
     init {
-        amapPkg = resolvePackage()
-        if (amapPkg.isEmpty()) {
-            Logx.d(LogTags.NAV_UI, "高德嵌入跳过：未安装高德车机版", "candidates" to CANDIDATES.joinToString(","))
-        } else {
-            clipRounded(texture, 22f)
-            addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                    ensureDisplay(st, w, h)
-                }
-
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                    resizeDisplay(w, h)
-                }
-
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                    // 只摘输出面，不释放虚拟屏（回来时重新接上，高德 task 一直在虚拟屏上）
-                    runCatching { virtualDisplay?.surface = null }
-                    textureSurface?.let { runCatching { it.release() } }
-                    textureSurface = null
-                    return true
-                }
-
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+        clipRounded(texture, 22f)
+        addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                surfaceTexture = st
+                if (available && !failed) ensureDisplay(st, w, h)
             }
-            texture.setOnTouchListener { _, event -> forwardTouch(event) }
-            available = true
-            Logx.i(LogTags.NAV_UI, "高德嵌入准备就绪（镜像路线）", "pkg" to amapPkg)
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                resizeDisplay(w, h)
+            }
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                // 只摘输出面，不释放虚拟屏（回来时重新接上，分屏应用 task 一直在虚拟屏上）
+                runCatching { virtualDisplay?.surface = null }
+                textureSurface?.let { runCatching { it.release() } }
+                textureSurface = null
+                surfaceTexture = null
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                if (!launched || displayId <= 0 || failed || framesSeen) return
+                framesSeen = true
+                handler.removeCallbacks(watchdog)
+                if (!readyNotified) {
+                    readyNotified = true
+                    Logx.i(LogTags.NAV_UI, "分屏嵌入已出画面", "pkg" to appPkg, "display" to displayId)
+                    post { onReady?.invoke() }
+                }
+            }
         }
+        texture.setOnTouchListener { _, event -> forwardTouch(event) }
     }
 
-    private fun resolvePackage(): String {
-        val pm = context.packageManager
-        for (pkg in CANDIDATES) {
-            if (runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() != null) return pkg
+    /** 设置要内嵌的分屏应用包名（空串 = 不启用）；[restart] 为 true 时同包名也重建重试。 */
+    fun setTarget(pkg: String?, restart: Boolean = false) {
+        val target = pkg?.trim().orEmpty()
+        if (!restart && configured && target == appPkg) return
+        configured = true
+        releaseDisplay()
+        framesSeen = false
+        readyNotified = false
+        lastLaunchAt = 0L
+        appPkg = target
+        appLabel = if (target.isEmpty()) "" else SplitScreen.label(context, target)
+        failed = false
+        failReason = ""
+        available = target.isNotEmpty() && runCatching {
+            val pm = context.packageManager
+            pm.getLaunchIntentForPackage(target) != null || SplitScreen.isAmap(target)
+        }.getOrDefault(false)
+        if (target.isNotEmpty() && !available) {
+            fail("未安装或无法启动「$appLabel」")
+            return
         }
-        return runCatching {
-            pm.getInstalledApplications(0).map { it.packageName }
-                .firstOrNull { it.startsWith("com.autonavi.") && pm.getLaunchIntentForPackage(it) != null }
-        }.getOrNull().orEmpty()
+        Logx.i(LogTags.NAV_UI, "分屏嵌入设置应用", "pkg" to target, "label" to appLabel, "available" to available)
+        if (available && isShown && texture.isAvailable) {
+            surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
+        }
     }
 
     private fun fail(reason: String) {
         if (failed) return
         failed = true
-        Logx.w(LogTags.NAV_UI, "高德嵌入不可用", "reason" to reason)
-        post { onFailed?.invoke() }
+        failReason = reason
+        Logx.w(LogTags.NAV_UI, "分屏嵌入不可用", "pkg" to appPkg, "reason" to reason)
+        removeStrayTask()
+        releaseDisplay()
+        post { onFailed?.invoke(reason) }
     }
+
+    /** 某应用拒绝虚拟屏（任务落到主屏）且迁移失败时，仅清理本次启动产生的新任务，避免抢占桌面。 */
+    private fun removeStrayTask() {
+        val id = strayTaskId
+        strayTaskId = -1
+        if (id <= 0 || id in baselineTaskIds) return
+        val ok = runCatching {
+            val svc = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
+            svc.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType).invoke(svc, id)
+            true
+        }.getOrDefault(false)
+        Logx.i(LogTags.NAV_UI, "分屏嵌入清理误落主屏任务", "taskId" to id, "ok" to ok)
+    }
+
+    private fun runningAppTaskIds(): Set<Int> = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        @Suppress("DEPRECATION")
+        am?.getRunningTasks(80).orEmpty().mapNotNull { t ->
+            val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
+            val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
+            val pkg = base?.packageName ?: top?.packageName
+            if (pkg != appPkg) return@mapNotNull null
+            runCatching { t.javaClass.getField("taskId").getInt(t) }.getOrNull()
+                ?: runCatching { t.javaClass.getField("id").getInt(t) }.getOrNull()
+        }.toSet()
+    }.getOrDefault(emptySet())
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -155,7 +213,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     }
 
     private fun ensureDisplay(st: SurfaceTexture, w: Int, h: Int) {
-        if (w <= 0 || h <= 0) return
+        if (w <= 0 || h <= 0 || appPkg.isEmpty() || failed) return
         val surface = Surface(st)
         textureSurface?.let { old -> if (old !== surface) runCatching { old.release() } }
         textureSurface = surface
@@ -165,7 +223,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 existing.surface = surface
                 resizeDisplay(w, h)
             }
-            Logx.i(LogTags.NAV_UI, "高德嵌入重新接上 Surface", "display" to displayId)
+            Logx.i(LogTags.NAV_UI, "分屏嵌入重新接上 Surface", "display" to displayId, "pkg" to appPkg)
+            ensureAlive()
             return
         }
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -187,11 +246,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 Int::class.javaPrimitiveType,
             )
             method.invoke(
-                dm, "E03 高德地图", pw, ph, dpi,
+                dm, "E03 分屏", pw, ph, dpi,
                 surface, FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY,
             ) as? VirtualDisplay
         }.onFailure {
-            Logx.w(LogTags.NAV_UI, "高德嵌入建虚拟屏失败", "reason" to "${it.javaClass.simpleName}: ${it.message}")
+            Logx.w(LogTags.NAV_UI, "分屏嵌入建虚拟屏失败", "reason" to "${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull()
         if (vd == null) {
             fail("createVirtualDisplay 失败（需 system 包）")
@@ -219,6 +278,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         waitLandscapeThenLaunch(displayId)
     }
 
+    private var baselineTaskIds: Set<Int> = emptySet()
+    private var strayTaskId: Int = -1
     private var launchPendingId = -1
     private var launchWaits = 0
     private var lastLaunchAt = 0L
@@ -243,9 +304,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }.getOrDefault(false)
         if (landscape || launchWaits >= 25) {
             launchPendingId = -1
-            Logx.i(LogTags.NAV_UI, "高德嵌入启动时机", "waits" to launchWaits, "landscape" to landscape)
+            Logx.i(LogTags.NAV_UI, "分屏嵌入启动时机", "waits" to launchWaits, "landscape" to landscape)
             launch(id)
-            scheduleMigrate()
             return
         }
         launchWaits++
@@ -271,12 +331,12 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     true
                 }.getOrDefault(false)
                 if (ok) {
-                    Logx.i(LogTags.NAV_UI, "高德嵌入锁定虚拟屏方向", "display" to id, "params" to m.parameterTypes.size)
+                    Logx.i(LogTags.NAV_UI, "分屏嵌入锁定虚拟屏方向", "display" to id, "params" to m.parameterTypes.size)
                     return
                 }
             }
         }
-        Logx.w(LogTags.NAV_UI, "高德嵌入锁定虚拟屏方向失败", "display" to id)
+        Logx.w(LogTags.NAV_UI, "分屏嵌入锁定虚拟屏方向失败", "display" to id)
     }
 
     private fun wmService(): Any? {
@@ -320,14 +380,23 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }
     }
 
+    private var migrateFound = false
+    private val watchdog = Runnable {
+        if (displayId <= 0 || !launched || framesSeen || failed) return@Runnable
+        fail("「${appLabel.ifEmpty { "分屏应用" }}」未能在分屏中显示，可能不支持多屏")
+    }
+
     private fun scheduleMigrate() {
         handler.removeCallbacks(migrateRunnable)
+        handler.removeCallbacks(watchdog)
         migrateRound = 0
+        migrateFound = false
         handler.postDelayed(migrateRunnable, migrateDelays[0])
+        handler.postDelayed(watchdog, BLACK_TIMEOUT_MS)
     }
 
     private fun migrateIfNeeded() {
-        if (displayId <= 0) return
+        if (displayId <= 0 || appPkg.isEmpty()) return
         val tasks = runCatching {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             @Suppress("DEPRECATION")
@@ -337,14 +406,21 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
             val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
             val pkg = base?.packageName ?: top?.packageName
-            if (pkg != amapPkg) continue
+            if (pkg != appPkg) continue
             val taskId = runCatching { t.javaClass.getField("taskId").getInt(t) }.getOrNull()
                 ?: runCatching { t.javaClass.getField("id").getInt(t) }.getOrNull() ?: continue
             val onDisplay = runCatching { t.javaClass.getField("displayId").getInt(t) }.getOrNull()
-            if (onDisplay == displayId) return
+            if (onDisplay == displayId) {
+                migrateFound = true
+                return
+            }
+            if (taskId !in baselineTaskIds) strayTaskId = taskId
             val moved = moveTaskToDisplay(taskId)
-            Logx.i(LogTags.NAV_UI, "高德嵌入迁移任务", "taskId" to taskId, "from" to (onDisplay ?: -1), "to" to displayId, "ok" to moved)
+            Logx.i(LogTags.NAV_UI, "分屏嵌入迁移任务", "pkg" to appPkg, "taskId" to taskId, "from" to (onDisplay ?: -1), "to" to displayId, "ok" to moved)
             return
+        }
+        if (migrateRound >= migrateDelays.size - 1 && !migrateFound && !framesSeen) {
+            fail("「${appLabel.ifEmpty { "分屏应用" }}」未能进入分屏显示，可能不支持多屏")
         }
     }
 
@@ -354,13 +430,39 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             runCatching { android.app.ActivityManager::class.java.getMethod("getService").invoke(null) }.getOrNull(),
         )
         for (svc in services) {
-            val m = svc.javaClass.methods.firstOrNull { it.name == "moveTaskToDisplay" && it.parameterTypes.size == 3 } ?: continue
-            val ok = runCatching {
-                m.isAccessible = true
-                m.invoke(svc, taskId, displayId, true)
-                true
-            }.getOrDefault(false)
-            if (ok) return true
+            val methods = runCatching {
+                svc.javaClass.methods.filter { it.name == "moveTaskToDisplay" || it.name == "moveRootTaskToDisplay" }
+            }.getOrDefault(emptyList())
+            for (m in methods) {
+                val pt = m.parameterTypes
+                if (pt.size < 3 || pt[0] != Int::class.javaPrimitiveType || pt[1] != Int::class.javaPrimitiveType) continue
+                val args = arrayOfNulls<Any>(pt.size)
+                args[0] = taskId
+                args[1] = displayId
+                for (i in 2 until pt.size) {
+                    args[i] = when (pt[i]) {
+                        Boolean::class.javaPrimitiveType -> true
+                        Int::class.javaPrimitiveType -> 0
+                        else -> null
+                    }
+                }
+                val result = runCatching {
+                    m.isAccessible = true
+                    m.invoke(svc, *args)
+                }
+                result.onSuccess { ret ->
+                    Logx.i(LogTags.NAV_UI, "分屏嵌入迁移结果", "method" to m.name, "sig" to m.parameterTypes.joinToString(",") { it.simpleName }, "ret" to ret)
+                    if (ret != false) return true
+                }.onFailure { err ->
+                    Logx.w(
+                        LogTags.NAV_UI,
+                        "分屏嵌入迁移失败",
+                        "method" to m.name,
+                        "sig" to m.parameterTypes.joinToString(",") { it.simpleName },
+                        "err" to "${err.cause?.javaClass?.simpleName}: ${err.cause?.message ?: err.message}",
+                    )
+                }
+            }
         }
         return false
     }
@@ -385,7 +487,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         vdH = ph
         applyTextureTransform()
         runCatching { vd.resize(pw, ph, densityForScreen()) }
-        Logx.d(LogTags.NAV_UI, "高德嵌入虚拟屏改尺寸", "size" to "${pw}x$ph", "view" to "${w}x$h")
+        Logx.d(LogTags.NAV_UI, "分屏嵌入虚拟屏改尺寸", "size" to "${pw}x$ph", "view" to "${w}x$h")
     }
 
     /**
@@ -409,32 +511,48 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     }
 
     private fun launch(displayId: Int) {
-        if (launched) return
+        if (launched || appPkg.isEmpty()) return
         lastLaunchAt = android.os.SystemClock.uptimeMillis()
         val pm = context.packageManager
-        // 直接用 MainMapActivity：走 launcher 的 UsbFillActivity 会把 MainMapActivity 落回主屏（实测）
-        val main = android.content.ComponentName(amapPkg, MAIN_ACTIVITY)
-        val hasMain = runCatching { pm.getActivityInfo(main, 0) }.isSuccess
-        val intent = if (hasMain) {
-            android.content.Intent().setComponent(main)
+        // 高德直接用 MainMapActivity：走 launcher 的 UsbFillActivity 会把 MainMapActivity 落回主屏（实测）；
+        // 其它应用一律用各自 launcher intent。
+        val intent = if (SplitScreen.isAmap(appPkg)) {
+            val main = android.content.ComponentName(appPkg, SplitScreen.AMAP_MAIN_ACTIVITY)
+            val hasMain = runCatching { pm.getActivityInfo(main, 0) }.isSuccess
+            if (hasMain) {
+                android.content.Intent().setComponent(main)
+            } else {
+                runCatching { pm.getLaunchIntentForPackage(appPkg) }.getOrNull()
+            }
         } else {
-            runCatching { pm.getLaunchIntentForPackage(amapPkg) }.getOrNull() ?: return
+            runCatching { pm.getLaunchIntentForPackage(appPkg) }.getOrNull()
+        }
+        if (intent == null) {
+            fail("无法启动「${appLabel.ifEmpty { appPkg }}」")
+            return
         }
         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        baselineTaskIds = runningAppTaskIds()
+        strayTaskId = -1
         val ok = runCatching {
             val cls = Class.forName("android.app.ActivityOptions")
             val opts = cls.getMethod("makeBasic").invoke(null)
             cls.getMethod("setLaunchDisplayId", Int::class.javaPrimitiveType).invoke(opts, displayId)
             val bundle = cls.getMethod("toBundle").invoke(opts) as Bundle
             // 用 Application context 启动（无 resultTo/来源 Activity）：不带来源任务，
-            // 避开 MuMu 标签页监听按「新任务」给虚拟屏高德开标签并切走窗口（首启旋转 90° 根因）
+            // 避开 MuMu 标签页监听按「新任务」给虚拟屏应用开标签并切走窗口（首启旋转 90° 根因）
             context.applicationContext.startActivity(intent, bundle)
             true
         }.onFailure {
-            Logx.w(LogTags.NAV_UI, "高德嵌入启动失败", "reason" to "${it.javaClass.simpleName}: ${it.message}")
+            Logx.w(LogTags.NAV_UI, "分屏嵌入启动失败", "pkg" to appPkg, "reason" to "${it.javaClass.simpleName}: ${it.message}")
         }.getOrDefault(false)
         launched = ok
-        if (ok) Logx.i(LogTags.NAV_UI, "高德嵌入已启动", "display" to displayId)
+        if (ok) {
+            Logx.i(LogTags.NAV_UI, "分屏嵌入已启动", "pkg" to appPkg, "display" to displayId)
+            scheduleMigrate()
+        } else {
+            fail("启动「${appLabel.ifEmpty { appPkg }}」失败")
+        }
     }
 
     private fun createInputForwarder(id: Int) {
@@ -627,8 +745,13 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     }
 
     private fun releaseDisplay() {
+        removeStrayTask()
         handler.removeCallbacks(launchPoll)
+        handler.removeCallbacks(migrateRunnable)
+        handler.removeCallbacks(watchdog)
         launchPendingId = -1
+        baselineTaskIds = emptySet()
+        migrateFound = false
         inputForwarder = null
         inputManager = null
         injectMethod = null
@@ -663,15 +786,25 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         if (isShown) {
             post {
                 updateTapExcludeRegion()
-                ensureAlive()
+                if (virtualDisplay == null && available && !failed && texture.isAvailable) {
+                    surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
+                } else {
+                    ensureAlive()
+                }
             }
             handler.postDelayed(focusRunnable, 120L)
         }
     }
 
-    /** 高德任务被最近任务关闭/清空后重新拉起，避免画面停在被杀前的最后一帧（浮层收起/切回导航页时调用）。 */
+    /** 分屏应用任务被最近任务关闭/清空后重新拉起，避免画面停在被杀前的最后一帧（浮层收起/切回导航页时调用）。 */
     fun ensureAlive() {
-        if (displayId <= 0) return
+        if (!available || failed || appPkg.isEmpty()) return
+        if (displayId <= 0) {
+            if (isShown && texture.isAvailable) {
+                surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
+            }
+            return
+        }
         val tasks = runCatching {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             @Suppress("DEPRECATION")
@@ -680,14 +813,13 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val alive = tasks.any { t ->
             val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
             val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            base?.packageName == amapPkg || top?.packageName == amapPkg
+            base?.packageName == appPkg || top?.packageName == appPkg
         }
         if (alive) return
         // 首次建屏后还没到延迟启动时机 / 刚发起启动任务尚未出现：不要在这里抢先拉起（会绕过横屏等待）
         if (launchPendingId > 0 || android.os.SystemClock.uptimeMillis() - lastLaunchAt < 2500L) return
         launched = false
         launch(displayId)
-        scheduleMigrate()
     }
 
     /**

@@ -22,10 +22,11 @@ import java.io.File
  */
 object VideoSpec {
 
-    /** 硬上限：超过这个分辨率／帧率一律拒绝。 */
-    const val HARD_MAX_WIDTH: Int = 3840
-    const val HARD_MAX_HEIGHT: Int = 2160
+    /** 硬上限（参考嘟嘟桌面导入规格：视频不大于 2560×1440、60 帧、文件小于 500MB）。 */
+    const val HARD_MAX_WIDTH: Int = 2560
+    const val HARD_MAX_HEIGHT: Int = 1440
     const val HARD_MAX_FPS: Float = 60f
+    const val MAX_BYTES: Long = 500L * 1024 * 1024
 
     /** 软上限：超过会提示「可能卡顿」，但允许导入。 */
     const val SOFT_MAX_WIDTH: Int = 1920
@@ -62,6 +63,9 @@ object VideoSpec {
     fun check(info: Info): Verdict {
         if (info.width <= 0 || info.height <= 0) {
             return Verdict.Reject("读不出视频尺寸（文件可能已损坏）")
+        }
+        if (info.bytes > MAX_BYTES) {
+            return Verdict.Reject("视频文件超过 500MB")
         }
         if (info.width > HARD_MAX_WIDTH || info.height > HARD_MAX_HEIGHT) {
             return Verdict.Reject(

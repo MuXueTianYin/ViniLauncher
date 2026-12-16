@@ -188,6 +188,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("design_video_wallpaper_enabled", false)
         set(v) = sp.edit().putBoolean("design_video_wallpaper_enabled", v).apply()
 
+    var gifWallpaper: Boolean
+        get() = sp.getBoolean("design_gif_wallpaper", false)
+        set(v) = sp.edit().putBoolean("design_gif_wallpaper", v).apply()
+
+    var gifWallpaperEnabled: Boolean
+        get() = sp.getBoolean("design_gif_wallpaper_enabled", false)
+        set(v) = sp.edit().putBoolean("design_gif_wallpaper_enabled", v).apply()
+
     // ---------------------------------------------------------------- 卡片风格 / 布局
 
     var cardOpacity: Int
@@ -266,6 +274,11 @@ class Prefs(context: Context) {
     var navSplitRatio: Float
         get() = sp.getFloat("nav_split_ratio", 0.74f).coerceIn(0.5f, 0.85f)
         set(value) { sp.edit().putFloat("nav_split_ratio", value.coerceIn(0.5f, 0.85f)).apply() }
+
+    /** 第二页分屏应用包名：空串 = 自动（优先高德），[com.e03.launcher.core.SplitScreen.OFF] = 关闭分屏。 */
+    var splitAppPkg: String
+        get() = sp.getString("split_app_pkg", SplitScreen.AUTO) ?: SplitScreen.AUTO
+        set(value) { sp.edit().putString("split_app_pkg", value.trim()).apply() }
 
     /** 首页左下快捷应用卡 4 格的包名（空串 = 空槽）；未配置过时由已安装应用前 4 个兜底。 */
     var sceneQuickApps: List<String>

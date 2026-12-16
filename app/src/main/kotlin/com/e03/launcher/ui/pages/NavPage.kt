@@ -25,13 +25,45 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
     var onPrev: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
-    var onOpenMap: (() -> Unit)? = null
     var onOpenPlayer: (() -> Unit)? = null
     var onSeek: ((Long) -> Unit)? = null
     var onSplitChange: ((Float, Boolean) -> Unit)? = null
+    /** 音乐卡「来源 ⌄」点击：直接切换音乐来源/播放器。 */
+    var onPickSource: (() -> Unit)? = null
+    /** 分屏占位：点击选择分屏应用 / 重试。 */
+    var onPickSplitApp: (() -> Unit)? = null
+    var onRetrySplit: (() -> Unit)? = null
 
-    /** 内嵌高德已生效时不再画下面的静态地图与导航浮层。 */
+    /** 内嵌分屏应用已真正出画面后不再画占位。 */
     var mapEmbedded: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var splitConfigured: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var splitFailed: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var splitFailReason: String = ""
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var splitAppLabel: String = ""
         set(value) {
             if (field == value) return
             field = value
@@ -125,6 +157,24 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         Ui.circle(c, cx, cy + 76f, 2.4f, color)
     }
 
+    /** 分屏占位主按钮：选择分屏应用。 */
+    private fun pickSplitRect(): RectF {
+        val inner = mapInnerRect()
+        val cy = inner.top + inner.height() * 0.64f
+        return if (splitConfigured && splitFailed) {
+            Ui.rect(inner.centerX() - 28f, cy - 28f, inner.centerX() + 232f, cy + 28f)
+        } else {
+            Ui.rect(inner.centerX() - 140f, cy - 28f, inner.centerX() + 140f, cy + 28f)
+        }
+    }
+
+    /** 分屏加载失败时的重试按钮。 */
+    private fun retrySplitRect(): RectF {
+        val inner = mapInnerRect()
+        val cy = inner.top + inner.height() * 0.64f
+        return Ui.rect(inner.centerX() - 252f, cy - 28f, inner.centerX() - 48f, cy + 28f)
+    }
+
     private fun drawMapCard(c: Canvas) {
         val p = Skin.pal
         val mapCard = mapCardRect()
@@ -135,75 +185,52 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         c.save()
         val clip = Path().apply { addRoundRect(mapInner, 22f, 22f, Path.Direction.CW) }
         c.clipPath(clip)
-        MockMap.draw(c, mapInner, route = state.navActive)
+        Ui.fillGradientRound(
+            c, mapInner, 0f,
+            if (p.dark) 0xFF121A24.toInt() else 0xFFF4F8FB.toInt(),
+            if (p.dark) 0xFF0C1219.toInt() else 0xFFE4EEF5.toInt(),
+        )
         c.restore()
         Ui.strokeRound(c, mapInner, 22f, p.stroke, 1.2f)
 
-        if (!state.navActive) {
-            // 没收到高德真实引导 → 明确「未在导航」，不再画假转向与假剩余里程
-            val panelLeft = mapInner.left + 20f
-            val panel = Ui.rect(
-                panelLeft, mapInner.top + 20f,
-                min(mapInner.right - 20f, panelLeft + 662f), mapInner.top + 176f,
-            )
-            Ui.card(c, panel, 24f, strong = true)
-            Ui.text(c, "未在导航", panel.left + 24f, panel.top + 46f, 34f, p.text, bold = true)
-            Ui.text(c, "打开高德地图开始导航后，这里会同步真实转向、剩余里程与到达时间。", panel.left + 24f, panel.top + 82f, 19f, p.textDim)
-            val openRect = Ui.rect(panel.left + 24f, panel.top + 108f, panel.left + 264f, panel.top + 156f)
-            Ui.pill(c, openRect, p.accentSoft, p.accent)
-            Ui.text(c, "打开高德地图", openRect.centerX(), openRect.centerY(), 19f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            val simRect = Ui.rect(mapInner.right - 132f, mapInner.bottom - 74f, mapInner.right - 20f, mapInner.bottom - 28f)
-            Ui.pill(c, simRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
-            Ui.text(c, "静态底图", simRect.centerX(), simRect.centerY(), 19f, p.textDim, align = Ui.Align.CENTER)
-            return
-        }
+        val cx = mapInner.centerX()
+        val iconCy = mapInner.top + mapInner.height() * 0.30f
+        val iconBox = Ui.rect(cx - 44f, iconCy - 44f, cx + 44f, iconCy + 44f)
+        Ui.fillRound(c, iconBox, 24f, p.accentSoft)
+        Ui.strokeRound(c, iconBox, 24f, Ui.withAlpha(p.accent, 0x55), 1.4f)
+        Icons.draw(c, Icons.Kind.SPLIT, cx, iconCy, 44f, p.accentLight)
 
-        // 下一步指令浮层
-        val panelLeft = mapInner.left + 20f
-        val panel = Ui.rect(
-            panelLeft, mapInner.top + 20f,
-            min(mapInner.right - 20f, panelLeft + 748f), mapInner.top + 168f,
-        )
-        Ui.card(c, panel, 24f, strong = true)
-        Ui.fillRound(c, Ui.rect(panel.left + 16f, panel.top + 16f, panel.left + 96f, panel.top + 96f), 18f, p.accent)
-        Icons.draw(c, Icons.Kind.TURN_RIGHT, panel.left + 56f, panel.top + 56f, 50f, p.accentInk)
-        Ui.text(c, state.nav.distanceText, panel.left + 116f, panel.top + 40f, 26f, p.textDim)
-        Ui.text(c, Ui.fitText(state.nav.instruction, 40f, panel.width() - 140f, bold = true), panel.left + 116f, panel.top + 84f, 40f, p.text, bold = true)
-
-        // 车道提示（右转走最右车道）
-        val laneTop = mapInner.top + 16f
-        val laneStart = mapInner.right - 232f
-        for (i in 0 until 3) {
-            val left = laneStart + i * 76f
-            val box = Ui.rect(left, laneTop, left + 64f, laneTop + 84f)
-            val selected = i == 2
-            Ui.fillRound(c, box, 16f, if (selected) p.accentSoft else Ui.withAlpha(p.surface, 0xF2))
-            Ui.strokeRound(c, box, 16f, if (selected) p.accent else p.stroke, if (selected) 2.5f else 1.5f)
-            val color = if (selected) p.accentLight else p.textDim
-            if (selected) {
-                Icons.draw(c, Icons.Kind.TURN_RIGHT, box.centerX(), box.centerY(), 36f, color)
-            } else {
-                val cx = box.centerX()
-                val cy = box.centerY()
-                Ui.line(c, cx, cy + 18f, cx, cy - 16f, color, 5f)
-                Ui.strokePath(c, color, 5f) { path ->
-                    path.moveTo(cx - 11f, cy - 4f)
-                    path.lineTo(cx, cy - 17f)
-                    path.lineTo(cx + 11f, cy - 4f)
-                }
+        val titleY = mapInner.top + mapInner.height() * 0.44f
+        val sub1Y = titleY + 48f
+        val sub2Y = titleY + 82f
+        val maxTextW = mapInner.width() - 120f
+        val loading = splitConfigured && !splitFailed && !mapEmbedded
+        when {
+            splitFailed -> {
+                Ui.text(c, Ui.fitText("「${splitAppLabel.ifEmpty { "分屏应用" }}」未能显示", 34f, maxTextW, bold = true), cx, titleY, 34f, p.text, bold = true, align = Ui.Align.CENTER)
+                val reason = splitFailReason.ifEmpty { "该应用可能不支持多屏显示" }
+                Ui.text(c, Ui.fitText(reason, 21f, maxTextW), cx, sub1Y, 21f, p.warn, align = Ui.Align.CENTER)
+                Ui.text(c, "可重试或更换分屏应用，不会黑屏卡住", cx, sub2Y, 20f, p.textDim, align = Ui.Align.CENTER)
+            }
+            loading -> {
+                Ui.text(c, "正在加载「${splitAppLabel.ifEmpty { "分屏应用" }}」…", cx, titleY, 34f, p.text, bold = true, align = Ui.Align.CENTER)
+                Ui.text(c, "首次启动需要几秒，加载失败会自动回退占位", cx, sub1Y, 21f, p.textDim, align = Ui.Align.CENTER)
+                Ui.text(c, "也可以在 设置 → 布局与显示 → 分屏与画中画 中更改", cx, sub2Y, 19f, p.textFaint, align = Ui.Align.CENTER)
+            }
+            else -> {
+                Ui.text(c, "未启用分屏应用", cx, titleY, 34f, p.text, bold = true, align = Ui.Align.CENTER)
+                Ui.text(c, "点击下方按钮选择已安装应用（如高德地图）", cx, sub1Y, 21f, p.textDim, align = Ui.Align.CENTER)
+                Ui.text(c, "也可以在 设置 → 布局与显示 → 分屏与画中画 中更改", cx, sub2Y, 19f, p.textFaint, align = Ui.Align.CENTER)
             }
         }
-
-        // 底部信息胶囊
-        val info = "剩余 ${state.nav.remainText} · ${state.nav.remainMin} 分钟 · ${state.nav.eta} 到达"
-        val infoWidth = Ui.textWidth(info, 24f) + 52f
-        val infoRect = Ui.rect(mapInner.left + 28f, mapInner.bottom - 80f, min(mapInner.right - 150f, mapInner.left + 28f + infoWidth), mapInner.bottom - 24f)
-        Ui.pill(c, infoRect, Ui.withAlpha(p.surface, 0xF2), p.stroke)
-        Ui.text(c, Ui.fitText(info, 24f, infoRect.width() - 40f), infoRect.left + 26f, infoRect.centerY(), 24f, p.text)
-
-        val liveRect = Ui.rect(mapInner.right - 132f, mapInner.bottom - 74f, mapInner.right - 20f, mapInner.bottom - 28f)
-        Ui.pill(c, liveRect, Ui.withAlpha(p.surface, 0xE6), p.stroke)
-        Ui.text(c, "高德实时", liveRect.centerX(), liveRect.centerY(), 17f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        val pick = pickSplitRect()
+        Ui.pill(c, pick, p.accent, null)
+        Ui.text(c, "选择分屏应用", pick.centerX(), pick.centerY(), 22f, p.accentInk, bold = true, align = Ui.Align.CENTER)
+        if (splitConfigured && splitFailed) {
+            val retry = retrySplitRect()
+            Ui.pill(c, retry, p.surfaceSoft, p.stroke)
+            Ui.text(c, "重试", retry.centerX(), retry.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
+        }
     }
 
     private fun drawMediaCard(c: Canvas) {
@@ -422,10 +449,17 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                     val midX = card.centerX()
                     val off = controlOffset(card)
                     val cy = card.top + CONTROL_Y_OFFSET
+                    val compact = card.width() < COMPACT_WIDTH
+                    val pad = if (compact) 22f else 24f
+                    val srcX = card.left + pad
+                    val srcY = card.top + 52f
+                    val srcTextSize = if (compact) 19f else 22f
+                    val shownSource = Ui.fitText(state.media.source, srcTextSize, card.width() - pad * 2f - 52f)
+                    val sourceRect = Ui.rect(srcX - 10f, srcY - 24f, (srcX + 26f + Ui.textWidth(shownSource, srcTextSize) + 34f).coerceAtMost(card.right - pad), srcY + 24f)
                     when {
-                        !state.navActive && !mapEmbedded && mapInnerRect().let { r ->
-                            Ui.rect(r.left + 44f, r.top + 128f, r.left + 284f, r.top + 176f).contains(x, y)
-                        } -> onOpenMap?.invoke()
+                        !mapEmbedded && splitFailed && retrySplitRect().contains(x, y) -> onRetrySplit?.invoke()
+                        !mapEmbedded && pickSplitRect().contains(x, y) -> onPickSplitApp?.invoke()
+                        sourceRect.contains(x, y) -> onPickSource?.invoke()
                         dist(x, y, midX - off, cy) <= 58f -> onPrev?.invoke()
                         dist(x, y, midX, cy) <= 60f -> onPlayPause?.invoke()
                         dist(x, y, midX + off, cy) <= 58f -> onNext?.invoke()

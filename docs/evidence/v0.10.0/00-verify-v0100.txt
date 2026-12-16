@@ -1,0 +1,71 @@
+e03-launcher v0.10.0 验收记录 2026-12-16 09:38:08
+
+== JVM 单元测试 ==
+suites=9 tests=47 failures=0 errors=0
+新增 WallpaperAndSplitTest: 5 条（GIF 头/规格校验、视频 2560×1440/60fps/500MB 上限、分屏偏好）
+测试类：DeskStateTest / PlatformRulesTest / Camera360PolicyTest / RecentTasksTest / LyricsTest / SystemPolicyTest / MediaSourcesTest / ScheduledTasksTest / WallpaperAndSplitTest
+
+== 构建产物 ==
+app\build\outputs\apk\debug\app-debug.apk bytes=3632849 sha256=b1ed497125e2dbfa14001ddab77232f6ff95848b6aedeec8acb81c49b3659e9b
+app\build\outputs\apk\release\app-release.apk bytes=3001908 sha256=cd4b4c4518e68802f0cbc408a58394e06d558771613fcc21091b070972e6cd1b
+app\build\outputs\apk\system\app-system.apk bytes=3002336 sha256=a4ac23ecc85cc6fa8fef995bcac4c1bf031e09743c4cb6f91ca5f26de697de8e
+
+== 包元数据 ==
+debug: com.e03.launcher versionCode=10 versionName=0.10.0 minSdk=28 targetSdk=29 compileSdk=29 签名=Android Debug
+release: com.e03.launcher versionCode=10 versionName=0.10.0 签名=AOSP testkey SHA-256 c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system: com.e03.launcher versionCode=10 versionName=0.10.0-system 签名=AOSP testkey SHA-256 c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8 sharedUserId=android.uid.system
+
+== MuMu emulator-5562 包信息 ==
+userId=1000
+sharedUser=SharedUserSetting{43a0db9 android.uid.system/1000}
+versionCode=10 minSdk=28 targetSdk=29
+versionName=0.10.0-system
+
+== 关键实测日志摘录（工具抓取原文）==
+12-16 09:35:40.806  9349  9587 I E03/Setting: GIF 壁纸已导入 night=false bytes=54158 path=/data/user/0/com.e03.launcher/files/gif_wallpaper/wallpaper.gif
+12-16 09:35:55.691  9349  9349 I E03/Setting: 视频壁纸：打开应用内文件选择器 night=false
+12-16 09:35:56.818  9349  9349 I E03/Setting: 壁纸选择器：目录扫描完成 dir=/storage/emulated/0 count=16
+12-16 09:35:57.408  9349  9349 I E03/Setting: 壁纸选择器：目录扫描完成 dir=/storage/emulated/0/Download count=4
+12-16 09:35:58.538  9349  9639 I E03/Setting: 视频解码探测结束 ok=true path=test_video.mp4 timeoutMs=2500
+12-16 09:35:58.557  9349  9639 I E03/Setting: 视频壁纸：开始导入（应用内视频库） path=/storage/emulated/0/Download/test_video.mp4 size=649150
+12-16 09:35:58.749  9349  9639 I E03/Setting: 视频壁纸已导入 night=false bytes=649150 path=/storage/emulated/0/Android/data/com.e03.launcher/files/video_wallpaper/wallpaper.mp4
+12-16 09:36:09.982  9349  9349 I E03/NavUI: 高德嵌入虚拟屏就绪 display=10 size=1118x670 density=200 view=1342x804
+12-16 09:36:10.030  9349  9349 I E03/NavUI: 分屏嵌入锁定虚拟屏方向 display=10 params=2
+12-16 09:36:10.216  9349  9349 I E03/NavUI: 分屏嵌入启动时机 waits=0 landscape=true
+12-16 09:36:10.231  9349  9349 I E03/NavUI: 分屏嵌入已启动 pkg=com.autonavi.amapauto display=10
+12-16 09:36:10.310  9349  9349 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=10
+12-16 09:36:39.525  9349  9349 I E03/NavUI: 分屏应用配置 pref=__none__ pkg=none label= missing=false
+12-16 09:37:21.610 10339 10339 I E03/NavUI: 分屏应用配置 pref=auto pkg=com.autonavi.amapauto label=高德地图 missing=false
+12-16 09:37:21.632 10339 10339 I E03/NavUI: 高德嵌入虚拟屏就绪 display=11 size=1118x670 density=200 view=1342x804
+12-16 09:37:21.891 10339 10339 I E03/NavUI: 分屏嵌入已启动 pkg=com.autonavi.amapauto display=11
+12-16 09:37:21.991 10339 10339 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=11
+12-16 09:37:47 系统画中画入口实测：topResumedActivity=com.android.settings/.Settings$PictureInPictureSettingsActivity
+emulator-5562 logcat -b crash 本应用记录数: 0
+
+== 实测步骤与结果摘要 ==
+1) 视频/GIF 壁纸：设置→壁纸→GIF 动图壁纸→导入→规格提示（≤5MB GIF）→应用内目录浏览→Download→test_anim.gif(52.9KB) 导入成功并启用（05~07）；big_anim.gif(5.1MB) 被拒绝并 toast「动图超过 5MB」；日间视频导入走同一选择器，规格提示 ≤2560×1440@60帧/MP4/<500MB，test_video.mp4 导入成功并启用（08~09），选中视频时 GIF 自动互斥关闭。
+2) 分屏与画中画：设置→分屏与画中画显示当前分屏应用（自动高德），选择应用复用全部应用选择器（10~11）；关闭设置进入第二页，高德地图内嵌出画面（12，虚拟屏 display=10 + 分屏嵌入已出画面）；关闭分屏后第二页显示「未启用分屏应用」占位与「选择分屏应用」按钮（13~14）；debug 包无系统权限时显示「高德地图未能显示/启动失败 + 重试 + 选择分屏应用」占位（18）；「打开系统画中画设置」打开 Settings$PictureInPictureSettingsActivity（17）。另在 system 包实测选择「图库」也能内嵌显示，选择高德/图库均可用。
+3) 设置中心 iOS/macOS 风格：玻璃侧栏 + 27 项彩色圆角图标 + 选中强调条，右侧圆角分组卡片 + 分隔线 + 白色滑块 iOS 开关 + 分段胶囊；启动与开机（03）、壁纸（04/07/09）、分屏与画中画（10/13）、桌面卡片（15）、氛围灯（16）等全部页面截图核对无溢出/重叠。
+4) 音乐卡直接选择音乐：首页/分屏页音乐卡来源行「网易云音乐 ⌄」点击弹出 9 个来源/播放器选择器（02）；选择「网易云音乐」后 toast「已切换音乐来源：网易云音乐」并拉起网易云音乐（02b）。
+5) 回归：首页（01）、Android 12 MuMu system 包启动无崩溃；此前 v0.9.0 已通过 Android 9/10 AVD 回归，本轮未引入高于 API 28 的新接口（ImageDecoder/AnimatedImageDrawable API 28，PICTURE_IN_PICTURE_SETTINGS action API 26）。
+
+== 证据截图清单（docs/evidence/v0.10.0/）==
+01-home.png
+02-music-source-picker.png
+02b-music-source-switched.png
+03-settings-ios-boot.png
+04-settings-wallpaper.png
+05-gif-import-notice.png
+06-gif-picker-download.png
+07-gif-wallpaper-applied.png
+08-video-import-notice.png
+09-video-wallpaper-applied.png
+10-split-settings.png
+11-split-app-picker.png
+12-split-amap-embed.png
+13-split-disabled-settings.png
+14-split-disabled-placeholder.png
+15-settings-cards.png
+16-settings-ambient.png
+17-system-pip-settings.png
+18-split-failed-fallback.png

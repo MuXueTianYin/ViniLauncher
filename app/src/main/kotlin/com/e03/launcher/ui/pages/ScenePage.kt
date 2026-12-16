@@ -36,6 +36,8 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     var onQuickPick: ((Int) -> Unit)? = null
     var onQuickSwap: ((Int, Int) -> Unit)? = null
     var onOpenPlayer: (() -> Unit)? = null
+    /** 音乐卡左上角「来源 ⌄」点击：直接弹出音乐来源/播放器选择器。 */
+    var onPickSource: (() -> Unit)? = null
     var lyricEnabled = true
     var lyricScale = 1f
 
@@ -502,6 +504,14 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private fun handleTap(x: Float, y: Float) {
         val rects = layoutRects()
         rects[CardLayout.MUSIC]?.let { r ->
+            val srcX = r.left + 22f
+            val srcY = r.top + 19f
+            val shownSource = Ui.fitText(state.media.source, 17f, (r.width() - 80f).coerceAtLeast(40f))
+            val sourceRect = Ui.rect(srcX - 8f, srcY - 17f, srcX + 24f + Ui.textWidth(shownSource, 17f) + 34f, srcY + 17f)
+            if (sourceRect.contains(x, y)) {
+                onPickSource?.invoke()
+                return
+            }
             val pdx = x - (r.right - 62f)
             val pdy = y - (r.top + 78f)
             if (pdx * pdx + pdy * pdy <= 34f * 34f) {
