@@ -2,6 +2,52 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.23.0] - 2026-12-17
+
+解析 E03Tools 1.5.4、LTools 1.4.6（L工具箱）、车速事件E03 2.40，按其 E03 优化思路整合并入本桌面：360 影像增强全套独立开关、方控多媒体键接管 + 按键增强、开机自启应用列表、仪表盘投屏（DIM 导航 + 媒体）、应用管理备份恢复/安装 APK、低风险车控 3 项，并完成稳定性与功能冲突修复。
+
+### 新增/变更
+
+- **360 影像增强全套独立开关（`core/live/Camera360.kt`、`core/Prefs.kt`、`SettingsCenter.drawCamera360`）**：
+  - 取消旧总开关一票控制；倒档 / R→D / D 挡 / N·P 关闭 / 碰撞预警（雷达）触发 / 雷达消失延时关闭 / 减速触发（阈值 10/15/20/30 km/h + 自动关闭 3/5/8/10s）/ 左转向灯 / 右转向灯 / 双闪（各自独立开关 + 消失延时关闭 1/3/5s）/ 车门联动 / 超速提醒 全部独立开关。
+  - `Camera360Policy.Input` 新增 `gear/prevGear/reverseTrigger/rdTrigger/dTrigger/reverseView/rdView/dView/npClose/delayMs/radarActive/radarOpen/speedKmh/prevSpeedKmh/speedTrigger/speedTriggerKmh/turnLamp/prevTurnLamp/turnLeft/turnRight/hazard/doorActive/prevDoor/doorClose` 等字段，`Action.OpenOnly` 携带 `reason`；`decide` 按 挡位 → 减速越过阈值 → 转向灯（off→left/right/hazard）边沿 → 雷达 → 车门 顺序判定；`Deduper` key 含 `gear|radarActive|speedKmh|turnLamp|doorActive`。
+  - `Camera360Link` 记录 `openedBy`（挂入倒挡/倒挡切前进挡/进入前进挡/雷达/减速至阈值/转向灯/双闪/车门打开），雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360（`closeIfCause`），`ignoreTriggersMinutes(5)` 静默 5 分钟；新增 `simulateTurnLamp(hazard)`、`simulateDoor`；日志 tag `E03/Cam360`。
+  - `Prefs` 新增 `camera360_reverse_trigger / rd_trigger / d_trigger`（默认 false）、`camera360_turn_left / turn_right / hazard`、`camera360_turn_auto_close / turn_close_sec(3)`、`camera360_speed_auto_close / speed_close_sec(5)`、`camera360_door_trigger / camera360_sim_door`；`camera360_radar_open` 默认改为 false；`migrateCamera360Legacy()` 首次升级把旧 `camera360_enabled_v2=true` 映射为 reverse/rd/d（及未设置时的 radar_open），旧 `turnlamp_trigger=true` 映射 left/right，写 `camera360_independent_v2` 标记。
+  - 设置「360 环影」页重写为分组可滚动（挡位联动 / 碰撞预警·雷达 / 车速事件 / 转向灯联动 / 车门联动 / 调试模拟输入），`rightMaxScroll=1270`；`LauncherView.toggleCam360` 不再依赖旧总开关。
+- **方控多媒体键接管 + 按键增强（`core/key/KeyRuntime.kt`、`AndroidManifest.xml`、`SettingsCenter.drawKeys`、`LauncherView`）**：
+  - 清单新增 `ECARX_KEY_SEEK_INC`、`ECARX_KEY_SEEK_DEC`、`ECARX_KEY_RNEXT_EVENT`、`ECARX_KEY_RPREVIOUS_EVENT`（保留 `priority=2147483647`）；`media_key_takeover` 默认 true。
+  - `OemKeyReceiver`：处理 `MEDIA_BUTTON`（仅 ACTION_UP）与 ecarx 媒体动作；`mediaKeyCode` 优先扫描 extras 整数 `85/87/88/89/90`，再按 action 名 `NEXT/PREV/SEEK_INC/SEEK_DEC` 解析；`RMULTIFUNCTION/RSRC/CUSTOM` 无媒体键码时交回 OEM 语音键分发（不抢占语音键）；同键 500ms 去重；直连 `MediaBridge` next/prev/playPause/play/pause 并 `abortBroadcast`；日志 `E03/Keys` `方控多媒体键接管 key=… action=…`。
+  - 语音键动作扩展：`KEY_ACTION_*` 新增 4=`ACTION_IGNORE_360`（忽略 360 触发 5 分钟）、5=`ACTION_ISS_TOGGLE`（启停开关，后台读取取反+Toast）、6=`ACTION_OPEN_APP`（打开 `voice_open_app_pkg` 指定应用）；标签 7 种；`drawKeys` 重排为语音区（7 chips，按键增强关时折叠）/ 方控媒体接管区（开关、最近按键、自测）/ Home 区；`keySlot` 支持「目标应用」行（`onPickKeyApp` 复用 `DrawerPage`）。
+- **开机启动应用列表（`core/BootApps.kt`、`ui/pages/BootAppsPage.kt`、`BootReceiver`、`LauncherView`）**：
+  - `BootApps.schedule(context, trigger)`：开关 + 列表非空 + 同次开机只执行一次（`bootAppsLastBootAt` 与 `now-elapsedRealtime` 差 <120s 跳过）+ 延迟 `bootAppsDelaySec`；按列表顺序拉起，跳过自身/已在前台/默认音乐源（由音乐自启动状态机接管），失败最多重试 3 次、间隔 2s；日志 `开机自启应用排程/拉起/跳过/失败/完成`。
+  - 触发点：`BootReceiver`（开机广播）与 `LauncherView.onHostResume` 首次 `autoTriggersDone`（桌面就绪）；`Prefs` 新增 `boot_apps_enabled / boot_apps_delay_sec(10，选项 5/10/15/30) / boot_apps_list / boot_apps_last_boot_at`。
+  - 设置「启动与开机」新增「开机启动应用（任意应用）」开关/延时/列表入口；`BootAppsPage` 为 iOS 风格勾选列表（图标/名称/包名/复选框/滚动条/惯性滚动），勾选即保存。
+- **仪表盘投屏 DIM 导航 + 媒体（`core/live/InstrumentCast.kt`、`SettingsCenter.drawCluster`、`LauncherBackendService`）**：
+  - 反射双接口：新 AdaptAPI `com.ecarx.xui.adaptapi.diminteraction.DimInteraction.create(context)` → `getNaviInteraction()/getMediaInteraction()`（代理 `INaviInteraction$INavigationInfo` / `IMediaInteraction$IPlaybackInfo`）；旧服务 `com.ecarx.dim_interaction/.server.DiServer` bind + `IAdapterDI$Stub.asInterface` → `getINavigationDI/getIMediaDI`（旧 bean `Turn`/`Media`）。
+  - 导航：监听高德广播 `KEY_TYPE=10001 \| ICON \| NEXT_ROAD_NAME \| SEG_REMAIN_DIS/TIME \| ROUTE_REMAIN_DIS/TIME`，ICON<=0 或 12 秒无数据自动收回；`mapAmapIcon/mapWhiteArrow` 与 E03Tools 同源。媒体：每 1.5 秒轮询 MediaSession 推歌名/歌手/专辑/播放状态/进度（未推封面）。
+  - `InstrumentCast.sync(context)` 在 `LauncherBackendService.onCreate` 与开关切换时调用；`Prefs` 新增 `dim_nav_cast`/`dim_media_cast`；设置「方控仪表」新增 DIM 区域（导航/媒体投屏开关、DIM 连接状态、投屏状态）；开启媒体投屏时若 `session_bridge_enabled` 为 true 自动关闭原车 MediaCenter 桥接并 Toast，避免仪表媒体来源冲突；模拟器无 DIM 服务显示不可用且不崩溃。
+- **应用管理备份恢复 / 安装 APK（`core/AppManager.kt`、`ui/pages/AppManagerPage.kt`、`app/src/system/AndroidManifest.xml`）**：
+  - system 清单新增 `INSTALL_PACKAGES`（实测 `granted=true`）。
+  - `AppManager` 新增 `data class ApkFile(file,name,displayPath,size)`、`ACTION_INSTALL_RESULT`、`listInstallableApks(context)`（扫描 `Download` 与 `Download/E03Backup`，Backup 优先、按时间倒序）、`installApk(context, file, displayName, onDone)`（`PackageInstaller` 会话写入并 commit + 动态结果接收器；对 ROM 先回 `STATUS_PENDING_USER_ACTION` 再自动安装的情况，解析目标包名/版本并延迟 1.5s 复查后上报「自动安装完成」）。
+  - `AppManagerPage` 顶部新增「安装/恢复」按钮与弹层（列出 APK、路径、大小、滚动、安装中防重复、结果 Toast）；卸载确认文案改为提示自动备份，确认后先 `extractApk` 备份到 `Download/E03Backup` 再卸载，日志 `应用管理：卸载前备份`。
+- **低风险车控 3 项（`core/live/VehicleAuto.kt`、`VehicleBridge`、`SettingsCenter.drawAutoHvac`）**：
+  - `VehicleBridge` 新增 `readIssRaw()`、`readAcPowerRaw()`、`setRecirculation(inner)`、`toggleIss(onResult)`。
+  - `VehicleAuto.start(context, prefs)` 每 2 秒轮询：`issKeepEnabled` 时每 6 秒读启停，==1 则关闭并日志 `启停守护：检测到启停开启，自动关闭`；`autoRecircEnabled` 且空调开启时先内循环、满 `autoRecircInnerMin` 切外循环、满 `autoRecircOuterMin` 切回内循环、空调关闭重置；纯函数 `nextRecircPhase` 可单测；模拟器无车控句柄不写入。
+  - 设置车控组新增「空调联动」页（开关、内循环 15/30/45/60 分、外循环 3/5/10/15 分、车控状态、说明）；启停页文案改为「自动保持关闭启停（含持续守护）」；`Prefs` 新增 `auto_recirc_enabled / auto_recirc_inner_min(30) / auto_recirc_outer_min(5)`。
+- **稳定性与冲突检查修复**：
+  - 减速触发在默认视角为「无」（`OpenOnly`）分支补自动关闭排程，实测 5s 后自动关闭。
+  - 应用安装回调先 `PENDING_USER_ACTION` 后自动安装时不再误报「需用户确认」。
+  - 进程内共享 `activeOverlayDockView/activeOverlayDockWm`，`hidePersistentDock` 清理其它 LauncherView 实例残留的常驻 Dock 悬浮窗并记日志 `底部 Dock 悬浮窗清理其它实例残留`，解决遮挡设置页问题。
+  - 内部冲突规则：DIM 媒体投屏 ↔ 原车 MediaCenter 桥接互斥；方控媒体键 ↔ OEM 语音键分流；360 自动关闭仅针对对应触发源；开机应用列表跳过默认音乐源。
+- **解析文档**：新增 [docs/reference/e03tools-ltools-speed240/README.md](docs/reference/e03tools-ltools-speed240/README.md)（E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40 完整解析与本轮取舍）。
+- **单测**：`Camera360PolicyTest` 重写为独立开关 6 条（倒档/RD+NP/雷达+车门/挡位映射/减速触发/转向灯 left·right·hazard）；新增 `V023FeaturesTest`（`nextRecircPhase`、`mapAmapIcon/mapWhiteArrow`）；总 68 条 / 12 类。
+- 版本：`0.22.0`（22）→ `0.23.0`（23）。
+
+### 验证
+
+- 68 条 JVM 单测（12 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 成功；debug 5,303,644 B（`d9b7a207…ef9d90`）、release 4,272,213 B（`0da143e0…cb60ca`）、system 4,273,509 B（`523f5daa…21b8dd`），`0.23.0-system` / `versionCode 23` / `userId=1000`。
+- MuMu 5560：360 独立开关迁移与双闪触发/3s 消失自动关闭、车门模拟、减速 60→10 + 5s 自动关闭、忽略 360 5 分钟动作；方控媒体键接管（显式广播 `key=89 action=快退`，语音键广播不抢占）；开机启动应用列表勾选 + 5s 延时拉起 E03Tools 并写入 `boot_apps_last_boot_at`；DIM 投屏开关持久化、不可用降级、与 MediaCenter 桥接互斥；应用安装（自动安装完成）、卸载前备份与备份恢复；空调联动页展示与模拟器不写入；干净单实例无残留 Dock 悬浮窗。证据：`docs/evidence/v0.23.0/00-verify-v0230.txt` + 11 张截图。
+
 ## [0.22.0] - 2026-12-17
 
 重排底部 Dock（三段分组 + 独立收起钮），修复重启/关机（多路径自动重试），音乐开机自启动改为状态机重试，新增系统环境优化页与 360 环影车速联动增强，并加入 HYWebview / 车速事件 / 应用管家 解析文档。

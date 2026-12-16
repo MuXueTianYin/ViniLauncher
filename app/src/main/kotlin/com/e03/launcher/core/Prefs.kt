@@ -131,9 +131,23 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("session_bridge_enabled", false)
         set(value) { sp.edit().putBoolean("session_bridge_enabled", value).apply() }
 
+    /** 旧版总开关（仅用于 v0.23 迁移旧配置，不再作为运行时总闸）。 */
     var camera360Enabled: Boolean
         get() = sp.getBoolean("camera360_enabled_v2", false)
         set(value) { sp.edit().putBoolean("camera360_enabled_v2", value).apply() }
+
+    /** v0.23.0：360 每个增强功能独立开关（不再由总开关一票控制）。 */
+    var camera360ReverseTrigger: Boolean
+        get() = sp.getBoolean("camera360_reverse_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_reverse_trigger", value).apply() }
+
+    var camera360RdTrigger: Boolean
+        get() = sp.getBoolean("camera360_rd_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_rd_trigger", value).apply() }
+
+    var camera360DTrigger: Boolean
+        get() = sp.getBoolean("camera360_d_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_d_trigger", value).apply() }
 
     var camera360DelayMs: Int
         get() = sp.getInt("camera360_view_delay_ms", 300).let { if (it in CAMERA360_DELAYS) it else 300 }
@@ -160,7 +174,7 @@ class Prefs(context: Context) {
         set(value) { sp.edit().putBoolean("camera360_np_close_v2", value).apply() }
 
     var camera360RadarOpen: Boolean
-        get() = sp.getBoolean("camera360_radar_open", true)
+        get() = sp.getBoolean("camera360_radar_open", false)
         set(value) { sp.edit().putBoolean("camera360_radar_open", value).apply() }
 
     var camera360SimGear: String
@@ -171,7 +185,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("camera360_sim_radar", false)
         set(value) { sp.edit().putBoolean("camera360_sim_radar", value).apply() }
 
-    /** 车速事件：减速至指定速度触发 360（参考车速事件 1.5）。 */
+    /** 车速事件：减速至指定速度触发 360（参考车速事件 1.5 / E03 2.40）。 */
     var camera360SpeedTrigger: Boolean
         get() = sp.getBoolean("camera360_speed_trigger", false)
         set(value) { sp.edit().putBoolean("camera360_speed_trigger", value).apply() }
@@ -180,9 +194,43 @@ class Prefs(context: Context) {
         get() = sp.getInt("camera360_speed_kmh", 15).let { if (it in CAMERA360_SPEED_OPTIONS) it else 15 }
         set(value) { sp.edit().putInt("camera360_speed_kmh", value).apply() }
 
-    var camera360TurnLampTrigger: Boolean
-        get() = sp.getBoolean("camera360_turnlamp_trigger", false)
-        set(value) { sp.edit().putBoolean("camera360_turnlamp_trigger", value).apply() }
+    var camera360SpeedAutoClose: Boolean
+        get() = sp.getBoolean("camera360_speed_auto_close", false)
+        set(value) { sp.edit().putBoolean("camera360_speed_auto_close", value).apply() }
+
+    var camera360SpeedCloseSec: Int
+        get() = sp.getInt("camera360_speed_close_sec", 5).let { if (it in CAMERA360_SPEED_CLOSE_SECS) it else 5 }
+        set(value) { sp.edit().putInt("camera360_speed_close_sec", value).apply() }
+
+    /** 转向灯触发：左转向灯 / 右转向灯 / 双闪各自独立开关。 */
+    var camera360TurnLeft: Boolean
+        get() = sp.getBoolean("camera360_turn_left", false)
+        set(value) { sp.edit().putBoolean("camera360_turn_left", value).apply() }
+
+    var camera360TurnRight: Boolean
+        get() = sp.getBoolean("camera360_turn_right", false)
+        set(value) { sp.edit().putBoolean("camera360_turn_right", value).apply() }
+
+    var camera360Hazard: Boolean
+        get() = sp.getBoolean("camera360_hazard", false)
+        set(value) { sp.edit().putBoolean("camera360_hazard", value).apply() }
+
+    var camera360TurnAutoClose: Boolean
+        get() = sp.getBoolean("camera360_turn_auto_close", false)
+        set(value) { sp.edit().putBoolean("camera360_turn_auto_close", value).apply() }
+
+    var camera360TurnCloseSec: Int
+        get() = sp.getInt("camera360_turn_close_sec", 3).let { if (it in CAMERA360_TURN_CLOSE_SECS) it else 3 }
+        set(value) { sp.edit().putInt("camera360_turn_close_sec", value).apply() }
+
+    /** 车门联动显示 360（需车门信号，实车待验证；模拟调试可测）。 */
+    var camera360DoorTrigger: Boolean
+        get() = sp.getBoolean("camera360_door_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_door_trigger", value).apply() }
+
+    var camera360SimDoor: Boolean
+        get() = sp.getBoolean("camera360_sim_door", false)
+        set(value) { sp.edit().putBoolean("camera360_sim_door", value).apply() }
 
     var camera360RadarAutoClose: Boolean
         get() = sp.getBoolean("camera360_radar_auto_close", false)
@@ -206,10 +254,82 @@ class Prefs(context: Context) {
         get() = sp.getInt("camera360_sim_speed", -1).let { if (it in CAMERA360_SIM_SPEED_OPTIONS) it else -1 }
         set(value) { sp.edit().putInt("camera360_sim_speed", value).apply() }
 
-    /** 调试模拟转向灯：off / left / right。 */
+    /** 调试模拟转向灯：off / left / right / hazard。 */
     var camera360SimTurnLamp: String
         get() = sp.getString("camera360_sim_turnlamp", "off")?.takeIf { it in CAMERA360_TURN_LAMP_VALUES } ?: "off"
         set(value) { sp.edit().putString("camera360_sim_turnlamp", value).apply() }
+
+    /** 旧 v0.22 单开关迁移到独立开关：首次升级时把旧总开关开启的配置映射到独立项。 */
+    fun migrateCamera360Legacy() {
+        if (sp.getBoolean("camera360_independent_v2", false)) return
+        val edit = sp.edit()
+        if (sp.getBoolean("camera360_enabled_v2", false)) {
+            if (!sp.contains("camera360_reverse_trigger")) edit.putBoolean("camera360_reverse_trigger", true)
+            if (!sp.contains("camera360_rd_trigger")) edit.putBoolean("camera360_rd_trigger", true)
+            if (!sp.contains("camera360_d_trigger")) edit.putBoolean("camera360_d_trigger", true)
+            if (!sp.contains("camera360_radar_open")) edit.putBoolean("camera360_radar_open", true)
+        }
+        if (sp.getBoolean("camera360_turnlamp_trigger", false)) {
+            edit.putBoolean("camera360_turn_left", true)
+            edit.putBoolean("camera360_turn_right", true)
+        }
+        edit.putBoolean("camera360_independent_v2", true).apply()
+    }
+
+    // ---------------------------------------------------------------- 按键接管 / 应用启动 / 仪表投屏 / 空调联动
+
+    /** 方控多媒体键接管（ecarx 广播 + MEDIA_BUTTON 去抖直连媒体桥，参考 E03Tools）。 */
+    var mediaKeyTakeover: Boolean
+        get() = sp.getBoolean("media_key_takeover", true)
+        set(value) { sp.edit().putBoolean("media_key_takeover", value).apply() }
+
+    /** 语音键动作「打开指定应用」目标包名。 */
+    var voiceOpenAppPkg: String
+        get() = sp.getString("voice_open_app_pkg", "") ?: ""
+        set(value) { sp.edit().putString("voice_open_app_pkg", value.trim()).apply() }
+
+    /** 开机启动指定应用（参考 E03Tools BootLaunch / 车速事件 START_APP）。 */
+    var bootAppsEnabled: Boolean
+        get() = sp.getBoolean("boot_apps_enabled", false)
+        set(value) { sp.edit().putBoolean("boot_apps_enabled", value).apply() }
+
+    var bootAppsDelaySec: Int
+        get() = sp.getInt("boot_apps_delay_sec", 10).coerceIn(1, 120)
+        set(value) { sp.edit().putInt("boot_apps_delay_sec", value.coerceIn(1, 120)).apply() }
+
+    var bootAppsList: List<String>
+        get() = (sp.getString("boot_apps_list", "") ?: "")
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        set(value) { sp.edit().putString("boot_apps_list", value.distinct().joinToString(",")).apply() }
+
+    /** 上次执行开机启动应用时的开机时刻（wallNow - elapsedRealtime，用于每次开机只执行一次）。 */
+    var bootAppsLastBootAt: Long
+        get() = longValue("boot_apps_last_boot_at", 0L)
+        set(value) = setLongValue("boot_apps_last_boot_at", value)
+
+    /** 仪表盘投屏（DIM）：导航/媒体各自独立开关。 */
+    var dimNavCast: Boolean
+        get() = sp.getBoolean("dim_nav_cast", false)
+        set(value) { sp.edit().putBoolean("dim_nav_cast", value).apply() }
+
+    var dimMediaCast: Boolean
+        get() = sp.getBoolean("dim_media_cast", false)
+        set(value) { sp.edit().putBoolean("dim_media_cast", value).apply() }
+
+    /** 空调自动内外循环（车速事件 AUTO_RECIRC，实车待验证）。 */
+    var autoRecircEnabled: Boolean
+        get() = sp.getBoolean("auto_recirc_enabled", false)
+        set(value) { sp.edit().putBoolean("auto_recirc_enabled", value).apply() }
+
+    var autoRecircInnerMin: Int
+        get() = sp.getInt("auto_recirc_inner_min", 30).coerceIn(5, 120)
+        set(value) { sp.edit().putInt("auto_recirc_inner_min", value.coerceIn(5, 120)).apply() }
+
+    var autoRecircOuterMin: Int
+        get() = sp.getInt("auto_recirc_outer_min", 5).coerceIn(1, 30)
+        set(value) { sp.edit().putInt("auto_recirc_outer_min", value.coerceIn(1, 30)).apply() }
 
     var lastKeyDiag: String
         get() = sp.getString("key_diag_last", "") ?: ""
@@ -424,18 +544,26 @@ class Prefs(context: Context) {
         const val ACTION_360_TOGGLE = 1
         const val ACTION_VOICE_ASSIST = 2
         const val ACTION_NONE = 3
-        val KEY_ACTION_LABELS = arrayOf("无", "切换驾驶模式", "360环影(开关)", "唤起语音助手")
-        val KEY_ACTION_VALUES = intArrayOf(ACTION_NONE, ACTION_DRIVE_MODE, ACTION_360_TOGGLE, ACTION_VOICE_ASSIST)
+        const val ACTION_IGNORE_360 = 4
+        const val ACTION_ISS_TOGGLE = 5
+        const val ACTION_OPEN_APP = 6
+        val KEY_ACTION_LABELS = arrayOf("无", "切换驾驶模式", "360环影(开关)", "唤起语音助手", "忽略360 5分钟", "启停开关", "打开指定应用")
+        val KEY_ACTION_VALUES = intArrayOf(ACTION_NONE, ACTION_DRIVE_MODE, ACTION_360_TOGGLE, ACTION_VOICE_ASSIST, ACTION_IGNORE_360, ACTION_ISS_TOGGLE, ACTION_OPEN_APP)
         val CAMERA360_DELAYS = intArrayOf(100, 300, 800)
         val CAMERA360_VIEW_LABELS = arrayOf("无", "关闭", "前视", "广角前视", "前视+顶部", "顶视", "后视", "广角后视", "后视放大", "后视+顶部", "两侧")
         val CAMERA360_VIEW_IDS = intArrayOf(-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
         val CAMERA360_SPEED_OPTIONS = intArrayOf(10, 15, 20, 30)
+        val CAMERA360_SPEED_CLOSE_SECS = intArrayOf(3, 5, 8, 10)
         val CAMERA360_RADAR_CLOSE_SECS = intArrayOf(1, 3, 5)
+        val CAMERA360_TURN_CLOSE_SECS = intArrayOf(1, 3, 5)
         val CAMERA360_OVER_SPEED_OPTIONS = intArrayOf(0, 100, 120, 140)
         val CAMERA360_OVER_SPEED_REPEAT_MIN = intArrayOf(1, 3, 5, 10)
         val CAMERA360_SIM_SPEED_OPTIONS = intArrayOf(-1, 10, 30, 60, 120)
-        val CAMERA360_TURN_LAMP_VALUES = arrayOf("off", "left", "right")
-        val CAMERA360_TURN_LAMP_LABELS = arrayOf("关", "左", "右")
+        val CAMERA360_TURN_LAMP_VALUES = arrayOf("off", "left", "right", "hazard")
+        val CAMERA360_TURN_LAMP_LABELS = arrayOf("关", "左", "右", "双闪")
+        val AUTO_RECIRC_INNER_OPTIONS = intArrayOf(15, 30, 45, 60)
+        val AUTO_RECIRC_OUTER_OPTIONS = intArrayOf(3, 5, 10, 15)
+        val BOOT_APPS_DELAY_OPTIONS = intArrayOf(5, 10, 15, 30)
         val DRIVE_MODES = intArrayOf(570491137, 570491138, 570491139)
         val DRIVE_MODE_LABELS = arrayOf("经济", "舒适", "运动")
     }

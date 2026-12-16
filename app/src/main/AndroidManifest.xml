@@ -91,6 +91,10 @@
                 <action android:name="ecarx.intent.action.ECARX_KEY_RSRC_EVENT" />
                 <action android:name="ecarx.intent.action.ECARX_KEY_RCALL_EVENT" />
                 <action android:name="ecarx.intent.action.ECARX_KEY_RMULTIFUNCTION_EVENT" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_SEEK_INC" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_SEEK_DEC" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_RNEXT_EVENT" />
+                <action android:name="ecarx.intent.action.ECARX_KEY_RPREVIOUS_EVENT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </receiver>

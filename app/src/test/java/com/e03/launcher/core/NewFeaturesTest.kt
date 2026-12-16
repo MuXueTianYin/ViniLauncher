@@ -38,37 +38,61 @@ class Camera360PolicyTest {
     private fun input(
         gear: Char? = 'P',
         prev: Char? = 'P',
+        reverseTrigger: Boolean = true,
+        rdTrigger: Boolean = true,
+        dTrigger: Boolean = true,
         reverseView: Int = -1,
         rdView: Int = -1,
         dView: Int = -1,
         npClose: Boolean = false,
         radar: Boolean = false,
+        radarOpen: Boolean = true,
         alreadyOpen: Boolean = false,
-        enabled: Boolean = true,
-    ) = Camera360Policy.Input(enabled, gear, prev, radar, reverseView, rdView, dView, npClose, true, 300, alreadyOpen)
+        turnLeft: Boolean = false,
+        turnRight: Boolean = false,
+        hazard: Boolean = false,
+        doorActive: Boolean = false,
+        prevDoor: Boolean = false,
+        doorTrigger: Boolean = false,
+    ) = Camera360Policy.Input(
+        gear = gear, prevGear = prev,
+        reverseTrigger = reverseTrigger, rdTrigger = rdTrigger, dTrigger = dTrigger,
+        reverseView = reverseView, rdView = rdView, dView = dView,
+        npClose = npClose, delayMs = 300, alreadyOpen = alreadyOpen,
+        radarActive = radar, radarOpen = radarOpen,
+        turnLeft = turnLeft, turnRight = turnRight, hazard = hazard,
+        doorActive = doorActive, prevDoor = prevDoor, doorTrigger = doorTrigger,
+    )
 
     @Test
-    fun reverseOpensConfiguredView() {
+    fun reverseOpensConfiguredViewOnlyWhenTriggerEnabled() {
         val actions = Camera360Policy.decide(input(gear = 'R', prev = 'P', reverseView = 5))
         assertEquals(1, actions.size)
         val action = actions[0] as Camera360Policy.Action.OpenAndView
         assertEquals(5, action.view)
         assertEquals(300, action.delayMs)
+        assertTrue(Camera360Policy.decide(input(gear = 'R', prev = 'P', reverseView = 5, reverseTrigger = false)).isEmpty())
     }
 
     @Test
-    fun rToDAndNpClose() {
+    fun rToDAndNpCloseAreIndependent() {
         val rd = Camera360Policy.decide(input(gear = 'D', prev = 'R', rdView = 4))
         assertEquals(4, (rd[0] as Camera360Policy.Action.OpenAndView).view)
+        assertTrue(Camera360Policy.decide(input(gear = 'D', prev = 'R', rdView = 4, rdTrigger = false)).isEmpty())
         val close = Camera360Policy.decide(input(gear = 'N', prev = 'D', npClose = true))
         assertEquals(Camera360Policy.Action.Close, close[0])
+        assertTrue(Camera360Policy.decide(input(gear = 'N', prev = 'D', npClose = false)).isEmpty())
     }
 
     @Test
-    fun radarOnlyWhenNotAlreadyOpenAndMasterEnabled() {
-        assertEquals(Camera360Policy.Action.OpenOnly, Camera360Policy.decide(input(radar = true))[0])
+    fun radarAndDoorOnlyWhenNotAlreadyOpen() {
+        val radar = Camera360Policy.decide(input(radar = true))[0] as Camera360Policy.Action.OpenOnly
+        assertEquals("雷达", radar.reason)
         assertTrue(Camera360Policy.decide(input(radar = true, alreadyOpen = true)).isEmpty())
-        assertTrue(Camera360Policy.decide(input(radar = true, enabled = false)).isEmpty())
+        assertTrue(Camera360Policy.decide(input(radar = true, radarOpen = false)).isEmpty())
+        val door = Camera360Policy.decide(input(doorTrigger = true, doorActive = true, prevDoor = false, dView = 2))[0] as Camera360Policy.Action.OpenAndView
+        assertEquals("车门打开", door.reason)
+        assertTrue(Camera360Policy.decide(input(doorTrigger = false, doorActive = true, prevDoor = false)).isEmpty())
         assertTrue(Camera360Policy.decide(input(gear = null)).isEmpty())
     }
 
@@ -93,19 +117,22 @@ class Camera360PolicyTest {
         assertTrue(Camera360Policy.decide(open.copy(prevSpeedKmh = 20, speedKmh = 18)).isEmpty())
         assertTrue(Camera360Policy.decide(open.copy(alreadyOpen = true)).isEmpty())
         assertTrue(Camera360Policy.decide(open.copy(speedTrigger = false)).isEmpty())
-        assertEquals(Camera360Policy.Action.OpenOnly, Camera360Policy.decide(open.copy(dView = -1))[0])
+        assertEquals("减速至阈值", (Camera360Policy.decide(open.copy(dView = -1))[0] as Camera360Policy.Action.OpenOnly).reason)
     }
 
     @Test
-    fun turnLampOpensOnEdgeWithDefaultView() {
-        val base = input(gear = 'D', prev = 'D', dView = 2)
-        val on = base.copy(turnLampTrigger = true, prevTurnLamp = "off", turnLamp = "left")
-        val action = Camera360Policy.decide(on)[0] as Camera360Policy.Action.OpenAndView
-        assertEquals(2, action.view)
-        assertEquals("转向灯", action.reason)
-        assertTrue(Camera360Policy.decide(on.copy(prevTurnLamp = "left", turnLamp = "left")).isEmpty())
-        assertTrue(Camera360Policy.decide(on.copy(prevTurnLamp = "left", turnLamp = "off")).isEmpty())
-        assertTrue(Camera360Policy.decide(on.copy(turnLampTrigger = false)).isEmpty())
+    fun turnLampLeftRightHazardAreIndependent() {
+        val base = input(gear = 'D', prev = 'D', dView = 2, turnLeft = true, turnRight = true)
+        val left = Camera360Policy.decide(base.copy(prevTurnLamp = "off", turnLamp = "left"))[0] as Camera360Policy.Action.OpenAndView
+        assertEquals(2, left.view)
+        assertEquals("转向灯", left.reason)
+        assertEquals("转向灯", (Camera360Policy.decide(base.copy(prevTurnLamp = "off", turnLamp = "right"))[0] as Camera360Policy.Action.OpenAndView).reason)
+        assertTrue(Camera360Policy.decide(base.copy(prevTurnLamp = "left", turnLamp = "left")).isEmpty())
+        assertTrue(Camera360Policy.decide(base.copy(prevTurnLamp = "left", turnLamp = "off")).isEmpty())
+        assertTrue(Camera360Policy.decide(base.copy(prevTurnLamp = "off", turnLamp = "left", turnLeft = false)).isEmpty())
+        assertTrue(Camera360Policy.decide(base.copy(prevTurnLamp = "off", turnLamp = "hazard")).isEmpty())
+        val hazard = Camera360Policy.decide(base.copy(prevTurnLamp = "off", turnLamp = "hazard", hazard = true))[0] as Camera360Policy.Action.OpenAndView
+        assertEquals("双闪", hazard.reason)
     }
 }
 

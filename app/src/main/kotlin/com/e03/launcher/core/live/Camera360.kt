@@ -12,68 +12,88 @@ import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import java.lang.reflect.Method
 
-/** 原车 360 环影决策：挂 R / R→D / D / N/P / 雷达边沿 / 车速触发 / 转向灯触发；纯 Kotlin，可单测。 */
+/**
+ * 原车 360 环影决策（v0.23.0 全功能独立开关）：
+ * 倒档 / R→D / D 挡 / N·P 关闭 / 雷达(碰撞预警) / 减速阈值 / 左转灯 / 右转灯 / 双闪 / 车门打开；
+ * 纯 Kotlin，可单测。每个触发是否生效由独立布尔控制，不再有总开关一票控制。
+ */
 object Camera360Policy {
     data class Input(
-        val masterEnabled: Boolean,
         val gear: Char?,
         val prevGear: Char?,
-        val radarActive: Boolean,
-        val reverseView: Int,
-        val rdView: Int,
-        val dView: Int,
-        val npClose: Boolean,
-        val radarOpen: Boolean,
-        val delayMs: Int,
+        val reverseTrigger: Boolean = false,
+        val rdTrigger: Boolean = false,
+        val dTrigger: Boolean = false,
+        val reverseView: Int = -1,
+        val rdView: Int = -1,
+        val dView: Int = -1,
+        val npClose: Boolean = false,
+        val delayMs: Int = 300,
         val alreadyOpen: Boolean = false,
+        val radarActive: Boolean = false,
+        val radarOpen: Boolean = false,
         val speedKmh: Int = 0,
         val prevSpeedKmh: Int = 0,
         val speedTrigger: Boolean = false,
         val speedTriggerKmh: Int = 15,
         val turnLamp: String = "off",
         val prevTurnLamp: String = "off",
-        val turnLampTrigger: Boolean = false,
+        val turnLeft: Boolean = false,
+        val turnRight: Boolean = false,
+        val hazard: Boolean = false,
+        val doorActive: Boolean = false,
+        val prevDoor: Boolean = false,
+        val doorTrigger: Boolean = false,
     )
 
     sealed class Action {
         data class OpenAndView(val view: Int, val delayMs: Int, val reason: String) : Action()
-        object OpenOnly : Action()
+        data class OpenOnly(val reason: String) : Action()
         object Close : Action()
         data class View(val view: Int, val delayMs: Int) : Action()
     }
 
     fun decide(input: Input): List<Action> {
-        if (!input.masterEnabled) return emptyList()
         val gear = input.gear ?: return emptyList()
         val prev = input.prevGear
         val gearAction: Action? = when {
-            gear == 'R' && prev != 'R' && input.reverseView >= 0 ->
+            gear == 'R' && prev != 'R' && input.reverseTrigger && input.reverseView >= 0 ->
                 Action.OpenAndView(input.reverseView, input.delayMs, "挂入倒挡")
-            gear == 'D' && prev == 'R' && input.rdView >= 0 ->
+            gear == 'D' && prev == 'R' && input.rdTrigger && input.rdView >= 0 ->
                 Action.OpenAndView(input.rdView, input.delayMs, "倒挡切前进挡")
-            gear == 'D' && prev in listOf('P', 'N', null) && input.dView >= 0 ->
+            gear == 'D' && prev in listOf('P', 'N', null) && input.dTrigger && input.dView >= 0 ->
                 Action.OpenAndView(input.dView, input.delayMs, "进入前进挡")
             gear in listOf('N', 'P') && input.npClose && prev != gear -> Action.Close
             else -> null
         }
         if (gearAction != null) return listOf(gearAction)
         if (!input.alreadyOpen) {
-            // 车速事件（参考车速事件 1.5）：从阈值以上减速至阈值及以下时打开 360
+            // 车速事件：从阈值以上减速至阈值及以下时打开 360
             if (input.speedTrigger && input.prevSpeedKmh > input.speedTriggerKmh &&
                 input.speedKmh in 1..input.speedTriggerKmh
             ) {
                 return listOf(openWithDefaultView(input, "减速至阈值"))
             }
-            // 转向灯事件：拨下左/右转向灯（边沿）时打开 360
-            if (input.turnLampTrigger && input.turnLamp != "off" && input.turnLamp != input.prevTurnLamp) {
-                return listOf(openWithDefaultView(input, "转向灯"))
+            // 转向灯事件：左转向灯 / 右转向灯 / 双闪各自独立开关
+            if (input.turnLamp != "off" && input.turnLamp != input.prevTurnLamp) {
+                val enabled = when (input.turnLamp) {
+                    "left" -> input.turnLeft
+                    "right" -> input.turnRight
+                    "hazard" -> input.hazard
+                    else -> false
+                }
+                if (enabled) return listOf(openWithDefaultView(input, if (input.turnLamp == "hazard") "双闪" else "转向灯"))
             }
+            // 碰撞预警 / 雷达触发
+            if (input.radarActive && input.radarOpen) return listOf(Action.OpenOnly("雷达"))
+            // 车门联动显示
+            if (input.doorTrigger && input.doorActive && !input.prevDoor) return listOf(openWithDefaultView(input, "车门打开"))
         }
-        return if (input.radarActive && input.radarOpen && !input.alreadyOpen) listOf(Action.OpenOnly) else emptyList()
+        return emptyList()
     }
 
     private fun openWithDefaultView(input: Input, reason: String): Action =
-        if (input.dView >= 0) Action.OpenAndView(input.dView, input.delayMs, reason) else Action.OpenOnly
+        if (input.dView >= 0) Action.OpenAndView(input.dView, input.delayMs, reason) else Action.OpenOnly(reason)
 
     fun gearFromSignal(raw: Int?): Char? = when (raw) {
         1 -> 'D'
@@ -88,7 +108,7 @@ object Camera360Policy {
     class Deduper {
         private var lastKey: String? = null
         fun accept(input: Input): Boolean {
-            val key = "${input.masterEnabled}|${input.gear}|${input.radarActive}|${input.speedKmh}|${input.turnLamp}"
+            val key = "${input.gear}|${input.radarActive}|${input.speedKmh}|${input.turnLamp}|${input.doorActive}"
             if (key == lastKey) return false
             lastKey = key
             return true
@@ -97,7 +117,7 @@ object Camera360Policy {
     }
 }
 
-/** 360 联动执行端：设置变化/模拟挡位/模拟雷达/车速/转向灯均走同一策略与去重。 */
+/** 360 联动执行端：设置变化/模拟挡位/模拟雷达/车速/转向灯/车门均走同一策略与去重。 */
 object Camera360Link {
     private var started = false
     private var prefs: Prefs? = null
@@ -106,10 +126,16 @@ object Camera360Link {
     private var lastRadar = false
     private var lastSpeed = 0
     private var lastTurnLamp = "off"
+    private var lastDoor = false
     private var simSpeed: Int? = null
     private var simTurnLamp = "off"
+    private var simDoor = false
     private var lastOverSpeedAlertAt = 0L
+    private var suppressUntil = 0L
+    private var openedBy: String? = null
     private var radarCloseRunnable: Runnable? = null
+    private var speedCloseRunnable: Runnable? = null
+    private var turnCloseRunnable: Runnable? = null
     private var locationManager: LocationManager? = null
     private var signalManager: Any? = null
     private val deduper = Camera360Policy.Deduper()
@@ -120,6 +146,7 @@ object Camera360Link {
             var prevGear = lastGear
             var prevSpeed = lastSpeed
             var prevTurn = lastTurnLamp
+            var prevDoor = lastDoor
             var changed = false
             val gear = readRealGear()
             if (gear != null && gear != lastGear) {
@@ -139,7 +166,16 @@ object Camera360Link {
                 lastTurnLamp = simTurnLamp
                 changed = true
             }
-            if (changed) evaluate(prevGear, prevSpeed, prevTurn)
+            if (simDoor != lastDoor) {
+                prevDoor = lastDoor
+                lastDoor = simDoor
+                changed = true
+            }
+            if (!VehicleBridge.is360On && openedBy != null) {
+                openedBy = null
+                cancelCloseTimers()
+            }
+            if (changed) evaluate(prevGear, prevSpeed, prevTurn, prevDoor = prevDoor)
             checkOverSpeed()
             main.postDelayed(this, 1000L)
         }
@@ -149,6 +185,7 @@ object Camera360Link {
         app = context.applicationContext
         this.prefs = prefs
         if (started) return
+        prefs.migrateCamera360Legacy()
         started = true
         resolveSignalManager()
         val gear = readRealGear() ?: Camera360Policy.gearFromText(prefs.camera360SimGear) ?: 'P'
@@ -157,7 +194,10 @@ object Camera360Link {
         lastTurnLamp = prefs.camera360SimTurnLamp
         simTurnLamp = lastTurnLamp
         simSpeed = prefs.camera360SimSpeedKmh.takeIf { it >= 0 }
+        simDoor = prefs.camera360SimDoor
+        lastDoor = simDoor
         lastSpeed = readCurrentSpeed()
+        openedBy = if (VehicleBridge.is360On) "已打开" else null
         evaluate()
         main.postDelayed(poll, 1000L)
     }
@@ -165,13 +205,19 @@ object Camera360Link {
     fun stop() {
         started = false
         main.removeCallbacks(poll)
-        cancelRadarClose()
+        cancelCloseTimers()
         deduper.reset()
     }
 
     fun refresh() {
         deduper.reset()
         evaluate()
+    }
+
+    /** 语音键/方控动作：忽略 360 事件触发 N 分钟（参考车速事件「忽略360事件触发5分钟」）。 */
+    fun ignoreTriggersMinutes(minutes: Int) {
+        suppressUntil = SystemClock.elapsedRealtime() + minutes.coerceAtLeast(1) * 60_000L
+        Logx.i(LogTags.CAM360, "360 增强：忽略触发", "minutes" to minutes)
     }
 
     fun simulateGear(gear: String) {
@@ -246,7 +292,7 @@ object Camera360Link {
         checkOverSpeed()
     }
 
-    /** 调试模拟转向灯：off / left / right（实车转向灯信号待真机接入）。 */
+    /** 调试模拟转向灯：off / left / right / hazard（实车转向灯信号待真机接入）。 */
     fun simulateTurnLamp(state: String) {
         simTurnLamp = state.takeIf { it in Prefs.CAMERA360_TURN_LAMP_VALUES } ?: "off"
         if (simTurnLamp != lastTurnLamp) {
@@ -254,6 +300,14 @@ object Camera360Link {
             lastTurnLamp = simTurnLamp
             evaluate(prevTurnLamp = prev)
         }
+    }
+
+    /** 调试模拟车门开关（实车车门信号待真机接入）。 */
+    fun simulateDoor(active: Boolean) {
+        if (active == lastDoor) return
+        val prev = lastDoor
+        lastDoor = active
+        evaluate(prevDoor = prev)
     }
 
     private fun readCurrentSpeed(): Int = simSpeed ?: readGpsSpeedKmh()
@@ -288,7 +342,7 @@ object Camera360Link {
         lastOverSpeedAlertAt = now
         val ctx = app ?: return
         Logx.i(
-            LogTags.SYS,
+            LogTags.CAM360,
             "车速事件：超速提醒",
             "speed" to lastSpeed,
             "limit" to limit,
@@ -297,19 +351,58 @@ object Camera360Link {
         main.post { runCatching { Toast.makeText(ctx, "超速提醒：当前 ${lastSpeed} km/h（限速 $limit）", Toast.LENGTH_LONG).show() } }
     }
 
+    private fun open360(reason: String) {
+        val ok = VehicleBridge.set360(true)
+        if (ok) openedBy = reason
+        Logx.i(LogTags.CAM360, "360 环影打开", "reason" to reason, "ok" to ok)
+    }
+
     private fun scheduleRadarClose(sec: Int) {
         cancelRadarClose()
-        val delay = sec.coerceIn(1, 30) * 1000L
         val r = Runnable {
             radarCloseRunnable = null
             val p = prefs ?: return@Runnable
-            if (!started || lastRadar) return@Runnable
-            if (!p.camera360Enabled || !p.camera360RadarOpen || !p.camera360RadarAutoClose) return@Runnable
-            val ok = VehicleBridge.set360(false)
-            Logx.i(LogTags.SYS, "360 环影雷达消失自动关闭", "delaySec" to sec, "ok" to ok)
+            closeIfCause(setOf("雷达"), "360 环影雷达消失自动关闭", sec) {
+                p.camera360RadarAutoClose && p.camera360RadarOpen
+            }
         }
         radarCloseRunnable = r
-        main.postDelayed(r, delay)
+        Logx.i(LogTags.CAM360, "360 环影雷达消失，安排延时关闭", "delaySec" to sec)
+        main.postDelayed(r, sec.coerceIn(1, 30) * 1000L)
+    }
+
+    private fun scheduleSpeedClose(sec: Int) {
+        cancelSpeedClose()
+        val r = Runnable {
+            speedCloseRunnable = null
+            val p = prefs ?: return@Runnable
+            closeIfCause(setOf("减速至阈值"), "360 环影减速触发自动关闭", sec) { p.camera360SpeedAutoClose }
+        }
+        speedCloseRunnable = r
+        Logx.i(LogTags.CAM360, "360 环影减速触发，安排延时关闭", "delaySec" to sec)
+        main.postDelayed(r, sec.coerceIn(1, 60) * 1000L)
+    }
+
+    private fun scheduleTurnClose(sec: Int) {
+        cancelTurnClose()
+        val r = Runnable {
+            turnCloseRunnable = null
+            val p = prefs ?: return@Runnable
+            closeIfCause(setOf("转向灯", "双闪"), "360 环影转向灯自动关闭", sec) { p.camera360TurnAutoClose }
+        }
+        turnCloseRunnable = r
+        Logx.i(LogTags.CAM360, "360 环影转向灯消失，安排延时关闭", "delaySec" to sec)
+        main.postDelayed(r, sec.coerceIn(1, 30) * 1000L)
+    }
+
+    private fun closeIfCause(causes: Set<String>, logTag: String, sec: Int, enabled: () -> Boolean) {
+        if (!started || !VehicleBridge.is360On || openedBy !in causes || !enabled()) return
+        val ok = VehicleBridge.set360(false)
+        if (ok) {
+            openedBy = null
+            cancelCloseTimers()
+        }
+        Logx.i(LogTags.CAM360, logTag, "delaySec" to sec, "ok" to ok)
     }
 
     private fun cancelRadarClose() {
@@ -317,46 +410,77 @@ object Camera360Link {
         radarCloseRunnable = null
     }
 
+    private fun cancelSpeedClose() {
+        speedCloseRunnable?.let { main.removeCallbacks(it) }
+        speedCloseRunnable = null
+    }
+
+    private fun cancelTurnClose() {
+        turnCloseRunnable?.let { main.removeCallbacks(it) }
+        turnCloseRunnable = null
+    }
+
+    private fun cancelCloseTimers() {
+        cancelRadarClose()
+        cancelSpeedClose()
+        cancelTurnClose()
+    }
+
     private fun evaluate(
         prevGear: Char? = lastGear,
         prevSpeed: Int = lastSpeed,
         prevTurnLamp: String = lastTurnLamp,
         prevRadar: Boolean = lastRadar,
+        prevDoor: Boolean = lastDoor,
     ) {
         val p = prefs ?: return
         if (!started) return
         val input = Camera360Policy.Input(
-            masterEnabled = p.camera360Enabled,
             gear = lastGear,
             prevGear = prevGear,
-            radarActive = lastRadar,
+            reverseTrigger = p.camera360ReverseTrigger,
+            rdTrigger = p.camera360RdTrigger,
+            dTrigger = p.camera360DTrigger,
             reverseView = p.camera360ReverseView,
             rdView = p.camera360RdView,
             dView = p.camera360DView,
             npClose = p.camera360NpClose,
-            radarOpen = p.camera360RadarOpen,
             delayMs = p.camera360DelayMs,
             alreadyOpen = VehicleBridge.is360On,
+            radarActive = lastRadar,
+            radarOpen = p.camera360RadarOpen,
             speedKmh = lastSpeed,
             prevSpeedKmh = prevSpeed,
             speedTrigger = p.camera360SpeedTrigger,
             speedTriggerKmh = p.camera360SpeedKmh,
             turnLamp = lastTurnLamp,
             prevTurnLamp = prevTurnLamp,
-            turnLampTrigger = p.camera360TurnLampTrigger,
+            turnLeft = p.camera360TurnLeft,
+            turnRight = p.camera360TurnRight,
+            hazard = p.camera360Hazard,
+            doorActive = lastDoor,
+            prevDoor = prevDoor,
+            doorTrigger = p.camera360DoorTrigger,
         )
-        val autoClose = p.camera360Enabled && p.camera360RadarOpen && p.camera360RadarAutoClose
-        if (lastRadar || !autoClose) {
-            cancelRadarClose()
-        } else if (prevRadar && autoClose) {
-            Logx.i(LogTags.SYS, "360 环影雷达消失，安排延时关闭", "delaySec" to p.camera360RadarCloseSec)
-            scheduleRadarClose(p.camera360RadarCloseSec)
+        // 雷达/转向灯消失后的延时自动关闭（只关闭由对应触发源打开的 360，避免误关手动打开的 360）
+        if (lastRadar || !p.camera360RadarAutoClose || !p.camera360RadarOpen) cancelRadarClose()
+        else if (prevRadar && openedBy == "雷达") scheduleRadarClose(p.camera360RadarCloseSec)
+        if (lastTurnLamp != "off" || !p.camera360TurnAutoClose) cancelTurnClose()
+        else if (prevTurnLamp != "off" && (openedBy == "转向灯" || openedBy == "双闪")) scheduleTurnClose(p.camera360TurnCloseSec)
+
+        if (SystemClock.elapsedRealtime() < suppressUntil) {
+            deduper.accept(input)
+            return
         }
         if (!deduper.accept(input)) return
         for (action in Camera360Policy.decide(input)) {
-            val reason = (action as? Camera360Policy.Action.OpenAndView)?.reason ?: "-"
+            val reason = when (action) {
+                is Camera360Policy.Action.OpenAndView -> action.reason
+                is Camera360Policy.Action.OpenOnly -> action.reason
+                else -> "-"
+            }
             Logx.i(
-                LogTags.SYS,
+                LogTags.CAM360,
                 "360 环影联动",
                 "action" to action.javaClass.simpleName,
                 "reason" to reason,
@@ -364,14 +488,25 @@ object Camera360Link {
                 "speed" to lastSpeed,
                 "turnLamp" to lastTurnLamp,
                 "radar" to lastRadar,
+                "door" to lastDoor,
+                "openedBy" to openedBy,
             )
             when (action) {
                 is Camera360Policy.Action.OpenAndView -> {
-                    VehicleBridge.set360(true)
+                    open360(action.reason)
                     VehicleBridge.schedule360View(action.view, action.delayMs)
+                    if (action.reason == "减速至阈值" && p.camera360SpeedAutoClose) scheduleSpeedClose(p.camera360SpeedCloseSec)
                 }
-                Camera360Policy.Action.OpenOnly -> VehicleBridge.set360(true)
-                Camera360Policy.Action.Close -> VehicleBridge.set360(false)
+                is Camera360Policy.Action.OpenOnly -> {
+                    open360(action.reason)
+                    if (action.reason == "减速至阈值" && p.camera360SpeedAutoClose) scheduleSpeedClose(p.camera360SpeedCloseSec)
+                }
+                Camera360Policy.Action.Close -> {
+                    VehicleBridge.set360(false)
+                    openedBy = null
+                    cancelCloseTimers()
+                    Logx.i(LogTags.CAM360, "360 环影关闭", "reason" to "N/P挡关闭")
+                }
                 is Camera360Policy.Action.View -> VehicleBridge.schedule360View(action.view, action.delayMs)
             }
         }

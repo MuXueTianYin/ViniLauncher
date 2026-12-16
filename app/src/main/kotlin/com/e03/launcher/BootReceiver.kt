@@ -16,6 +16,7 @@ class BootReceiver : BroadcastReceiver() {
             context.startForegroundService(Intent(context, LauncherBackendService::class.java))
         }
         val app = context.applicationContext
+        runCatching { com.e03.launcher.core.BootApps.schedule(app, "开机广播") }
         // 音乐自启动补充触发点：开机广播后延迟 2 秒尝试（状态机内部幂等，桌面前台/通知监听连接也会触发）。
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             runCatching { com.e03.launcher.core.media.MediaBridge.get().launchDefaultIfNeeded(app) }

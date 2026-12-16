@@ -215,20 +215,57 @@ object VehicleBridge {
 
     // ------------------------------------------------------------------ 发动机启停（ISS）
 
-    /** 读一次启停状态（车控通道未就绪时如实返回，不伪造）。 */
-    fun readIssState(): String {
-        if (!isReal) return "车控通道未就绪（模拟器）"
-        val f = function ?: return "车控通道未就绪（模拟器）"
-        val raw = runCatching {
+    /** 读一次启停原始值（0/1），车控不可用返回 null。 */
+    fun readIssRaw(): Int? {
+        if (!isReal) return null
+        val f = function ?: return null
+        return runCatching {
             findMethod(f, "getFunctionValue", 1)?.invoke(f, FUNC_ISS) as? Number
         }.getOrNull()?.toInt() ?: runCatching {
             findMethod(f, "getFunctionValue", 2)?.invoke(f, FUNC_ISS, 0) as? Number
         }.getOrNull()?.toInt()
-        return when (raw) {
-            0 -> "启停已关闭"
-            1 -> "启停开着（或信号缺失默认值）"
-            else -> "启停状态读不到"
+    }
+
+    /** 读一次启停状态（车控通道未就绪时如实返回，不伪造）。 */
+    fun readIssState(): String = when (readIssRaw()) {
+        0 -> "启停已关闭"
+        1 -> "启停开着（或信号缺失默认值）"
+        null -> if (!isReal) "车控通道未就绪（模拟器）" else "启停状态读不到"
+        else -> "启停状态读不到"
+    }
+
+    /** 读取空调电源原始值（1=开；读不到返回 null），供自动内外循环联动使用（实车待验证）。 */
+    fun readAcPowerRaw(): Int? {
+        if (!isReal) return null
+        val f = function ?: return null
+        return runCatching {
+            findMethod(f, "getFunctionValue", 1)?.invoke(f, POWER) as? Number
+        }.getOrNull()?.toInt() ?: runCatching {
+            findMethod(f, "getFunctionValue", 2)?.invoke(f, POWER, ZONE_GLOBAL) as? Number
+        }.getOrNull()?.toInt()
+    }
+
+    /** 写入内外循环（true=内循环，false=外循环），供自动内外循环联动使用（实车待验证）。 */
+    fun setRecirculation(inner: Boolean): Boolean {
+        val f = function ?: return false
+        val value = if (inner) CIRC_INNER else CIRC_OUTSIDE
+        val ok = setInt(f, CIRCULATION, ZONE_GLOBAL, value)
+        recordWrite(ok, if (ok) null else "自动内外循环写入失败")
+        return ok
+    }
+
+    /** 语音键启停开关：读取当前状态后取反写入。 */
+    fun toggleIss(onResult: (Boolean, String) -> Unit) {
+        if (!isReal || function == null) {
+            onResult(false, "车控通道未就绪（模拟器无法切换启停）")
+            return
         }
+        val raw = readIssRaw()
+        if (raw == null) {
+            onResult(false, "启停状态读不到")
+            return
+        }
+        setIssEnabled(raw == 0, onResult)
     }
 
     /** 写一次启停（两参 setFunctionValue(func, 0/1)，文档口径）；结果回调在调用线程返回。 */

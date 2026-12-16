@@ -63,6 +63,7 @@ import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
 import com.e03.launcher.ui.pages.AppManagerPage
 import com.e03.launcher.ui.pages.AutoStartPage
+import com.e03.launcher.ui.pages.BootAppsPage
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
 import com.e03.launcher.ui.pages.MusicSourcePickerPage
@@ -93,6 +94,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
         private const val SWIPE_COMMIT_DESIGN = 80f
         /** 非高德分屏应用的后台预热延迟。 */
         private const val PREWARM_DELAY_MS = 10_000L
+        /** 进程内共享的常驻 Dock 悬浮窗引用：多实例/异常切换时也能在回到桌面时清理残留窗口。 */
+        @Volatile private var activeOverlayDockView: DockBarView? = null
+        @Volatile private var activeOverlayDockWm: WindowManager? = null
     }
 
     val state = DeskState()
@@ -469,6 +473,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             autoTriggersDone = true
             AdbAutoStart.apply(context.applicationContext, AdbAutoStart.TRIGGER_DESKTOP)
             HotspotController.applyAutoStart(context.applicationContext, "桌面启动")
+            runCatching { com.e03.launcher.core.BootApps.schedule(context.applicationContext, "桌面就绪") }
         }
         if (!taskLaunchScheduled) {
             taskLaunchScheduled = true
@@ -646,6 +651,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 windowManager.addView(view, lp)
                 overlayDockAttached = true
                 overlayDockType = type
+                activeOverlayDockView = view
+                activeOverlayDockWm = windowManager
                 true
             }.onFailure { lastError = it }.getOrDefault(false)
             if (ok) {
@@ -717,9 +724,22 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun hidePersistentDock() {
-        if (!overlayDockAttached) return
-        val view = overlayDock
-        runCatching { if (view != null && view.parent != null) windowManager.removeView(view) }
+        val ownAttached = overlayDockAttached
+        val ownView = overlayDock
+        if (ownAttached) {
+            runCatching { if (ownView != null && ownView.parent != null) windowManager.removeView(ownView) }
+        }
+        // 兼容多实例/异常任务栈：清理其它 LauncherView 实例残留的 Dock 悬浮窗，避免遮住设置/桌面。
+        val staleView = activeOverlayDockView
+        val staleWm = activeOverlayDockWm
+        var removedStale = false
+        if (staleView != null && staleView !== ownView && staleView.parent != null && staleWm != null) {
+            removedStale = runCatching { staleWm.removeView(staleView); true }.getOrDefault(false)
+            if (removedStale) Logx.i(LogTags.SYS, "底部 Dock 悬浮窗清理其它实例残留")
+        }
+        if (!ownAttached && !removedStale) return
+        activeOverlayDockView = null
+        activeOverlayDockWm = null
         overlayDockAttached = false
         overlayDockType = 0
         Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏（回到桌面）")
@@ -945,7 +965,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             toast("原车 360 切换失败")
             return
         }
-        if (willOpen && prefs.camera360Enabled && prefs.camera360KeyView >= 0) {
+        if (willOpen && prefs.camera360KeyView >= 0) {
             VehicleBridge.schedule360View(prefs.camera360KeyView, prefs.camera360DelayMs)
         }
     }
@@ -964,6 +984,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 is AutoStartPage -> {
                     closeOverlay(immediate = true)
                     openSettings(initialKey = "autostart")
+                }
+                is BootAppsPage -> {
+                    closeOverlay(immediate = true)
+                    openSettings(initialKey = "boot")
                 }
                 else -> closeOverlay()
             }
@@ -1532,6 +1556,42 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
+    /** 打开开机启动应用选择页（任意应用，桌面就绪后按顺序拉起）。 */
+    private fun openBootApps() {
+        closeOverlay(immediate = true)
+        showOverlay(
+            BootAppsPage(context, prefs, onBack = {
+                closeOverlay(immediate = true)
+                openSettings(initialKey = "boot")
+            }),
+        )
+    }
+
+    /** 选择语音键动作「打开指定应用」的目标应用（复用全部应用选择器）。 */
+    private fun openKeyAppPicker(fromSettings: Boolean) {
+        val apps = installedApps().filter { it.pkg != context.packageName }
+        showOverlay(
+            DrawerPage(
+                context,
+                apps,
+                onOpenApp = {},
+                onClose = {
+                    closeOverlay(immediate = true)
+                    if (fromSettings) openSettings(initialKey = "keys")
+                },
+                pickTitle = "选择语音键打开的应用",
+                showClear = true,
+                clearLabel = "不指定",
+                onPick = { app ->
+                    closeOverlay(immediate = true)
+                    prefs.voiceOpenAppPkg = app?.pkg ?: ""
+                    toast(if (app == null) "语音键打开应用：未指定" else "语音键将打开：${app.label}")
+                    if (fromSettings) openSettings(initialKey = "keys")
+                },
+            ),
+        )
+    }
+
     private fun openSettings(initialKey: String = "boot") {
         if (overlay != null) return
         val (versionName, versionCode) = packageVersion
@@ -1611,6 +1671,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 closeOverlay(immediate = true)
                 openAutoStart()
             },
+            onOpenBootApps = {
+                closeOverlay(immediate = true)
+                openBootApps()
+            },
+            onPickKeyApp = { openKeyAppPicker(fromSettings = true) },
         )
         showOverlay(panel)
     }

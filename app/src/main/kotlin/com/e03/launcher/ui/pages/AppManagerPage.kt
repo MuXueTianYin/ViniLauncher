@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import com.e03.launcher.core.ApkFile
 import com.e03.launcher.core.AppItem
 import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.ManagedApp
@@ -51,8 +52,11 @@ class AppManagerPage(
     private val filterContainer = Ui.rect(88f, 186f, 660f, 242f)
     private val searchRect = Ui.rect(1240f, 186f, 1832f, 242f)
     private val listClip = Ui.rect(84f, 258f, 1840f, 968f)
+    private val installRect = Ui.rect(1468f, 94f, 1684f, 150f)
     private val sheetRect = Ui.rect(516f, 280f, 1404f, 800f)
     private val confirmRect = Ui.rect(600f, 340f, 1320f, 740f)
+    private val installSheetRect = Ui.rect(480f, 220f, 1440f, 880f)
+    private val installCloseRect = Ui.rect(1296f, 248f, 1412f, 292f)
     private val clipPath = Path()
 
     private var apps: List<ManagedApp> = emptyList()
@@ -76,6 +80,15 @@ class AppManagerPage(
     private val rowHits = ArrayList<Pair<RectF, ManagedApp>>()
     private val actionHits = ArrayList<Pair<RectF, () -> Unit>>()
     private val filterHits = ArrayList<Pair<RectF, AppManager.Filter>>()
+    private val installHits = ArrayList<Pair<RectF, ApkFile>>()
+    private var installSheetOpen = false
+    private var installBusy = false
+    private var apkFiles: List<ApkFile> = emptyList()
+    private var apkScroll = 0f
+    private var apkMaxScroll = 0f
+    private var apkDownY = 0f
+    private var apkDownScroll = 0f
+    private var apkDragging = false
 
     private val flingRunnable = object : Runnable {
         override fun run() {
@@ -154,6 +167,8 @@ class AppManagerPage(
         Ui.text(canvas, "设置", backRect.left + 52f, backRect.centerY(), 21f, p.text, bold = true)
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.pill(canvas, installRect, p.accentSoft, Ui.withAlpha(p.accentLight, 0x44))
+        Ui.text(canvas, "安装/恢复", installRect.centerX(), installRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
         Ui.text(canvas, "应用管理", panel.centerX(), 114f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
 
         val query = text.toString().trim()
@@ -276,6 +291,99 @@ class AppManagerPage(
         Ui.text(canvas, footer, panel.centerX(), 1012f, 18f, p.textDim, align = Ui.Align.CENTER)
 
         activeApp?.let { drawSheet(canvas, it) }
+        if (installSheetOpen) drawInstallSheet(canvas)
+    }
+
+    private fun drawInstallSheet(canvas: Canvas) {
+        val p = Skin.pal
+        canvas.drawColor(0x99000000.toInt())
+        installHits.clear()
+        Ui.card(canvas, installSheetRect, 34f, strong = true)
+        Ui.text(canvas, "安装 APK / 恢复备份", installSheetRect.left + 36f, installSheetRect.top + 48f, 27f, p.text, bold = true)
+        val sub = if (installBusy) "正在安装，请稍候…" else "扫描 Download 与 Download/E03Backup · 共 ${apkFiles.size} 个 APK"
+        Ui.text(canvas, sub, installSheetRect.left + 36f, installSheetRect.top + 84f, 17f, if (installBusy) p.warn else p.textDim)
+        Ui.pill(canvas, installCloseRect, p.surfaceSoft, p.stroke)
+        Ui.text(canvas, "关闭", installCloseRect.centerX(), installCloseRect.centerY(), 19f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.line(canvas, installSheetRect.left + 28f, installSheetRect.top + 108f, installSheetRect.right - 28f, installSheetRect.top + 108f, Ui.withAlpha(p.text, 0x1C), 1f)
+        val listTop = installSheetRect.top + 124f
+        val listBottom = installSheetRect.bottom - 56f
+        val listRect = Ui.rect(installSheetRect.left + 24f, listTop, installSheetRect.right - 24f, listBottom)
+        val rowH = 76f
+        val gap = 8f
+        val viewportH = listRect.height()
+        val contentH = if (apkFiles.isEmpty()) 0f else apkFiles.size * rowH + (apkFiles.size - 1) * gap
+        apkMaxScroll = max(0f, contentH - viewportH)
+        if (apkScroll > apkMaxScroll) apkScroll = apkMaxScroll
+        canvas.save()
+        canvas.clipRect(listRect)
+        if (apkFiles.isEmpty()) {
+            Ui.text(canvas, "未找到 APK", installSheetRect.centerX(), listRect.centerY() - 14f, 24f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(canvas, "把 .apk 复制到 Download 或 Download/E03Backup 后重新打开本页", installSheetRect.centerX(), listRect.centerY() + 26f, 17f, p.textFaint, align = Ui.Align.CENTER)
+        }
+        apkFiles.forEachIndexed { index, apk ->
+            val top = listTop + index * (rowH + gap) - apkScroll
+            if (top + rowH < listTop || top > listBottom) return@forEachIndexed
+            val row = Ui.rect(listRect.left, top, listRect.right, top + rowH)
+            Ui.fillRound(canvas, row, 20f, p.surfaceSoft)
+            Ui.strokeRound(canvas, row, 20f, Ui.withAlpha(p.text, if (p.dark) 0x1A else 0x12), 1f)
+            val box = Ui.rect(row.left + 16f, top + 16f, row.left + 60f, top + 60f)
+            Ui.fillRound(canvas, box, 14f, Ui.withAlpha(p.accentLight, 0x22))
+            Ui.text(canvas, "APK", box.centerX(), box.centerY(), 13f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            Ui.text(canvas, Ui.fitText(apk.name, 20f, 860f, bold = true), row.left + 76f, top + 29f, 20f, p.text, bold = true)
+            Ui.text(canvas, Ui.fitText("${apk.displayPath} · ${formatSize(apk.size)}", 15f, 980f), row.left + 76f, top + 55f, 15f, p.textDim)
+            val btn = Ui.rect(row.right - 138f, top + 16f, row.right - 16f, top + 60f)
+            Ui.fillRound(canvas, btn, 16f, if (installBusy) p.surfaceSoft else p.accentSoft)
+            Ui.text(canvas, "安装", btn.centerX(), btn.centerY(), 19f, if (installBusy) p.textFaint else p.accentLight, bold = true, align = Ui.Align.CENTER)
+            val hitTop = max(top, listTop)
+            val hitBottom = min(top + rowH, listBottom)
+            if (hitBottom > hitTop) installHits.add(Ui.rect(row.left, hitTop, row.right, hitBottom) to apk)
+        }
+        canvas.restore()
+        if (apkMaxScroll > 0f) {
+            val trackTop = listTop + 6f
+            val trackH = viewportH - 12f
+            val thumbH = max(44f, trackH * viewportH / contentH)
+            val thumbTop = trackTop + (apkScroll / apkMaxScroll) * (trackH - thumbH)
+            Ui.fillRound(canvas, Ui.rect(installSheetRect.right - 20f, thumbTop, installSheetRect.right - 15f, thumbTop + thumbH), 2.5f, Ui.withAlpha(p.text, 0x55))
+        }
+        Ui.text(
+            canvas,
+            "点击条目安装/覆盖安装 · 卸载应用前会自动备份 APK 到 Download/E03Backup",
+            installSheetRect.centerX(),
+            installSheetRect.bottom - 26f,
+            16f,
+            p.textFaint,
+            align = Ui.Align.CENTER,
+        )
+    }
+
+    private fun openInstallSheet() {
+        apkFiles = AppManager.listInstallableApks(context)
+        apkScroll = 0f
+        apkMaxScroll = 0f
+        installSheetOpen = true
+        invalidate()
+    }
+
+    private fun installApkFile(apk: ApkFile) {
+        if (installBusy) {
+            toast("正在安装，请稍候…")
+            return
+        }
+        installBusy = true
+        invalidate()
+        toast("正在安装「${apk.name}」…")
+        val started = AppManager.installApk(context, apk.file, apk.name) { ok, msg ->
+            post {
+                installBusy = false
+                if (ok) refreshApps() else invalidate()
+                toast(if (ok) "「${apk.name}」$msg" else msg)
+            }
+        }
+        if (!started) {
+            installBusy = false
+            invalidate()
+        }
     }
 
     private fun drawSheet(canvas: Canvas, app: ManagedApp) {
@@ -439,12 +547,14 @@ class AppManagerPage(
             return
         }
         val msg = if (app.isSystem) {
-            "系统应用！卸载可能影响车机功能，仅移除当前用户可用版本并保留系统分区原始包，请谨慎确认。"
+            "系统应用！卸载可能影响车机功能，仅移除当前用户可用版本并保留系统分区原始包；卸载前会自动备份 APK 到 Download/E03Backup，请谨慎确认。"
         } else {
-            "将卸载该应用并删除其数据，操作不可撤销。"
+            "卸载前会自动备份 APK 到 Download/E03Backup，随后卸载应用并删除其数据，操作不可撤销。"
         }
         showConfirm("卸载「${app.label}」？", msg) {
             activeApp = null
+            val backup = AppManager.extractApk(context, app)
+            Logx.i(LogTags.SYS, "应用管理：卸载前备份", "pkg" to app.pkg, "backup" to (backup ?: "失败"))
             val started = AppManager.uninstall(context, app.pkg) { success ->
                 post {
                     refreshApps()
@@ -578,6 +688,48 @@ class AppManagerPage(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val x = event.x
         val y = event.y
+        if (installSheetOpen) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = x
+                    downY = y
+                    apkDownY = y
+                    apkDownScroll = apkScroll
+                    apkDragging = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(y - apkDownY) > 12f) apkDragging = true
+                    if (apkDragging) {
+                        apkScroll = (apkDownScroll - (y - apkDownY)).coerceIn(0f, apkMaxScroll)
+                        invalidate()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val wasDrag = apkDragging
+                    apkDragging = false
+                    if (!wasDrag && abs(x - downX) < 28f && abs(y - downY) < 28f) {
+                        for ((rect, apk) in installHits) {
+                            if (rect.contains(x, y)) {
+                                installApkFile(apk)
+                                return true
+                            }
+                        }
+                        if (installCloseRect.contains(x, y) || !installSheetRect.contains(x, y)) {
+                            installSheetOpen = false
+                            invalidate()
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    apkDragging = false
+                    return true
+                }
+            }
+            return true
+        }
         activeApp?.let { app ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -668,6 +820,7 @@ class AppManagerPage(
                 if (abs(x - downX) < 28f && abs(y - downY) < 28f) {
                     when {
                         backRect.contains(x, y) || closeRect.contains(x, y) || !panel.contains(x, y) -> onBack()
+                        installRect.contains(x, y) -> openInstallSheet()
                         filterContainer.contains(x, y) -> {
                             for ((rect, f) in filterHits) {
                                 if (rect.contains(x, y)) {

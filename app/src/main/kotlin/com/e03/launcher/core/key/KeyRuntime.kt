@@ -8,8 +8,12 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.widget.Toast
+import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
+import com.e03.launcher.core.log.LogTags
+import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.media.MediaBridge
 
 /** 车机方控按键协议与解析。 */
@@ -181,6 +185,31 @@ object KeyRuntime {
             if (callback != null) callback() else launchVoice(context)
             true
         }
+        Prefs.ACTION_IGNORE_360 -> {
+            Camera360Link.ignoreTriggersMinutes(5)
+            Toast.makeText(context, "已忽略 360 增强触发 5 分钟", Toast.LENGTH_SHORT).show()
+            true
+        }
+        Prefs.ACTION_ISS_TOGGLE -> {
+            Thread({
+                VehicleBridge.toggleIss { _, msg ->
+                    main.post { Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show() }
+                }
+            }, "key-iss-toggle").apply { isDaemon = true }.start()
+            true
+        }
+        Prefs.ACTION_OPEN_APP -> {
+            val pkg = prefs(context).voiceOpenAppPkg
+            if (pkg.isBlank()) {
+                Toast.makeText(context, "未设置语音键打开的应用", Toast.LENGTH_SHORT).show()
+                true
+            } else if (AppManager.launch(context, pkg)) {
+                true
+            } else {
+                Toast.makeText(context, "无法打开指定应用", Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
         else -> false
     }
 
@@ -205,31 +234,106 @@ object KeyRuntime {
     private fun prefs(context: Context): Prefs = Prefs(context)
 }
 
-/** 静态方控接收器：语音键 → KeyRuntime；媒体键 → MediaBridge。 */
+/** 静态方控接收器：语音键 → KeyRuntime；媒体键接管（ecarx 媒体广播 + MEDIA_BUTTON）→ MediaBridge。 */
 class OemKeyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val action = intent.action
-        if (action == OemKeyProtocol.ACTION_MEDIA_BUTTON) {
-            @Suppress("DEPRECATION")
-            val event = intent.getParcelableExtra<KeyEvent>(OemKeyProtocol.EXTRA_KEY_EVENT) ?: return
-            if (event.action != KeyEvent.ACTION_UP) return
-            val handled = when {
-                OemKeyProtocol.isMediaNext(event.keyCode) -> { MediaBridge.get().next(); true }
-                OemKeyProtocol.isMediaPrev(event.keyCode) -> { MediaBridge.get().prev(); true }
-                event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { MediaBridge.get().playPause(); true }
-                event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY -> { MediaBridge.get().play(); true }
-                event.keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE -> { MediaBridge.get().pause(); true }
-                else -> false
+        val action = intent.action.orEmpty()
+        val prefs = Prefs(context)
+        if (isMediaAction(action)) {
+            if (prefs.mediaKeyTakeover) {
+                val code = mediaKeyCode(intent, action)
+                if (code >= 0) {
+                    if (acceptMediaKey(code)) {
+                        val handled = dispatchMediaKey(code, action)
+                        if (handled) runCatching { abortBroadcast() }
+                    }
+                    return
+                }
             }
-            if (handled) runCatching { abortBroadcast() }
-            return
+            if (action == OemKeyProtocol.ACTION_MEDIA_BUTTON) return
         }
         if (!OemKeyProtocol.isOemAction(action)) return
         val keyCode = intent.getIntExtra(OemKeyProtocol.EXTRA_KEY_TYPE, 0)
         val actionType = intent.getIntExtra(OemKeyProtocol.EXTRA_KEY_ACTION, 0)
         val press = if (actionType == 1) "LONG" else "CLICK"
-        if (KeyRuntime.dispatchOem(context, keyCode, press, action.orEmpty())) {
+        if (KeyRuntime.dispatchOem(context, keyCode, press, action)) {
             runCatching { abortBroadcast() }
         }
+    }
+
+    private fun isMediaAction(action: String): Boolean =
+        action == OemKeyProtocol.ACTION_MEDIA_BUTTON ||
+            action in MEDIA_ACTIONS
+
+    /** 参考 E03Tools KeyInjectService：从 KeyEvent / extras / action 名解析媒体键码。 */
+    private fun mediaKeyCode(intent: Intent, action: String): Int {
+        if (action == OemKeyProtocol.ACTION_MEDIA_BUTTON) {
+            @Suppress("DEPRECATION")
+            val event = intent.getParcelableExtra<KeyEvent>(OemKeyProtocol.EXTRA_KEY_EVENT) ?: return -1
+            if (event.action != KeyEvent.ACTION_UP) return -1
+            return event.keyCode
+        }
+        val extras = intent.extras
+        if (extras != null) {
+            for (key in extras.keySet()) {
+                val value = extras.get(key)
+                if (value is Int && value in MEDIA_KEY_CODES) return value
+            }
+        }
+        val upper = action.uppercase()
+        return when {
+            upper.contains("NEXT") -> KeyEvent.KEYCODE_MEDIA_NEXT
+            upper.contains("PREV") -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            upper.contains("SEEK_INC") -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+            upper.contains("SEEK_DEC") -> KeyEvent.KEYCODE_MEDIA_REWIND
+            // RMULTIFUNCTION/RSRC/CUSTOM 既可能承载媒体键（extras 中为 85/87/88/89/90），也可能承载语音键
+            // （extras 为 KEY_TYPE/KEY_ACTION）；未带媒体键码时不按 action 名猜测，交给下方 OEM 语音键分发。
+            else -> -1
+        }
+    }
+
+    /** 同一媒体键 500ms 去重：车机常同时发多条广播（ecarx + MEDIA_BUTTON），避免切两首。 */
+    private fun acceptMediaKey(code: Int): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (code == lastMediaKeyCode && now - lastMediaKeyAt < 500L) return false
+        lastMediaKeyCode = code
+        lastMediaKeyAt = now
+        return true
+    }
+
+    private fun dispatchMediaKey(code: Int, action: String): Boolean {
+        val label = when (code) {
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { MediaBridge.get().next(); "下一曲" }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { MediaBridge.get().prev(); "上一曲" }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { MediaBridge.get().playPause(); "播放/暂停" }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { MediaBridge.get().play(); "播放" }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { MediaBridge.get().pause(); "暂停" }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { MediaBridge.get().next(); "快进" }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { MediaBridge.get().prev(); "快退" }
+            else -> return false
+        }
+        Logx.i(LogTags.KEYS, "方控多媒体键接管", "key" to code, "action" to label, "from" to action)
+        return true
+    }
+
+    private companion object {
+        val MEDIA_ACTIONS = setOf(
+            "ecarx.intent.action.ECARX_KEY_RMULTIFUNCTION_EVENT",
+            "ecarx.intent.action.ECARX_KEY_RSRC_EVENT",
+            "ecarx.intent.action.ECARX_KEY_CUSTOM_EVENT",
+            "ecarx.intent.action.ECARX_KEY_SEEK_INC",
+            "ecarx.intent.action.ECARX_KEY_SEEK_DEC",
+            "ecarx.intent.action.ECARX_KEY_RNEXT_EVENT",
+            "ecarx.intent.action.ECARX_KEY_RPREVIOUS_EVENT",
+        )
+        val MEDIA_KEY_CODES = intArrayOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+        )
+        @Volatile private var lastMediaKeyAt = 0L
+        @Volatile private var lastMediaKeyCode = -1
     }
 }

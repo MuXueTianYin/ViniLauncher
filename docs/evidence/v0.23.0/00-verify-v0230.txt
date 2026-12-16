@@ -1,0 +1,161 @@
+e03-launcher v0.23.0 验收记录 2026-12-17
+
+== 一、需求与人工确认口径 ==
+1) 研究 E03Tools 1.5.4、LTools 1.4.6（L工具箱，已停更）、车速事件E03 v2.40，按 E03 优化思路整合进本桌面：
+   - 360 影像增强：确认「全套独立开关（推荐）」——取消总开关一票控制，倒档 / R→D / D 挡 / N·P 关闭 /
+     碰撞预警(雷达)触发 / 雷达消失延时关闭 / 减速触发(阈值+自动关闭) / 左转灯 / 右转灯 / 双闪(各自独立开关+消失延时关闭) /
+     车门联动 / 超速提醒 全部独立开关。
+   - 额外模块（全部勾选）：方控多媒体键接管 + 按键增强；开机自启应用列表；仪表盘投屏（导航+媒体）；应用管理备份恢复/安装 APK。
+   - 与第三方工具共存：本桌面统一接管，内部去重防冲突；若 E03Tools / L工具箱 / 车速事件仍安装，请关闭其同名功能。
+   - 车速事件 2.40 大量空调/车窗/座椅/转向/灯光车控联动：确认「仅纳入低风险 3 项」= 车门联动显示 360、自动切换内外循环、禁用自动启停（独立开关 + 实车待验证）。
+2) 模拟器：使用 MuMu 5560（emulator-5560），必要时可用 MuMuManager control -v 1 launch 重新拉起；已恢复并完成全部测试。
+3) 检查运行稳定性与功能冲突。
+
+== 二、三个外部 APK 解析结论（详见 docs/reference/e03tools-ltools-speed240/README.md） ==
+1) E03Tools 1.5.4（com.ecarx.e03tool，platform 签名，未加固，可静态反编译）：
+   - 应用管理（卸载/备份/回滚/白名单/安装）、系统工具（动画/DPI/分辨率/开机动画/priv-app/截屏录屏）、网盘、应用市场、ADB/调试。
+   - 开机自启：BootAppsActivity + BootLaunch，任意可启动应用、Delay 开关、顺序拉起、跳过前台、每轮 2s、同次开机只拉一次；RootShell 走 127.0.0.1:5555 adb。
+   - 方控多媒体键接管：KeyInjectService 动态接收器 priority 1000，监听 RMULTIFUNCTION/RSRC/CUSTOM/SEEK_INC/SEEK_DEC/RNEXT/RPREVIOUS/MEDIA_BUTTON，
+     extras 整数 85/87/88/89/90 或 action 名解析媒体键，去抖后 Instrumentation 注入。
+   - 仪表投屏：DimApi（com.ecarx.xui.adaptapi.diminteraction.DimInteraction）+ DimClient（旧服务 com.ecarx.dim_interaction/.server.DiServer，
+     IAdapterDI + bean Turn/Media）；NavCastService 监听高德广播（KEY_TYPE=10001、ICON、NEXT_ROAD_NAME、SEG_REMAIN_DIS/TIME、ROUTE_REMAIN_DIS/TIME），
+     12s 无数据自动收回；MediaCastService 轮询 MediaSession 推送歌名/歌手/专辑/状态/进度。
+2) LTools 1.4.6（com.lyct.tools，L工具箱，360 加固）：设置页含 全景影像（近距离触发/灵敏度、转向联动、雷达/转向灯）、自定义按键、热点、舒适进入、自定义模式、开机自启、多媒体等。
+   用户实测仅 360 增强（碰撞预警/近距离开 360、转向灯开 360）可用，自定义方控时好时坏；作为 360 碰撞预警/转向灯需求参考，不照搬其余旧功能。
+3) 车速事件E03 v2.40（cn.mtjo.speed.e03，platform 签名，360 加固）：偏好 XML 完整还原设置项——
+   avm（PARK_ASSI_SETTING、车速触发+自动关闭 5s、雷达触发+消失关闭 3s、左/右/双闪各自开关+关闭 3s、方向盘转向触发/回正关闭/灵敏度、
+   D 挡打开、多触发源默认视角、多媒体键切视角、限速重复触发间隔）、car_setting（车型/车门联动/禁用自动启停/LKA/自动内外循环 30/5 分/启动模式/座椅）、
+   other（解除高德限制/首页/修复权限/自动主题/隐藏状态栏/开机热点/超速 120/转向助力/自动更新/开机启动指定程序）、
+   music（音乐投仪表/随心听插件）、key_aircon/key_media_button/key_reset/key_windows/seat/floating_ball/back_light 等。
+   取舍：落地 360 全套独立开关（含左/右/双闪、减速自动关闭、车门联动）+ 低风险 3 项；不落地车控高风险项与加速计时/壁纸/应用市场等。
+   （该 APK 在 MuMu 上 360 加固壳启动崩溃，未能运行界面；以资源 XML 静态解析为准，测试安装后已卸载。）
+
+== 三、本轮实现 ==
+1) Prefs（core/Prefs.kt）：
+   - 360 独立开关：camera360_reverse_trigger / rd_trigger / d_trigger（默认 false）；turn_left / turn_right / hazard（false）；turn_auto_close + turn_close_sec(3，选项 1/3/5)；
+     speed_auto_close + speed_close_sec(5，选项 3/5/8/10)；door_trigger + sim_door；radar_open 默认改为 false；独立迁移 migrateCamera360Legacy()：
+     首次升级若旧 camera360_enabled_v2=true 则启用 reverse/rd/d 与 radar_open（若未设置），旧 turnlamp_trigger=true 映射 left/right；写 camera360_independent_v2 标记。
+   - 新增：media_key_takeover 默认 true；voice_open_app_pkg；boot_apps_enabled/delay_sec(10)/list/last_boot_at；dim_nav_cast / dim_media_cast；
+     auto_recirc_enabled / inner_min(30) / outer_min(5)；KEY_ACTION 扩展 4=忽略360 5分钟、5=启停开关、6=打开指定应用。
+2) 360 环影（core/live/Camera360.kt）：重写 Camera360Policy.Input/Action（OpenOnly 携带 reason）与独立触发判断；
+   Camera360Link 记录 openedBy（挂入倒挡/倒挡切前进挡/进入前进挡/雷达/减速至阈值/转向灯/双闪/车门打开），
+   雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360（closeIfCause）；转向灯支持 left/right/hazard；新增 simulateTurnLamp(hazard)、simulateDoor、
+   ignoreTriggersMinutes（语音键忽略 360 触发 5 分钟）；日志 E03/Cam360。
+   SettingsCenter 360 页重写为分组可滚动（rightMaxScroll=1270）：挡位联动 / 碰撞预警·雷达 / 车速事件 / 转向灯联动 / 车门联动 / 调试模拟输入，全部独立开关。
+   LauncherView.toggleCam360 不再依赖旧总开关，按键视角配置直接生效。
+3) 方控多媒体键接管 + 按键增强（core/key/KeyRuntime.kt、AndroidManifest）：
+   - Manifest 增加 ecarx SEEK_INC/SEEK_DEC/RNEXT/RPREVIOUS 动作（保留 priority=2147483647）。
+   - OemKeyReceiver：media_key_takeover 开启时处理 MEDIA_BUTTON(UP) 与 ecarx 媒体动作；mediaKeyCode 优先 extras 整数 85/87/88/89/90，
+     再按 action 的 NEXT/PREV/SEEK_INC/SEEK_DEC 解析；RMULTIFUNCTION/RSRC/CUSTOM 若带媒体键码才按媒体处理，否则交给原有 OEM 语音键分发（防止抢占语音键）；
+     同一媒体键 500ms 去重；直连 MediaBridge next/prev/playPause/play/pause；abortBroadcast；日志 E03/Keys。
+   - KeyRuntime 新动作：忽略360 5分钟（Camera360Link.ignoreTriggersMinutes(5)+Toast）、启停开关（VehicleBridge.toggleIss 后台读取后取反+Toast）、
+     打开指定应用（AppManager.launch(prefs.voiceOpenAppPkg)）。SettingsCenter drawKeys 重排：语音区（7 个动作 chips）、方控多媒体接管区（开关/最近按键/自测）、Home 区；
+     keySlot 支持 ACTION_OPEN_APP 显示「目标应用」行，经 onPickKeyApp 复用 DrawerPage 选应用。
+4) 开机启动应用（core/BootApps.kt + ui/pages/BootAppsPage.kt + SettingsCenter drawBoot + LauncherView/BootReceiver）：
+   - BootApps.schedule：开关+列表非空+每开机一次（bootAt=wallNow-elapsed 与上次比较 2 分钟内视为同次开机）+ 延时；按顺序拉起、跳过自身/已前台/
+     默认音乐源（音乐自启动状态机接管避免重复拉起）、失败最多重试 3 次、每次间隔 2s；日志 开机自启应用排程/拉起/跳过/失败/完成。
+   - BootReceiver（开机广播）与 LauncherView 桌面就绪首启均调用 schedule（幂等）。
+   - SettingsCenter「启动与开机」新增「开机启动应用（任意应用）」：启用开关、启动延时 5/10/15/30 秒、开机启动列表入口。
+   - BootAppsPage：iOS 风格勾选列表（图标/名称/包名/复选框/滚动条/惯性滚动），勾选即保存，顶部说明直接拉起与音乐接管规则。
+5) 仪表盘投屏（core/live/InstrumentCast.kt + SettingsCenter drawCluster + LauncherBackendService）：
+   - 反射双接口：新 AdaptAPI DimInteraction.create(context).getNaviInteraction()/getMediaInteraction()；旧服务 com.ecarx.dim_interaction/.server.DiServer
+     bind + IAdapterDI$Stub.asInterface -> getINavigationDI/getIMediaDI；旧 bean Turn/Media/新 proxy INavigationInfo/IPlaybackInfo。
+   - 导航：监听高德 4 个广播，KEY_TYPE=10001，ICON<=0 或 12s 无数据自动 endTurn；映射 mapAmapIcon/mapWhiteArrow（与 E03Tools 同源），推送箭头/路名/本段距离/剩余时间距离。
+   - 媒体：每 1.5s 读取 MediaSession，推送歌名/歌手/专辑/播放状态/进度（封面未推）；连接状态/导航状态/媒体状态可读。
+   - 设置「方控仪表」新增「仪表盘投屏（DIM · 参考 E03Tools）」：导航投屏/媒体投屏独立开关、DIM 连接状态、投屏状态；
+     开启媒体投屏时若原车 MediaCenter 桥接开启则自动关闭桥接并 Toast，避免仪表媒体来源冲突；模拟器无服务显示不可用不崩溃。
+6) 应用管理备份恢复/安装 APK（core/AppManager.kt + ui/pages/AppManagerPage.kt + system manifest）：
+   - system 清单新增 INSTALL_PACKAGES（已确认 granted=true）。
+   - AppManager.listInstallableApks 扫描 Download 与 Download/E03Backup 的 .apk（Backup 优先，按时间倒序）；
+     installApk 通过 PackageInstaller 会话写入并 commit（临时动态广播接收结果）；对部分 ROM 先回调 PENDING_USER_ACTION 再自动安装的行为，
+     延迟 1.5s 复查目标包版本并如实上报成功；ApkFile 数据类。
+   - AppManagerPage 顶部新增「安装/恢复」按钮 -> 安装/恢复弹层（列出 APK、路径、大小、滚动、安装中防重复、结果 Toast）；
+     卸载流程确认文案改为「卸载前会自动备份 APK 到 Download/E03Backup」，确认后先 extractApk 备份再 uninstall，日志 应用管理：卸载前备份。
+7) 低风险车控（core/live/VehicleAuto.kt + VehicleBridge + SettingsCenter）：
+   - VehicleBridge 新增 readIssRaw、readAcPowerRaw、setRecirculation、toggleIss；readIssState 基于 readIssRaw。
+   - VehicleAuto 每 2s：issKeepEnabled 时每 6s 读取启停，若为 1 自动关闭并日志「启停守护：检测到启停开启，自动关闭」；
+     autoRecircEnabled 且空调电源为开：先内循环，满 innerMin 切外循环，满 outerMin 切回内循环，空调关闭重置；纯决策 nextRecircPhase 可单测；模拟器无车控句柄不写入。
+   - 设置新增车控「空调联动」页（开关、内循环 15/30/45/60 分、外循环 3/5/10/15 分、车控状态、说明）；启停页文案更新为「自动保持关闭启停（含持续守护）」。
+8) 稳定性/冲突检查修复：
+   - 修复 v0.23 开发中发现的减速触发自动关闭在 OpenOnly（默认视角=无）时未排程的问题（OpenOnly 分支补排程）。
+   - 修复应用安装回调 PENDING_USER_ACTION 导致已自动安装却误报「需用户确认」的问题。
+   - 修复多 LauncherView 实例/异常任务栈时残留常驻 Dock 悬浮窗遮挡设置页的问题：进程内共享 activeOverlayDockView/Wm，回到桌面统一清理残留窗口并记录日志。
+   - 内部冲突规则：DIM 媒体投屏与原车 MediaCenter 桥接互斥；方控媒体键与 OEM 语音键分流；360 自动关闭仅针对对应触发源；开机应用列表跳过默认音乐源。
+9) 单测：扩展 Camera360PolicyTest（独立开关/双闪/车门/速度等 6 条），新增 V023FeaturesTest（2 条：nextRecircPhase、mapAmapIcon/mapWhiteArrow）；
+   共 68 条 / 12 个测试类。
+10) 版本：0.22.0(22) → 0.23.0(23)。
+
+== 四、自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 68 条 / 12 个测试类，failures=0 errors=0
+最终产物：
+- app-debug.apk    5,303,644 B  sha256=d9b7a207de97205aded76e061b882fe43fe2452550fc8c16bc5bb74d64ef9d90
+- app-release.apk  4,272,213 B  sha256=0da143e0223a11c23a4d5d1baf014a4a9cb7ded920035e2bcd34b94e75cb60ca
+- app-system.apk   4,273,509 B  sha256=523f5daa95ac020bf5c71b31c0738185e8f6b2731676b259dcad28efbb21b8dd
+设备：5560 安装 0.23.0-system，versionCode=23，userId=1000；INSTALL_PACKAGES granted=true。
+
+== 五、MuMu 5560 实测 ==
+A. 360 全套独立开关（0.23 测试过程）：
+   - 升级后迁移生效：旧 camera360_enabled_v2=true 映射 reverse/rd/d trigger 与 radar_open；旧 turnlamp_trigger=true 映射 turn_left/right；界面全部独立开关展示（截图 07/08/09）。
+   - 双闪独立触发：开启「双闪触发 360」，模拟转向灯 左→双闪：日志
+     `360 环影联动 action=OpenOnly reason=双闪 gear=D speed=120 turnLamp=hazard ... openedBy=null`、`360 环影打开 reason=双闪 ok=true`。
+   - 转向灯消失自动关闭：开启「转向灯消失自动关闭」（3s），模拟 双闪→关：日志
+     `360 环影转向灯消失，安排延时关闭 delaySec=3` → `360 环影转向灯自动关闭 delaySec=3 ok=true`。
+   - 车门联动：开启「车门打开显示 360」，模拟车门打开：日志 `360 环影联动 action=OpenOnly reason=车门打开 ... door=true`、`360 环影打开 reason=车门打开 ok=true`。
+   - 减速触发 + 自动关闭：开启「减速触发」与「减速触发后自动关闭」（5s），模拟车速 60→10：日志
+     `360 环影联动 action=OpenOnly reason=减速至阈值 gear=D speed=10`、`360 环影打开 reason=减速至阈值 ok=true`、
+     `360 环影减速触发，安排延时关闭 delaySec=5` → 5 秒后 `360 环影减速触发自动关闭 delaySec=5 ok=true`。
+   - 雷达/倒档/R→D/D挡/N·P/转速触发逻辑由 Camera360Policy 单测覆盖（v0.22 已实测雷达/模拟输入），自动关闭已按 openedBy 限定对应触发源。
+   - 语音键动作「忽略360 5分钟」：按键增强选择该动作后自测单击 → 日志 `360 增强：忽略触发 minutes=5`。
+B. 方控多媒体键接管：
+   - 显式广播 `am broadcast -n com.e03.launcher/.core.key.OemKeyReceiver -a ecarx.intent.action.ECARX_KEY_SEEK_DEC` →
+     日志 `方控媒体键接管 key=89 action=快退 from=ecarx.intent.action.ECARX_KEY_SEEK_DEC`。
+   - 模拟语音键广播（action RMULTIFUNCTION + EXTRA_KEY_TYPE=200231）未被媒体接管分支拦截（无方控媒体键日志），保留 OEM 语音键分发路径。
+   - 说明：Android 12 上 adb 向后台 manifest receiver 发隐式广播会被 BroadcastQueue 拦截（Background execution not allowed），测试用显式组件广播绕过；
+     真机 Android 9/10 与静态 priority=2147483647 正常接收。
+C. 开机启动应用列表：
+   - BootAppsPage 打开列出可启动应用（截图 03），勾选 E03 车机工具箱保存为 boot_apps_list=com.ecarx.e03tool；设置页启用开机启动并选择延时 5 秒。
+   - force-stop 后 HOME 拉起桌面：日志 `开机自启应用排程 count=1 delaySec=5 trigger=桌面就绪` → `开机自启应用拉起 pkg=com.ecarx.e03tool attempt=1 ok=true` →
+     2 秒后 `开机自启应用完成 launched=com.ecarx.e03tool ...`；topResumedActivity=com.ecarx.e03tool/.ActivationActivity；boot_apps_last_boot_at 写入。
+   - 音乐自启动状态机与开机应用并行无冲突；默认音乐源包会被跳过（由音乐自启动接管）。
+D. 仪表盘投屏（DIM）：
+   - 方控仪表页新增 DIM 区域（截图 05）：开启导航/媒体投屏后 prefs dim_nav_cast/dim_media_cast=true；模拟器无 DimInteraction/DiServer，
+     状态显示 `不可用：bindService 返回 false（无 DiServer）`、导航/媒体状态 `DIM 不可用`，无崩溃。
+   - 冲突验证：先开原车 MediaCenter 桥接（session_bridge_enabled=true），再开媒体投屏：prefs 自动变为 session_bridge_enabled=false、dim_media_cast=true，并 Toast 提示。
+E. 应用管理备份恢复/安装 APK：
+   - 安装/恢复弹层（截图 10）扫描 Download 与 Download/E03Backup 并列出 APK；点击 E03TestInstall.apk 安装：
+     首次未带修复前日志先 PENDING_USER_ACTION；修复提交后日志 `应用管理：安装 APK 开始 name=E03TestInstall.apk` → `应用管理：安装 APK name=E03TestInstall.apk ok=true msg=自动安装完成`；
+     `dumpsys package com.qihoo360.vehiclesafe` 显示 versionName=1.0、firstInstallTime 与操作时刻一致。
+   - 卸载 Test360（个人应用）：确认弹窗文案「卸载前会自动备份 APK 到 Download/E03Backup…」（截图 11）；确定后日志
+     `应用管理：卸载前备份 pkg=com.qihoo360.vehiclesafe backup=Download/E03Backup/Test360_1.0_com.qihoo360.vehiclesafe.apk`、`应用管理：卸载结果 pkg=com.qihoo360.vehiclesafe status=1`，
+     包移除且备份文件存在（8595 B）。
+   - 备份恢复：重新打开安装/恢复弹层，备份条目置顶（截图 10），点击安装后 firstInstallTime 更新为恢复时刻，包重新安装成功。
+   - 测试完成后卸载 com.qihoo360.vehiclesafe，删除 /sdcard/Download/E03TestInstall.apk 与本次测试备份文件；E03Backup 目录清空。
+F. 低风险车控：
+   - 空调联动页（截图 06）开关与时长 chips 正常展示，车控状态「未连接车控（模拟器不写入）」；VehicleAuto.nextRecircPhase 单测通过（30/5 分钟相位切换）。
+   - 启停页文案更新为含持续守护说明；模拟器无车控句柄不写入、不崩溃。
+G. 稳定性与清理：
+   - 多实例残留 Dock 悬浮窗修复后：force-stop + HOME 干净启动，`dumpsys window windows | grep -c 'E03 底部状态栏' = 0`；
+     日志 `底部 Dock 悬浮窗已显示` → `底部 Dock 悬浮窗已隐藏（回到桌面）`。
+   - 测试 prefs 已通过 XML 清理（保留用户原有壁纸/日夜等设置，移除 camera360 测试项、keys/boot_apps/dim/voice/recirc 等测试项，XML 合法、属主 system:system 660、可正常写入：dock_collapsed true↔false 验证通过）。
+   - 最终安装 0.23.0-system（versionCode 23，uid 1000），首页干净单实例（截图 01），无残留 Dock 悬浮窗。
+
+== 六、限制与实车待验证 ==
+- 360 实车信号：车速未接仪表信号时回退 GPS 速度；转向灯、雷达/碰撞预警、车门信号、挡位以外的车控信号仍待真车接入（当前提供独立开关 + 模拟输入验证策略，逻辑与日志已就绪）。
+- DIM 投屏：新 AdaptAPI DimInteraction 与原车 DiServer 双反射接口按 E03Tools 移植；模拟器无服务只验证到不可用降级不崩溃，实车导航/媒体投屏显示效果需真机确认；未推送专辑封面。
+- 低风险车控：自动内外循环、启停持续守护依赖实车 eCarX 车控句柄（模拟器跳过写入），需实车验证。
+- 若 E03Tools / L工具箱 / 车速事件仍安装：请关闭其同名功能（方控接管、360 触发、开机自启等），避免与本桌面同时竞争广播/360 控制；本桌面内部已做去重与冲突处理。
+- 未采纳：车速事件 2.40 其余车控（车窗/天窗/座椅/后视镜/转向助力/LKA/主题亮度等）、加速计时/壁纸/应用市场/网盘/系统工具（DPI/分辨率/开机动画/priv-app）等高风险或与本桌面重复功能。
+
+== 证据截图 ==
+01-home.png                                最终 0.23.0 首页（干净单实例）
+02-boot-bootapps-section.png               启动与开机：新增开机启动应用区域
+03-bootapps-picker.png                     开机启动应用勾选页
+04-keys-actions-media-takeover.png         按键增强：7 个动作 + 方控多媒体键接管
+05-cluster-dim.png                         方控仪表：DIM 投屏开关与不可用降级状态
+06-hvac.png                                空调联动页
+07-360-independent-switches-top.png        360 环影：挡位联动独立开关
+08-360-speed-independent-switches.png      360 环影：车速事件独立开关
+09-360-debug-sim-inputs.png                360 环影：调试模拟输入（挡位/转向灯/车速/雷达/车门）
+10-appmanager-install-restore.png          应用管理：安装/恢复备份弹层
+11-appmanager-uninstall-backup.png         卸载确认文案（说明卸载前自动备份）
