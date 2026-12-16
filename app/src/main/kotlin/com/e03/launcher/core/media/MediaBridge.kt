@@ -48,6 +48,14 @@ object MediaBridge {
     private var lastLrc: String? = null
     private var lastTimeline: LyricTimeline? = null
     private val main = Handler(Looper.getMainLooper())
+    private var autoLaunchRunning = false
+    private var autoLaunchDone = false
+    private var autoLaunchToken = 0
+    private var autoLaunchTicks = 0
+    private var autoLaunchPlaySent = false
+    private var autoLaunchLaunchAttempts = 0
+    /** 音乐自启动状态机：每秒检查一次，最多 10 次（约 10 秒）。 */
+    private val AUTO_LAUNCH_MAX_TICKS = 10
 
     fun get(): MediaBridge = this
 
@@ -218,10 +226,22 @@ object MediaBridge {
         invalidate()
     }
 
+    /**
+     * 开机自动启动并播放默认媒体（v0.22.0 状态机）：
+     * 多个触发点（开机广播/桌面前台/通知监听连接）都可调用；先补齐媒体授权（通知使用权），
+     * 拉起播放器后每秒检查目标 MediaSession 最多约 10 秒：就绪后下发播放并校验正在播放，
+     * 未就绪/未拉起时自动重试，成功/超时写日志。不新增设置项。
+     */
     fun launchDefaultIfNeeded(context: Context) {
         val ctx = context.applicationContext
+        if (app == null) start(ctx)
         val p = prefs ?: Prefs(ctx).also { prefs = it }
         if (!p.autoLaunchMediaApp) return
+        if (autoLaunchRunning || autoLaunchDone) return
+        if (!notificationAccessGranted(ctx)) {
+            val ok = enableNotificationAccess(ctx)
+            Logx.i(LogTags.MEDIA, "自动启动音乐补齐通知使用权", "ok" to ok)
+        }
         // 优先用设置里选好的默认媒体源；默认源是通用兜底时退回上次真实播放过的播放器
         val source = MediaSources.byId(p.defaultMusicSource)
         var intent = if (source.id != MediaSources.GENERIC_ID) MediaSources.launchIntent(ctx, source) else null
@@ -241,14 +261,99 @@ object MediaBridge {
             Logx.i(LogTags.MEDIA, "启动默认播放器跳过", "reason" to "未配置/未安装", "source" to source.id)
             return
         }
-        val ok = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        Logx.i(LogTags.MEDIA, "启动默认播放器", "from" to resolvedFrom, "ok" to ok)
-        if (ok) {
-            main.postDelayed({
-                invalidate()
-                transport("play")
-            }, 1800L)
-        }
+        val targetPkg = intent.component?.packageName
+            ?: runCatching { intent.resolveActivity(ctx.packageManager)?.packageName }.getOrNull()
+            ?: ""
+        autoLaunchRunning = true
+        autoLaunchDone = false
+        autoLaunchToken++
+        autoLaunchTicks = 0
+        autoLaunchPlaySent = false
+        autoLaunchLaunchAttempts = 0
+        val token = autoLaunchToken
+        val launched = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        autoLaunchLaunchAttempts++
+        Logx.i(
+            LogTags.MEDIA,
+            "启动默认播放器",
+            "from" to resolvedFrom,
+            "target" to targetPkg,
+            "attempt" to autoLaunchLaunchAttempts,
+            "ok" to launched,
+            "mode" to "state-machine",
+        )
+        main.postDelayed({ pollAutoStart(ctx, intent, targetPkg, token) }, if (launched) 800L else 1400L)
+    }
+
+    /** 通知监听服务连接：作为自启动的补充触发点（开机时媒体应用/权限可能晚于桌面就绪）。 */
+    fun onListenerConnected() {
+        invalidate()
+        val ctx = app ?: return
+        if (!autoLaunchDone && !autoLaunchRunning) launchDefaultIfNeeded(ctx)
+    }
+
+    private fun pollAutoStart(ctx: Context, intent: Intent, target: String, token: Int) {
+        if (token != autoLaunchToken || !autoLaunchRunning) return
+        autoLaunchTicks++
+        val tick = autoLaunchTicks
+        invalidate()
+        main.postDelayed({
+            if (token != autoLaunchToken || !autoLaunchRunning) return@postDelayed
+            val c = controller
+            val pkg = c?.packageName.orEmpty()
+            val state = c?.playbackState?.state ?: PlaybackState.STATE_NONE
+            val ready = c != null && (target.isBlank() || pkg == target)
+            if (ready && state == PlaybackState.STATE_PLAYING) {
+                autoLaunchRunning = false
+                autoLaunchDone = true
+                Logx.i(LogTags.MEDIA, "自动启动音乐成功", "tick" to tick, "pkg" to pkg)
+                return@postDelayed
+            }
+            if (ready) {
+                if (!autoLaunchPlaySent || tick == 4 || tick == 7) {
+                    autoLaunchPlaySent = true
+                    transport("play")
+                    Logx.i(LogTags.MEDIA, "自动启动音乐下发播放", "tick" to tick, "pkg" to pkg, "state" to state)
+                }
+            } else {
+                if (tick <= 2) {
+                    dispatchGlobal("play")
+                    Logx.i(LogTags.MEDIA, "自动启动音乐全局播放键", "tick" to tick, "target" to target)
+                }
+                if (tick == 2 || tick == 5) {
+                    val again = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+                    autoLaunchLaunchAttempts++
+                    Logx.i(
+                        LogTags.MEDIA,
+                        "自动启动音乐重试拉起",
+                        "tick" to tick,
+                        "attempt" to autoLaunchLaunchAttempts,
+                        "ok" to again,
+                    )
+                }
+            }
+            if (tick >= AUTO_LAUNCH_MAX_TICKS) {
+                autoLaunchRunning = false
+                Logx.w(
+                    LogTags.MEDIA,
+                    "自动启动音乐超时",
+                    "ticks" to tick,
+                    "target" to target,
+                    "controller" to (if (c == null) "none" else pkg),
+                    "state" to state,
+                    "playSent" to autoLaunchPlaySent,
+                )
+                return@postDelayed
+            }
+            main.postDelayed({ pollAutoStart(ctx, intent, target, token) }, 800L)
+        }, 200L)
+    }
+
+    /** 开机/服务启动时自动补齐通知使用权（媒体授权），已授权时直接返回 true。 */
+    fun ensureNotificationAccess(context: Context): Boolean {
+        val ctx = context.applicationContext
+        if (notificationAccessGranted(ctx)) return true
+        return enableNotificationAccess(ctx)
     }
 
     /** 拖动进度条跳转（毫秒）：直接下发 MediaSession.transportControls.seekTo。 */

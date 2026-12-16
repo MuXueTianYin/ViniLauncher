@@ -171,6 +171,46 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("camera360_sim_radar", false)
         set(value) { sp.edit().putBoolean("camera360_sim_radar", value).apply() }
 
+    /** 车速事件：减速至指定速度触发 360（参考车速事件 1.5）。 */
+    var camera360SpeedTrigger: Boolean
+        get() = sp.getBoolean("camera360_speed_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_speed_trigger", value).apply() }
+
+    var camera360SpeedKmh: Int
+        get() = sp.getInt("camera360_speed_kmh", 15).let { if (it in CAMERA360_SPEED_OPTIONS) it else 15 }
+        set(value) { sp.edit().putInt("camera360_speed_kmh", value).apply() }
+
+    var camera360TurnLampTrigger: Boolean
+        get() = sp.getBoolean("camera360_turnlamp_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_turnlamp_trigger", value).apply() }
+
+    var camera360RadarAutoClose: Boolean
+        get() = sp.getBoolean("camera360_radar_auto_close", false)
+        set(value) { sp.edit().putBoolean("camera360_radar_auto_close", value).apply() }
+
+    var camera360RadarCloseSec: Int
+        get() = sp.getInt("camera360_radar_close_sec", 3).let { if (it in CAMERA360_RADAR_CLOSE_SECS) it else 3 }
+        set(value) { sp.edit().putInt("camera360_radar_close_sec", value).apply() }
+
+    /** 超速提醒阈值（km/h）：0=关闭，默认 120。 */
+    var camera360OverSpeedKmh: Int
+        get() = sp.getInt("camera360_over_speed_kmh", 0).let { if (it in CAMERA360_OVER_SPEED_OPTIONS) it else 0 }
+        set(value) { sp.edit().putInt("camera360_over_speed_kmh", value).apply() }
+
+    var camera360OverSpeedRepeatMin: Int
+        get() = sp.getInt("camera360_over_speed_repeat_min", 5).let { if (it in CAMERA360_OVER_SPEED_REPEAT_MIN) it else 5 }
+        set(value) { sp.edit().putInt("camera360_over_speed_repeat_min", value).apply() }
+
+    /** 调试模拟车速（km/h）：-1=关闭（读取 GPS 速度）。 */
+    var camera360SimSpeedKmh: Int
+        get() = sp.getInt("camera360_sim_speed", -1).let { if (it in CAMERA360_SIM_SPEED_OPTIONS) it else -1 }
+        set(value) { sp.edit().putInt("camera360_sim_speed", value).apply() }
+
+    /** 调试模拟转向灯：off / left / right。 */
+    var camera360SimTurnLamp: String
+        get() = sp.getString("camera360_sim_turnlamp", "off")?.takeIf { it in CAMERA360_TURN_LAMP_VALUES } ?: "off"
+        set(value) { sp.edit().putString("camera360_sim_turnlamp", value).apply() }
+
     var lastKeyDiag: String
         get() = sp.getString("key_diag_last", "") ?: ""
         set(value) { sp.edit().putString("key_diag_last", value).apply() }
@@ -389,6 +429,13 @@ class Prefs(context: Context) {
         val CAMERA360_DELAYS = intArrayOf(100, 300, 800)
         val CAMERA360_VIEW_LABELS = arrayOf("无", "关闭", "前视", "广角前视", "前视+顶部", "顶视", "后视", "广角后视", "后视放大", "后视+顶部", "两侧")
         val CAMERA360_VIEW_IDS = intArrayOf(-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+        val CAMERA360_SPEED_OPTIONS = intArrayOf(10, 15, 20, 30)
+        val CAMERA360_RADAR_CLOSE_SECS = intArrayOf(1, 3, 5)
+        val CAMERA360_OVER_SPEED_OPTIONS = intArrayOf(0, 100, 120, 140)
+        val CAMERA360_OVER_SPEED_REPEAT_MIN = intArrayOf(1, 3, 5, 10)
+        val CAMERA360_SIM_SPEED_OPTIONS = intArrayOf(-1, 10, 30, 60, 120)
+        val CAMERA360_TURN_LAMP_VALUES = arrayOf("off", "left", "right")
+        val CAMERA360_TURN_LAMP_LABELS = arrayOf("关", "左", "右")
         val DRIVE_MODES = intArrayOf(570491137, 570491138, 570491139)
         val DRIVE_MODE_LABELS = arrayOf("经济", "舒适", "运动")
     }

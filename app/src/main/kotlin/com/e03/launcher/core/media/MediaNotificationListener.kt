@@ -7,7 +7,7 @@ import android.service.notification.StatusBarNotification
 class MediaNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
-        MediaBridge.get().invalidate()
+        MediaBridge.get().onListenerConnected()
     }
 
     override fun onListenerDisconnected() {

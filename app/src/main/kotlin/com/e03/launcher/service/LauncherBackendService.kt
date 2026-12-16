@@ -28,6 +28,8 @@ class LauncherBackendService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         val prefs = Prefs(this)
         MediaBridge.get().start(this)
+        // 开机自动补齐媒体授权（通知使用权）：车机可能开机重置权限，导致媒体会话读不到。
+        runCatching { MediaBridge.get().ensureNotificationAccess(this) }
         VehicleBridge.start(this)
         Camera360Link.start(this, prefs)
         HomeKeyRuntime.start(this, prefs)

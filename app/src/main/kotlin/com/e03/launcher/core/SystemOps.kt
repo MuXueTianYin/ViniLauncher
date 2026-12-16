@@ -75,26 +75,106 @@ object SystemOps {
     fun capabilityReport(context: Context): List<Pair<Capability, Boolean>> =
         Capability.values().map { it to isAvailable(context, it) }
 
-    /** 重启车机：PowerManager.reboot(null)（REBOOT 权限），失败回退 `su -c reboot`。 */
-    fun reboot(context: Context): Boolean {
-        val direct = runCatching {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            pm.reboot(null)
-            true
-        }.getOrDefault(false)
-        if (direct) {
-            Logx.i(LogTags.SYS, "重启车机：PowerManager.reboot 已下发")
-            return true
+    /**
+     * 重启 / 关机：按顺序尝试多条路径（参考应用管家公签版重启列表，去掉 recovery/bootloader 等高风险项）：
+     * 1) PowerManager.reboot/shutdown 传非空合法 reason（Android 12 MuMu 拒绝 null，只能用 "TriggeredByNemu"；
+     *    标准 AOSP 9/10 接受 "userrequested"）；
+     * 2) `svc power reboot/shutdown`；
+     * 3) `/system/bin/reboot [-p]`；
+     * 4) `su -c reboot [-p]`。
+     * 若某方式成功，系统会结束进程不会返回；全部未生效返回 false 由 UI 提示。
+     */
+    fun reboot(context: Context, onStep: ((String) -> Unit)? = null): Boolean =
+        powerAction(context, shutdown = false, onStep = onStep)
+
+    fun shutdown(context: Context, onStep: ((String) -> Unit)? = null): Boolean =
+        powerAction(context, shutdown = true, onStep = onStep)
+
+    private fun powerAction(context: Context, shutdown: Boolean, onStep: ((String) -> Unit)?): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val attempts = ArrayList<Pair<String, () -> Boolean>>()
+        val reasons = arrayOf("userrequested", MUMU_SHUTDOWN_REASON)
+        if (pm != null) {
+            if (shutdown) {
+                reasons.forEach { r -> attempts.add("PowerManager.shutdown($r)" to { attemptPowerManager(pm, true, r) }) }
+            } else {
+                reasons.forEach { r -> attempts.add("PowerManager.reboot($r)" to { attemptPowerManager(pm, false, r) }) }
+            }
         }
-        val su = runCatching {
-            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot"))
-            process.waitFor() == 0
-        }.getOrDefault(false)
-        if (su) {
-            Logx.i(LogTags.SYS, "重启车机：su -c reboot 已下发")
+        if (shutdown) {
+            attempts.add("svc power shutdown" to { exec("svc", "power", "shutdown") })
+            attempts.add("reboot -p" to { exec("/system/bin/reboot", "-p") })
+            attempts.add("su -c reboot -p" to { exec("su", "-c", "reboot -p") })
         } else {
-            Logx.w(LogTags.SYS, "重启车机失败：无系统权限且 su 不可用")
+            attempts.add("svc power reboot" to { exec("svc", "power", "reboot") })
+            attempts.add("reboot" to { exec("/system/bin/reboot") })
+            attempts.add("su -c reboot" to { exec("su", "-c", "reboot") })
         }
-        return su
+        val tag = if (shutdown) "关机" else "重启"
+        for ((method, run) in attempts) {
+            val ok = runCatching { run() }.getOrElse { e ->
+                Logx.w(LogTags.SYS, "${tag}尝试异常", "method" to method, "err" to "${e.javaClass.simpleName}: ${e.message}")
+                false
+            }
+            Logx.i(LogTags.SYS, "${tag}尝试", "method" to method, "ok" to ok)
+            onStep?.invoke("$method：${if (ok) "已调用" else "失败"}")
+            if (!ok) continue
+            // PowerManager 在部分 ROM（MuMu）会静默拒绝且不抛异常；等待后仍存活则继续尝试下一种。
+            Thread.sleep(if (method.startsWith("PowerManager")) 800L else 500L)
+        }
+        Logx.w(LogTags.SYS, "${tag}车机失败：所有方式均未生效", "attempts" to attempts.size)
+        return false
     }
+
+    /**
+     * PowerManager 调用放在独立线程并等待最多 1.2 秒：
+     * MuMu 对非法 reason 会在 ShutdownThread 拒绝后让 binder 调用迟迟不返回，超时后继续下一方案；
+     * 真机正常重启时系统会直接结束进程，不会走到后续方案。
+     */
+    private fun attemptPowerManager(pm: PowerManager, shutdown: Boolean, reason: String): Boolean {
+        val done = java.util.concurrent.CountDownLatch(1)
+        var failure: Throwable? = null
+        Thread({
+            try {
+                if (shutdown) invokeShutdown(pm, reason) else invokeReboot(pm, reason)
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                done.countDown()
+            }
+        }, "e03-pm").apply { isDaemon = true }.start()
+        if (!done.await(1200L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            Logx.w(LogTags.SYS, "PowerManager 调用未返回，继续下一方案", "reason" to reason, "shutdown" to shutdown)
+            return false
+        }
+        failure?.let { throw it }
+        return true
+    }
+
+    private fun invokeReboot(pm: PowerManager, reason: String) {
+        pm.reboot(reason)
+    }
+
+    private fun invokeShutdown(pm: PowerManager, reason: String) {
+        val method = PowerManager::class.java.getMethod(
+            "shutdown",
+            Boolean::class.javaPrimitiveType,
+            String::class.java,
+            Boolean::class.javaPrimitiveType,
+        )
+        method.invoke(pm, false, reason, false)
+    }
+
+    private fun exec(vararg cmd: String): Boolean {
+        val process = runCatching { Runtime.getRuntime().exec(cmd) }.getOrNull() ?: return false
+        val finished = runCatching { process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!finished) {
+            runCatching { process.destroy() }
+            return false
+        }
+        return process.exitValue() == 0
+    }
+
+    /** MuMu Android 12 的 ShutdownThread 只接受该 reason（AOSP 9/10 传任意非空字符串均可）。 */
+    private const val MUMU_SHUTDOWN_REASON = "TriggeredByNemu"
 }

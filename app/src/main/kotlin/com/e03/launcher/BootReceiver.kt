@@ -15,8 +15,13 @@ class BootReceiver : BroadcastReceiver() {
         runCatching {
             context.startForegroundService(Intent(context, LauncherBackendService::class.java))
         }
-        AdbAutoStart.apply(context.applicationContext, AdbAutoStart.TRIGGER_BOOT)
-        HotspotController.applyAutoStart(context.applicationContext, "开机广播")
+        val app = context.applicationContext
+        // 音乐自启动补充触发点：开机广播后延迟 2 秒尝试（状态机内部幂等，桌面前台/通知监听连接也会触发）。
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching { com.e03.launcher.core.media.MediaBridge.get().launchDefaultIfNeeded(app) }
+        }, 2000L)
+        AdbAutoStart.apply(app, AdbAutoStart.TRIGGER_BOOT)
+        HotspotController.applyAutoStart(app, "开机广播")
         runCatching { com.e03.launcher.core.TaskScheduler.scheduleBootTasks(context.applicationContext, Prefs(context)) }
         if (Prefs(context).bootAutostart) {
             runCatching {

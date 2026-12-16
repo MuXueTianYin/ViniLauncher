@@ -138,6 +138,20 @@ object AppManager {
         return !home.isNullOrBlank() && home == pkg && home != context.packageName
     }
 
+    /** 系统优化目标应用状态：null=未安装，true=已启用，false=已禁用（供环境优化页使用）。 */
+    fun packageEnabledState(context: Context, pkg: String): Boolean? {
+        val pm = context.packageManager
+        val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return null
+        val setting = runCatching { pm.getApplicationEnabledSetting(pkg) }
+            .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+        return when (setting) {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> false
+            else -> info.enabled
+        }
+    }
+
     fun launch(context: Context, pkg: String): Boolean {
         val intent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)

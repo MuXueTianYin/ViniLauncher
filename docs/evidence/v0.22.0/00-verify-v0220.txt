@@ -1,0 +1,106 @@
+e03-launcher v0.22.0 验收记录 2026-12-17
+
+== 一、需求与人工确认口径 ==
+1) 状态栏（底部 Dock）重新排版：确认「三段分组 + 独立收起钮（推荐）」——左功能组（分屏/返回/主页/应用/后台/360）、中媒体组、右车控组（电源/主驾温度/风量/副驾温度/前除霜），加分组分隔线与均匀间距；收起按钮移到 Dock 底板最右外侧独立圆钮。
+2) 重启车机不可用：已定位原因为 PowerManager.reboot(null) 在 Android 12 MuMu 被 ShutdownThread 以「illegal reason: Null」拒绝；确认「多路径自动重试 + 重启/关机（推荐）」——页面提供「立即重启」「立即关机」并显示每次尝试结果，不暴露 recovery/bootloader。
+3) 音乐有时不自动启动：确认「状态机重试 + 多触发点（推荐）」——开机广播/桌面前台/通知监听连接触发，启动后每秒检查 MediaSession 最多约 10 秒、自动重试拉起与下发播放并校验 STATE_PLAYING，开机自动补齐通知使用权；不新增设置项。
+4) HY 与车速事件调研落地：确认「系统环境检测与优化页（推荐）」+「360 环影联动增强（推荐）」；不落地车速事件加速计时页与 HY 悬浮车控菜单（PHEV/赛道等）。
+5) 文档同步并新增 HY / 应用管家解析、提交 git。
+
+== 二、本轮实现 ==
+1) Dock 三段分组重排（ui/shell/DockBarView.kt）：
+   - PLATE 32..1840（原 1888）；分隔线 712 / 1162；媒体组居中平移（缩略图 762..808、文本 824、进度 762..958、prev/play/next 998/1040/1082）。
+   - 右侧车控组均匀间距：电源 1224、主驾温度组 1296/1360/1424、风量 1508、副驾温度组 1580/1644/1708、前除霜 1786；与触摸命中区同步。
+   - 收起按钮改为底板右侧独立圆钮：中心 (1880,48)、半径 22（独立底板色 + 阴影 + 描边 + chevron-down），触摸半径 26；收起态仍为右下角 HANDLE_RECT (1748,28)-(1872,84) 小胶囊「展开」，切片窗口常量不变。
+2) 重启 / 关机多路径（core/SystemOps.kt + SettingsCenter.drawRestart）：
+   - 新增 SystemOps.reboot(context, onStep)/shutdown(context, onStep)：按序尝试
+     PowerManager.reboot("userrequested") → PowerManager.reboot("TriggeredByNemu") →
+     svc power reboot → /system/bin/reboot → su -c reboot（关机同理：PowerManager.shutdown 反射调用、svc power shutdown、reboot -p、su -c reboot -p）。
+   - PowerManager 调用放独立线程等待 1.2 秒：MuMu 对非法 reason 会让 binder 调用不返回（实测 dumpsys 栈停在 IPowerManager$Stub$Proxy.reboot）；超时记日志并继续下一方案；真机正常重启时系统直接结束进程。
+   - 页面改为「立即重启 / 立即关机」+ 对应二次确认（确认重启车机 / 确认关闭车机 / 取消）+「尝试记录」卡片显示最多 7 条；powerBusy 防重复触发。
+   - 去掉原 PowerManager.reboot(null) 与 su 单路径。
+3) 音乐开机自启动状态机（core/media/MediaBridge.kt、MediaNotificationListener.kt、BootReceiver.kt、service/LauncherBackendService.kt）：
+   - launchDefaultIfNeeded：先补齐通知使用权（enableNotificationAccess），解析默认媒体源/兜底源/上次包，拉起播放器；
+   - 之后每秒轮询（最多 10 tick，约 10 秒）：invalidate() 刷新 MediaSession；目标包会话就绪但未播放时下发 transport("play") 并在 tick 4/7 重发；会话未就绪时 tick 1/2 发全局播放键、tick 2/5 重试拉起 Activity；播放态 STATE_PLAYING 记为成功（日志「自动启动音乐成功 tick=…」），超时记「自动启动音乐超时」并允许后续触发点重试。
+   - 多触发点：LauncherView.onResume 首触发（保留）；BootReceiver 开机广播后延迟 2 秒触发；MediaNotificationListener.onListenerConnected → MediaBridge.onListenerConnected() 触发。
+   - LauncherBackendService.onCreate 调用 ensureNotificationAccess(this) 开机自动补齐媒体授权。
+4) 系统环境检测与优化页（core/AppManager.kt packageEnabledState + SettingsCenter nav "env" / drawEnv / drawEnvConfirm / executeEnvConfirm）：
+   - 导航「系统」分组新增「环境优化」；上方「环境检测（参考 HYWebview 3.7）」5 行：文件读写、安装 APK 文件（canRequestPackageInstalls 或 INSTALL_PACKAGES）、悬浮窗、通知使用权（带一键授权→requestMediaAccess）、GPS 定位（带去申请），显示真实状态。
+   - 下方「系统优化」2 行：360 车机卫士（com.qihoo360.vehiclesafe）、官方 OTA 升级（com.ecarx.eas.otaservice）；显示 未安装/已启用（运行中）/已禁用；已启用显示「禁用」、已禁用显示「恢复」。
+   - 禁用/恢复均弹确认卡片（深色遮罩 + 标题/风险说明 + 取消/确定），不自动执行；执行调用 AppManager.setEnabled 并写日志「系统环境优化 pkg=… enabled=… ok=…」与 Toast。
+   - 页面底部三行风险说明（360 车机卫士每次开机重置第三方权限、官方 OTA 限制第三方应用、操作需 system 包）。
+5) 360 环影联动增强（core/live/Camera360.kt、core/Prefs.kt、SettingsCenter.drawCamera360 + 右侧内容滚动）：
+   - Camera360Policy.Input 新增 speedKmh/prevSpeedKmh/speedTrigger/speedTriggerKmh/turnLamp/prevTurnLamp/turnLampTrigger；decide 增加：减速越过阈值（prev > 阈值 且当前 1..阈值）打开 360（dView 有效则 OpenAndView 并带 reason「减速至阈值」，否则 OpenOnly）；转向灯边沿（off→left/right）打开 360（reason「转向灯」）；Deduper key 加入 speedKmh/turnLamp。
+   - Camera360Link：每秒 poll 同步真实挡位、车速（模拟或 GPS 回退）、模拟转向灯；雷达消失且开启自动关闭时延时调用 set360(false)（重新出现取消）；超速提醒（阈值+重复间隔，Toast+日志「车速事件：超速提醒」）；日志「360 环影联动」「360 环影雷达消失，安排延时关闭」「360 环影雷达消失自动关闭」。
+   - Prefs 新增：camera360_speed_trigger、camera360_speed_kmh(15)、camera360_turnlamp_trigger、camera360_radar_auto_close、camera360_radar_close_sec(3)、camera360_over_speed_kmh(0=关闭)、camera360_over_speed_repeat_min(5)、camera360_sim_speed(-1=关/GPS)、camera360_sim_turnlamp(off)。
+   - 设置「360 环影」页改为右侧内容区可上下拖动/惯性滚动（标题固定，clip 150..1056，滚动条，hit 随滚动偏移并过滤不可见项）：新增调试模拟项（模拟转向灯/模拟车速）、车速触发/触发速度/转向灯触发/超速提醒/重复提醒间隔/雷达消失自动关闭+关闭延时；原按键/倒车/R→D/D 挡视角保留（对应默认视角）。
+6) 单测：NewFeaturesTest 新增 speedTriggerOpensOnlyOnDecelerationCrossing、turnLampOpensOnEdgeWithDefaultView（共 66 条）。
+7) 版本：0.21.0(21) → 0.22.0(22)。
+
+== 三、自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 66 条 / 11 个测试类，failures=0 errors=0
+产物（2026-12-17）：
+- app-debug.apk    4885832 B  sha256=a3941dd3da2128fd93be694fb8cb94f650ec1d4361580908cc20e3fdda4f7fe0
+- app-release.apk  4180365 B  sha256=165436fea91761e3b02ac7f03a5989f0bb1f1b9d908f1003beb60306f327a637
+- app-system.apk   4181649 B  sha256=dba433182a76c42c4d50537bb0c9cd62296d90694e98f3e39213eef2a5a39985
+设备安装：5560 最终安装 0.22.0-system，versionCode=22，userId=1000。
+
+== 四、MuMu 5560 实测 ==
+A. 底部 Dock 排版与收起（最终 0.22.0-system）：
+   - 首页三段分组：左功能组（分屏/返回/主页/应用/后台/360）、分隔线、中媒体组、分隔线、右车控组（电源/主驾温度/风量/副驾温度/除霜）、底板右侧独立圆形收起钮（01 截图）；原除霜贴收起按钮仅 16px 间隙的问题消除（除霜图标右缘 1806，独立圆钮左缘 1858）。
+   - 点击独立收起钮（设计 1880,1032）：日志 `底部状态栏收起状态切换 collapsed=true`，`dock_collapsed=true` 写入成功；整条 Dock 隐藏，仅右下角保留「展开」小胶囊（02 截图）；点击把手恢复 collapsed=false。
+   - 单实例干净状态下合上/展开、共享悬浮窗展开/收起逻辑沿用 v0.21（toggleDockCollapsed 同步 dock/overlayDock + updateViewLayout）。
+B. 重启 / 关机（最终 0.22.0-system 及同代码测试）：
+   - 根因：反编译 MuMu Android 12 services.jar ShutdownThread：`shutdownInner` 仅在 reason 等于 `ActivityTaskManagerService.NEMU_SHUTDOWN_REASON = "TriggeredByNemu"` 时继续，否则打印 `do not allow shutting down with an illegal reason: Null`；PowerManager.reboot(null) 被拒且 binder 调用挂起。
+   - 重启（同代码）：点击 立即重启 → 确认重启车机；日志 `PowerManager 调用未返回，继续下一方案 reason=userrequested`、`重启尝试 method=PowerManager.reboot(userrequested) ok=false`；随后设备重启，adb 重新连接后 `/proc/uptime=21`（重连前已重启）；开机后 launcher 自动回到前台，音乐自启动成功。
+   - 重启（最终 0.22.0-system，03:16）：日志 `重启尝试 method=PowerManager.reboot(userrequested) ok=false` 与 `TriggeredByNemu ok=false`（1.2s 超时记录）后，后续系统命令 `svc power reboot` 触发重启，adb 重连后 uptime=9；最终包 versionName=0.22.0-system、userId=1000。
+   - 关机：点击 立即关机 → 确认关闭车机；日志 `关机尝试 method=PowerManager.shutdown(userrequested) ok=true`、`关机尝试 method=PowerManager.shutdown(TriggeredByNemu) ok=true`；设备断电（adb 显示 emulator-5560 offline）；通过 MuMuManager `control -v 1 launch` 重新开机，uptime 27s，系统正常启动，launcher 自动回前台。
+   - 页面「重启 / 关机」布局见 03 截图（立即重启 / 立即关机 + 能力状态 REBOOT 已授权）。
+C. 音乐开机自启动状态机：
+   - 安装 0.21→0.22 过渡包首次 resume：日志
+     `启动默认播放器 from=netease target=com.netease.cloudmusic.iot attempt=1 ok=true mode=state-machine`
+     `自动启动音乐全局播放键 tick=1`
+     `自动启动音乐全局播放键 tick=2` + `自动启动音乐重试拉起 tick=2 attempt=2 ok=true`
+     `自动启动音乐下发播放 tick=5 pkg=com.netease.cloudmusic.iot state=8`
+     `自动启动音乐成功 tick=6`（状态栏与首页可见网易云《雨爱》正在播放，pause 图标）。
+   - 重启后（03:10）：`启动默认播放器 … attempt=1 ok=true`、tick=1 全局播放键、tick=2/4 下发播放（state=0）、`自动启动音乐成功 tick=7`；launcher 保持前台。
+   - 关机再开机后（03:12）：tick=1/2/4/7 下发播放、`自动启动音乐成功 tick=9`。
+   - 最终 0.22.0 重启后（03:16）：tick=1 全局播放键、tick=2/4/7 下发播放（state=0/0/6）、`自动启动音乐成功 tick=8`。
+   - 通知监听（onListenerConnected）与 BootReceiver 2s 触发均接入同一状态机；已授权时 ensureNotificationAccess 直接返回 true（未重复写日志）。
+D. 环境优化页：
+   - 为验证禁用/恢复，临时安装与 HY 检测同包名的极简测试 APK（com.qihoo360.vehiclesafe / com.ecarx.eas.otaservice，测试后已卸载）。
+   - 打开 设置→系统→环境优化（04 截图）：5 项环境检测全部「已获得权限」；360 车机卫士 / 官方 OTA 升级均显示「已启用（运行中）」+「禁用」。
+   - 点击 360 车机卫士「禁用」弹出二次确认卡片（05 截图：禁用「360 车机卫士」？含风险说明/取消/确定）；确定后日志 `系统环境优化 pkg=com.qihoo360.vehiclesafe enabled=false ok=true`，`dumpsys package com.qihoo360.vehiclesafe` User 0 enabled=3（DISABLED_USER），`pm list packages -d` 命中；页面刷新为「已禁用」+「恢复」+ Toast「360 车机卫士」已禁用（06 截图）。
+   - 点击「恢复」确认后：enabled=true ok=true，User 0 enabled=1。
+   - 官方 OTA 升级同样执行 禁用→enabled=3、恢复→enabled=1（日志 `pkg=com.ecarx.eas.otaservice enabled=false/true ok=true`）。
+   - 测试完成后卸载两个临时包；页面恢复未安装状态（不自动禁用任何应用）。
+E. 360 环影联动增强：
+   - 设置→360 环影（07/08 截图）：右侧内容可滚动，滚动条可见；两组开关与模拟项选中态与 prefs 一致。
+   - 转向灯触发：开启「转向灯触发 360」，模拟转向灯 关→左：日志
+     `360 环影联动 action=OpenOnly reason=- gear=P speed=0 turnLamp=left radar=false`（360 打开）。
+   - 雷达消失自动关闭：模拟雷达 开→关（关闭延时 1s）：日志
+     `360 环影雷达消失，安排延时关闭 delaySec=1` → 约 1 秒后 `360 环影雷达消失自动关闭 delaySec=1 ok=true`。
+   - 车速触发：模拟挡位 D，模拟车速 60→10（阈值默认 15）：日志
+     `360 环影联动 action=OpenOnly reason=- gear=D speed=10 turnLamp=left radar=false`（360 打开，页面「360 开关」显示 已打开）。
+   - 超速提醒：选择 120 km/h，模拟车速 120：Toast「超速提醒：当前 120 km/h（限速 120）」（09 截图），日志 `车速事件：超速提醒 speed=120 limit=120 repeatMin=5`；保持 120 观察 2 秒以上仅 1 条日志（重复间隔生效）。
+   - 测试完成后通过 prefs 恢复 camera360 默认值（开关关闭、阈值默认 15/3s/5min、模拟关/off/P、360 关闭），验证目录/文件属主权限未变、launcher 正常写入 dock_collapsed。
+F. 环境恢复：
+   - 两个临时测试包已卸载；launcher prefs camera360 测试项已恢复默认；dock_collapsed=false（展开）；5560 保留 0.22.0-system（versionCode 22，uid 1000），干净单实例首页正常（01 截图）。
+
+== 五、静态解析与限制 ==
+- 应用管家 1.9.0 公签版解析：docs/reference/appmanager-1.9.0-gongqian/README.md。
+- HYWebview 3.7 解析：docs/reference/hywebview-3.7/README.md（360 加固，静态仅得壳类；基于 Manifest、assets/check.html、assets/menu.html、运行时日志与界面）。
+- 车速事件 v1.5 解析：docs/reference/speed-event-1.5/README.md（360 加固；基于 Manifest、setting_preferences.xml、arrays、说明字符串与 uiautomator 界面抓取）。
+- 限制：实车车速/转向灯信号 ID 未确认，当前用 GPS 速度回退 + 模拟输入验证策略，真机接入时再把信号源接到 Camera360Link.updateSpeed/simulateTurnLamp 等入口；超速提醒为 Toast；环境优化页操作依赖 system 包；HY 车控菜单（赛道/PHEV/XC/HDC/自动泊车等）与车速事件加速计时页本轮未落地。
+
+== 证据截图 ==
+01-home-dock-new-layout.png    首页新 Dock：三段分组 + 独立收起圆钮
+02-home-dock-collapsed.png     收起态：右下角小胶囊「展开」把手
+03-restart-shutdown-page.png   重启车机页：立即重启 / 立即关机
+04-env-page.png                环境优化页：5 项环境检测 + 360 车机卫士/官方 OTA（临时测试包已启用）
+05-env-confirm.png             禁用 360 车机卫士二次确认弹窗
+06-env-disabled.png            禁用后状态（已禁用 + 恢复 + Toast）
+07-360-settings-top.png        360 环影页顶部（基础 + 车速事件设置）
+08-360-settings-debug.png      360 环影页滚动后调试区（模拟挡位/转向灯/车速/雷达）
+09-360-overspeed-toast.png     超速提醒 Toast 与「360 开关 已打开」

@@ -81,6 +81,32 @@ class Camera360PolicyTest {
         assertNull(Camera360Policy.gearFromSignal(9))
         assertEquals('R', Camera360Policy.gearFromText("r"))
     }
+
+    @Test
+    fun speedTriggerOpensOnlyOnDecelerationCrossing() {
+        val base = input(gear = 'D', prev = 'D', dView = 4)
+        val open = base.copy(speedTrigger = true, speedTriggerKmh = 15, prevSpeedKmh = 40, speedKmh = 10)
+        val action = Camera360Policy.decide(open)[0] as Camera360Policy.Action.OpenAndView
+        assertEquals(4, action.view)
+        assertEquals("减速至阈值", action.reason)
+        assertTrue(Camera360Policy.decide(open.copy(prevSpeedKmh = 10, speedKmh = 5)).isEmpty())
+        assertTrue(Camera360Policy.decide(open.copy(prevSpeedKmh = 20, speedKmh = 18)).isEmpty())
+        assertTrue(Camera360Policy.decide(open.copy(alreadyOpen = true)).isEmpty())
+        assertTrue(Camera360Policy.decide(open.copy(speedTrigger = false)).isEmpty())
+        assertEquals(Camera360Policy.Action.OpenOnly, Camera360Policy.decide(open.copy(dView = -1))[0])
+    }
+
+    @Test
+    fun turnLampOpensOnEdgeWithDefaultView() {
+        val base = input(gear = 'D', prev = 'D', dView = 2)
+        val on = base.copy(turnLampTrigger = true, prevTurnLamp = "off", turnLamp = "left")
+        val action = Camera360Policy.decide(on)[0] as Camera360Policy.Action.OpenAndView
+        assertEquals(2, action.view)
+        assertEquals("转向灯", action.reason)
+        assertTrue(Camera360Policy.decide(on.copy(prevTurnLamp = "left", turnLamp = "left")).isEmpty())
+        assertTrue(Camera360Policy.decide(on.copy(prevTurnLamp = "left", turnLamp = "off")).isEmpty())
+        assertTrue(Camera360Policy.decide(on.copy(turnLampTrigger = false)).isEmpty())
+    }
 }
 
 class SystemPolicyTest {

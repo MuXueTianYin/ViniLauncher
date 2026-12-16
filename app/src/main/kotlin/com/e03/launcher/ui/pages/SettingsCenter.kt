@@ -128,7 +128,34 @@ class SettingsCenter(
     private var activeSlider: SliderHit? = null
     private var issState: String? = null
     private var issLoading = false
-    private var restartArmed = false
+    /** 重启车机确认态：0 无，1 重启，2 关机；powerBusy 时禁止重复触发。 */
+    private var powerArmed = 0
+    private var powerBusy = false
+    private val powerSteps = ArrayList<String>()
+    private var rightScroll = 0f
+    private var rightMaxScroll = 0f
+    private var rightTouchActive = false
+    private var rightDragging = false
+    private var rightDownY = 0f
+    private var rightLastY = 0f
+    private var rightLastT = 0L
+    private var rightVelocity = 0f
+    private var hitOffsetY = 0f
+    private var scrollHitFilter = false
+    /** 环境优化确认弹窗：0 无，1 禁用360，2 禁用OTA，3 恢复360，4 恢复OTA。 */
+    private var envConfirm = 0
+    private val rightScroller by lazy { OverScroller(context) }
+    private val rightFlingRunnable = object : Runnable {
+        override fun run() {
+            if (rightScroller.computeScrollOffset()) {
+                rightScroll = rightScroller.currY.toFloat().coerceIn(0f, rightMaxScroll)
+                invalidate()
+                postOnAnimation(this)
+            } else {
+                invalidate()
+            }
+        }
+    }
     private enum class PermStep { RUNTIME, HOME, NOTIFY, BATTERY, OVERLAY }
     private data class PermRow(
         val title: String,
@@ -231,6 +258,7 @@ class SettingsCenter(
         "系统" to listOf(
             NavItem("oemsettings", "原厂设置", "系统"),
             NavItem("native", "默认设置", "系统"),
+            NavItem("env", "环境优化", "系统"),
             NavItem("diagnostics", "系统诊断", "系统"),
             NavItem("restart", "重启车机", "系统"),
             NavItem("logs", "诊断日志", "系统"),
@@ -357,6 +385,7 @@ class SettingsCenter(
         "adb" -> Icons.Kind.WRENCH to 0xFF8E8E93.toInt()
         "oemsettings" -> Icons.Kind.GEAR to 0xFF8E8E93.toInt()
         "native" -> Icons.Kind.HOME to 0xFF0A84FF.toInt()
+        "env" -> Icons.Kind.WRENCH to 0xFF30D158.toInt()
         "diagnostics" -> Icons.Kind.ACTIVITY to 0xFFFF453A.toInt()
         "restart" -> Icons.Kind.POWER to 0xFFFF453A.toInt()
         "logs" -> Icons.Kind.FILE to 0xFFFF9F0A.toInt()
@@ -374,6 +403,34 @@ class SettingsCenter(
         val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
         Ui.text(c, title, 460f, 116f, 44f, Skin.pal.text, bold = true)
+        // 360 环影页选项较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
+        if (selectedKey == "p360") {
+            rightMaxScroll = 470f
+            rightScroll = rightScroll.coerceIn(0f, rightMaxScroll)
+            c.save()
+            c.clipRect(rightPanel.left, 150f, rightPanel.right, rightPanel.bottom)
+            c.translate(0f, -rightScroll)
+            hitOffsetY = -rightScroll
+            scrollHitFilter = true
+            drawCamera360(c)
+            scrollHitFilter = false
+            hitOffsetY = 0f
+            c.restore()
+            if (rightMaxScroll > 0f) {
+                val trackTop = 170f
+                val trackH = rightPanel.bottom - 24f - trackTop
+                val thumbH = (trackH * 0.45f).coerceAtLeast(44f)
+                val frac = (rightScroll / rightMaxScroll).coerceIn(0f, 1f)
+                val top = trackTop + (trackH - thumbH) * frac
+                Ui.fillRound(c, Ui.rect(1878f, top, 1882f, top + thumbH), 2f, Ui.withAlpha(Skin.pal.text, 0x33))
+            }
+            return
+        }
+        if (rightScroll != 0f || rightMaxScroll != 0f) {
+            rightScroller.abortAnimation()
+            rightScroll = 0f
+            rightMaxScroll = 0f
+        }
         when (selectedKey) {
             "boot" -> drawBoot(c)
             "keys" -> drawKeys(c)
@@ -395,6 +452,7 @@ class SettingsCenter(
             "ambient" -> drawAmbient(c)
             "autostop" -> drawAutostop(c)
             "oemsettings" -> drawOemSettings(c)
+            "env" -> drawEnv(c)
             "carinfo" -> drawVehicleInfo(c)
             "lan" -> drawLan(c)
             "diagnostics" -> drawDiagnostics(c)
@@ -682,57 +740,264 @@ class SettingsCenter(
         Ui.text(c, "歌词优先使用播放器自带内容；联网兜底会按歌名/歌手查询公开歌词接口。", 460f, 436f, 18f, p.textFaint)
     }
 
+    // ---------------------------------------------------------------- 系统环境检测与优化（参考 HYWebview check.html）
+
+    private fun drawEnv(c: Canvas) {
+        val p = Skin.pal
+        val storageOk = storagePermissionsNeeded().isEmpty()
+        val installGranted = checkPermission("android.permission.INSTALL_PACKAGES")
+        val installAllowed = Build.VERSION.SDK_INT < 26 || installGranted ||
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        val overlayDraw = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        val overlayOk = overlayDraw || checkPermission("android.permission.INTERNAL_SYSTEM_WINDOW")
+        val notifyOk = MediaBridge.get().notificationAccessGranted(context)
+        val gpsOk = checkPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ||
+            checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        val rows = listOf(
+            PermRow("文件读写权限", if (storageOk) "已获得权限" else "未授权（文件/壁纸需要）", storageOk,
+                if (!storageOk) "去申请" else null, { requestRuntimePermissions() }),
+            PermRow(
+                "安装 APK 文件",
+                when {
+                    installGranted -> "已获得权限（系统安装权限）"
+                    installAllowed -> "已获得权限"
+                    else -> "未允许（安装第三方 APK 需要）"
+                },
+                installAllowed,
+                if (!installAllowed) "去设置" else null,
+                {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    invalidate()
+                },
+            ),
+            PermRow(
+                "悬浮窗权限",
+                when {
+                    overlayDraw -> "已获得权限"
+                    overlayOk -> "已获得权限（系统包免申请）"
+                    else -> "未允许（全局悬浮菜单/Dock 需要）"
+                },
+                overlayOk,
+                if (!overlayOk) "去授权" else null,
+                {
+                    openOverlaySettings()
+                    invalidate()
+                },
+            ),
+            PermRow(
+                "通知使用权（媒体信息）",
+                if (notifyOk) "已获得权限" else "未授权（仪表/媒体信息读取需要）",
+                notifyOk,
+                if (!notifyOk) "一键授权" else null,
+                { requestMediaAccess() },
+            ),
+            PermRow(
+                "GPS 定位权限",
+                if (gpsOk) "已获得权限" else "未授权（地图/天气需要）",
+                gpsOk,
+                if (!gpsOk) "去申请" else null,
+                { requestRuntimePermissions() },
+            ),
+        )
+        section(c, "环境检测（参考 HYWebview 3.7）", 166f)
+        group(c, 186f, 404f)
+        rows.forEachIndexed { i, row ->
+            val y = 186f + 10f + 20f + i * 40f
+            drawPermRow(c, y, row, 20f)
+            if (i < rows.lastIndex) line(c, y + 20f)
+        }
+
+        section(c, "系统优化", 442f)
+        group(c, 462f, 606f)
+        val targets = listOf(
+            "360 车机卫士" to "com.qihoo360.vehiclesafe",
+            "官方 OTA 升级" to "com.ecarx.eas.otaservice",
+        )
+        targets.forEachIndexed { i, (label, pkg) ->
+            val state = AppManager.packageEnabledState(context, pkg)
+            val status = when (state) {
+                null -> "未安装"
+                true -> "已启用（运行中）"
+                false -> "已禁用"
+            }
+            val y = 500f + i * 64f
+            val actions = when (state) {
+                null -> emptyList()
+                true -> listOf("禁用" to { envConfirm = if (i == 0) 1 else 2; invalidate() })
+                false -> listOf("恢复" to { envConfirm = if (i == 0) 3 else 4; invalidate() })
+            }
+            actionRow(c, y, label, status, actions)
+            if (i == 0) line(c, 532f)
+        }
+
+        val notes = listOf(
+            "风险说明：部分车机自带《360车机卫士基础服务》会在每次开机后重置第三方应用权限，导致高德/音乐无法自启、语音无法唤醒；",
+            "官方 OTA 升级也可能进一步限制第三方应用。禁用前请自行评估风险，禁用后可随时在本页「恢复」重新启用。",
+            "参考 HYWebview 的使用环境检测；不会自动禁用任何应用，操作需要 system 包（平台签名 + uid 1000）。",
+        )
+        notes.forEachIndexed { i, line ->
+            Ui.text(c, Ui.fitText(line, 18f, 1396f), 460f, 650f + i * 32f, 18f, p.textFaint)
+        }
+        if (envConfirm != 0) drawEnvConfirm(c)
+    }
+
+    private fun drawEnvConfirm(c: Canvas) {
+        val p = Skin.pal
+        val action = envConfirm
+        val is360 = action == 1 || action == 3
+        val label = if (is360) "360 车机卫士" else "官方 OTA 升级"
+        val enable = action >= 3
+        c.drawColor(p.scrim)
+        val panel = Ui.rect(600f, 330f, 1320f, 730f)
+        Ui.card(c, panel, 30f, strong = true)
+        Ui.text(c, if (enable) "恢复「$label」？" else "禁用「$label」？", panel.left + 44f, panel.top + 62f, 28f, p.text, bold = true)
+        val lines = if (enable) {
+            listOf("恢复后该系统应用将重新启用并可能恢复其原有行为，", "可在本页再次禁用。")
+        } else if (is360) {
+            listOf("禁用后该应用将停止运行并从系统停用。", "可避免其每次开机重置第三方应用权限；可随时在本页恢复。")
+        } else {
+            listOf("禁用后该应用将停止运行并从系统停用。", "官方 OTA 升级停用后不再自动升级；可随时在本页恢复。")
+        }
+        lines.forEachIndexed { i, text ->
+            Ui.text(c, text, panel.left + 44f, panel.top + 126f + i * 32f, 19f, if (i == 0 && !enable) p.warn else p.textDim)
+        }
+        val cancel = Ui.rect(panel.left + 44f, panel.bottom - 92f, panel.left + 332f, panel.bottom - 32f)
+        val ok = Ui.rect(panel.right - 332f, panel.bottom - 92f, panel.right - 44f, panel.bottom - 32f)
+        Ui.fillRound(c, cancel, 18f, p.surfaceSoft)
+        Ui.strokeRound(c, cancel, 18f, Ui.withAlpha(p.text, 0x18), 1f)
+        Ui.text(c, "取消", cancel.centerX(), cancel.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.fillRound(c, ok, 18f, if (enable) p.accentSoft else Ui.withAlpha(p.warn, if (p.dark) 0x2E else 0x22))
+        Ui.strokeRound(c, ok, 18f, if (enable) Ui.withAlpha(p.accentLight, 0x55) else Ui.withAlpha(p.warn, 0x66), 1f)
+        Ui.text(c, "确定", ok.centerX(), ok.centerY(), 21f, if (enable) p.accentLight else p.warn, bold = true, align = Ui.Align.CENTER)
+        hit(Ui.rect(0f, 0f, 1920f, 1080f)) { envConfirm = 0; invalidate() }
+        hit(cancel) { envConfirm = 0; invalidate() }
+        hit(ok) { executeEnvConfirm(action); invalidate() }
+    }
+
+    private fun executeEnvConfirm(action: Int) {
+        envConfirm = 0
+        val enable = action >= 3
+        val is360 = action == 1 || action == 3
+        val pkg = if (is360) "com.qihoo360.vehiclesafe" else "com.ecarx.eas.otaservice"
+        val label = if (is360) "360 车机卫士" else "官方 OTA 升级"
+        val ok = AppManager.setEnabled(context, pkg, enable)
+        Logx.i(LogTags.SYS, "系统环境优化", "pkg" to pkg, "enabled" to enable, "ok" to ok)
+        toast(if (ok) "「$label」已${if (enable) "恢复" else "禁用"}" else "操作失败：未安装或缺少 system 权限")
+    }
+
     // ---------------------------------------------------------------- 360 环影
 
     private fun drawCamera360(c: Canvas) {
         val p = Skin.pal
         section(c, "360 环影增强", 166f)
-        group(c, 186f, 624f)
-        switchRow(c, 218f, "启用 360 环影增强", prefs.camera360Enabled) {
+        group(c, 186f, 726f)
+        switchRow(c, 216f, "启用 360 环影增强", prefs.camera360Enabled) {
             prefs.camera360Enabled = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 250f)
-        chipRow(c, 282f, "视角延迟", listOf("100ms", "300ms", "800ms"), Prefs.CAMERA360_DELAYS.indexOf(prefs.camera360DelayMs)) { idx ->
+        line(c, 244f)
+        chipRow(c, 272f, "视角延迟", listOf("100ms", "300ms", "800ms"), Prefs.CAMERA360_DELAYS.indexOf(prefs.camera360DelayMs)) { idx ->
             prefs.camera360DelayMs = Prefs.CAMERA360_DELAYS[idx]
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 314f)
-        viewCycleRow(c, 344f, "按键视角", prefs.camera360KeyView) { prefs.camera360KeyView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 388f, "倒车视角", prefs.camera360ReverseView) { prefs.camera360ReverseView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 432f, "R→D 视角", prefs.camera360RdView) { prefs.camera360RdView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 476f, "D 挡视角", prefs.camera360DView) { prefs.camera360DView = it; Camera360Link.refresh(); invalidate() }
-        line(c, 506f)
-        switchRow(c, 534f, "N/P 挡关闭环影", prefs.camera360NpClose) {
+        line(c, 302f)
+        viewCycleRow(c, 332f, "按键视角", prefs.camera360KeyView) { prefs.camera360KeyView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 374f, "倒车视角", prefs.camera360ReverseView) { prefs.camera360ReverseView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 416f, "R→D 视角", prefs.camera360RdView) { prefs.camera360RdView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 458f, "D 挡视角", prefs.camera360DView) { prefs.camera360DView = it; Camera360Link.refresh(); invalidate() }
+        line(c, 486f)
+        switchRow(c, 514f, "N/P 挡关闭环影", prefs.camera360NpClose) {
             prefs.camera360NpClose = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 566f)
-        switchRow(c, 594f, "雷达图形触发", prefs.camera360RadarOpen) {
+        line(c, 544f)
+        switchRow(c, 572f, "雷达图形触发", prefs.camera360RadarOpen) {
             prefs.camera360RadarOpen = it
             Camera360Link.refresh()
             invalidate()
         }
-        section(c, "调试", 648f)
-        group(c, 668f, 850f)
-        chipRow(c, 702f, "模拟挡位", listOf("P", "R", "N", "D"), listOf("P", "R", "N", "D").indexOf(prefs.camera360SimGear)) { idx ->
+        line(c, 602f)
+        switchRow(c, 630f, "雷达消失自动关闭", prefs.camera360RadarAutoClose) {
+            prefs.camera360RadarAutoClose = it
+            Camera360Link.refresh()
+            invalidate()
+        }
+        line(c, 660f)
+        chipRow(c, 688f, "关闭延时", Prefs.CAMERA360_RADAR_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_RADAR_CLOSE_SECS.indexOf(prefs.camera360RadarCloseSec)) { idx ->
+            prefs.camera360RadarCloseSec = Prefs.CAMERA360_RADAR_CLOSE_SECS[idx]
+            Camera360Link.refresh()
+            invalidate()
+        }
+
+        section(c, "车速事件（参考车速事件 1.5）", 760f)
+        group(c, 778f, 1078f)
+        switchRow(c, 808f, "车速触发（减速至阈值开 360）", prefs.camera360SpeedTrigger) {
+            prefs.camera360SpeedTrigger = it
+            Camera360Link.refresh()
+            invalidate()
+        }
+        line(c, 838f)
+        chipRow(c, 866f, "触发速度", Prefs.CAMERA360_SPEED_OPTIONS.map { "$it km/h" }, Prefs.CAMERA360_SPEED_OPTIONS.indexOf(prefs.camera360SpeedKmh)) { idx ->
+            prefs.camera360SpeedKmh = Prefs.CAMERA360_SPEED_OPTIONS[idx]
+            Camera360Link.refresh()
+            invalidate()
+        }
+        line(c, 896f)
+        switchRow(c, 924f, "转向灯触发 360", prefs.camera360TurnLampTrigger) {
+            prefs.camera360TurnLampTrigger = it
+            Camera360Link.refresh()
+            invalidate()
+        }
+        line(c, 954f)
+        chipRow(c, 982f, "超速提醒", Prefs.CAMERA360_OVER_SPEED_OPTIONS.map { if (it == 0) "关闭" else "$it km/h" }, Prefs.CAMERA360_OVER_SPEED_OPTIONS.indexOf(prefs.camera360OverSpeedKmh)) { idx ->
+            prefs.camera360OverSpeedKmh = Prefs.CAMERA360_OVER_SPEED_OPTIONS[idx]
+            Camera360Link.refresh()
+            invalidate()
+        }
+        line(c, 1012f)
+        chipRow(c, 1040f, "重复提醒间隔", Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN.map { "${it} 分钟" }, Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN.indexOf(prefs.camera360OverSpeedRepeatMin)) { idx ->
+            prefs.camera360OverSpeedRepeatMin = Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN[idx]
+            invalidate()
+        }
+
+        section(c, "调试（模拟输入）", 1112f)
+        group(c, 1130f, 1428f)
+        chipRow(c, 1160f, "模拟挡位", listOf("P", "R", "N", "D"), listOf("P", "R", "N", "D").indexOf(prefs.camera360SimGear)) { idx ->
             val gear = listOf("P", "R", "N", "D")[idx]
             prefs.camera360SimGear = gear
             Camera360Link.simulateGear(gear)
             invalidate()
         }
-        line(c, 736f)
-        switchRow(c, 766f, "模拟雷达触发", prefs.camera360SimRadar) {
+        line(c, 1190f)
+        chipRow(c, 1218f, "模拟转向灯", Prefs.CAMERA360_TURN_LAMP_LABELS.asList(), Prefs.CAMERA360_TURN_LAMP_VALUES.indexOf(prefs.camera360SimTurnLamp)) { idx ->
+            prefs.camera360SimTurnLamp = Prefs.CAMERA360_TURN_LAMP_VALUES[idx]
+            Camera360Link.simulateTurnLamp(prefs.camera360SimTurnLamp)
+            invalidate()
+        }
+        line(c, 1248f)
+        chipRow(c, 1276f, "模拟车速", Prefs.CAMERA360_SIM_SPEED_OPTIONS.map { if (it < 0) "关" else "$it km/h" }, Prefs.CAMERA360_SIM_SPEED_OPTIONS.indexOf(prefs.camera360SimSpeedKmh)) { idx ->
+            prefs.camera360SimSpeedKmh = Prefs.CAMERA360_SIM_SPEED_OPTIONS[idx]
+            Camera360Link.simulateSpeed(prefs.camera360SimSpeedKmh)
+            invalidate()
+        }
+        line(c, 1306f)
+        switchRow(c, 1334f, "模拟雷达触发", prefs.camera360SimRadar) {
             prefs.camera360SimRadar = it
             Camera360Link.simulateRadar(it)
             invalidate()
         }
-        line(c, 796f)
-        valueRow(c, 822f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
-        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；未检测到原车车控时 Dock 仅提示，不显示模拟页。", 460f, 884f, 18f, p.textFaint)
+        line(c, 1364f)
+        valueRow(c, 1390f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
+        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；实车车速/转向灯信号待真机验证，可用上方模拟输入测试。", 460f, 1462f, 18f, p.textFaint)
+        Ui.text(c, "超速提醒以 Toast 提示；重复间隔内不重复提醒，速度回落后重新计数。", 460f, 1492f, 18f, p.textFaint)
     }
 
     private fun viewCycleRow(c: Canvas, y: Float, label: String, value: Int, onChange: (Int) -> Unit) {
@@ -2374,40 +2639,90 @@ class SettingsCenter(
 
     private fun drawRestart(c: Canvas) {
         val p = Skin.pal
-        section(c, "重启车机", 166f)
-        group(c, 186f, if (restartArmed) 448f else 404f)
-        Ui.text(c, "将关闭所有应用并重新启动系统，约需 40 秒。行驶中请勿操作。", 460f, 222f, 19f, p.textDim)
-        Ui.text(c, "需要 REBOOT 权限（system 包）或 root；无权限时会如实提示失败。", 460f, 256f, 18f, p.textFaint)
+        section(c, "重启 / 关机", 166f)
+        val expanded = powerArmed != 0 || powerSteps.isNotEmpty()
+        group(c, 186f, if (expanded) 448f else 404f)
+        Ui.text(c, "将关闭所有应用并重新启动或关闭系统，约需 40 秒。行驶中请勿操作。", 460f, 222f, 19f, p.textDim)
+        Ui.text(c, "按顺序自动尝试 PowerManager（非空 reason）→ svc power → reboot → su；结果见下方记录。", 460f, 256f, 18f, p.textFaint)
         line(c, 282f)
         valueRow(
             c,
             310f,
-            "重启能力",
-            if (SystemOps.isAvailable(context, SystemOps.Capability.REBOOT)) "可用" else "不可用（需 system 包）",
+            "重启 / 关机能力",
+            if (SystemOps.isAvailable(context, SystemOps.Capability.REBOOT)) "可用（REBOOT 已授权）" else "不可用（需 system 包）",
         )
-        if (!restartArmed) {
-            button(c, 460f, 342f, "立即重启", 220f) {
-                restartArmed = true
-                invalidate()
-            }
+        if (powerBusy) {
+            Ui.text(c, "正在下发指令，请稍候…", 460f, 366f, 20f, p.warn)
         } else {
-            button(c, 460f, 342f, "确认重启车机", 260f) { reboot() }
-            button(c, 736f, 342f, "取消", 140f) {
-                restartArmed = false
-                invalidate()
+            when (powerArmed) {
+                1 -> {
+                    button(c, 460f, 342f, "确认重启车机", 260f) { startPowerAction(shutdown = false) }
+                    button(c, 736f, 342f, "取消", 140f) {
+                        powerArmed = 0
+                        invalidate()
+                    }
+                    Ui.text(c, "再点一次「确认重启车机」才会真正重启。", 460f, 414f, 19f, p.warn)
+                }
+                2 -> {
+                    button(c, 460f, 342f, "确认关闭车机", 260f) { startPowerAction(shutdown = true) }
+                    button(c, 736f, 342f, "取消", 140f) {
+                        powerArmed = 0
+                        invalidate()
+                    }
+                    Ui.text(c, "再点一次「确认关闭车机」才会真正关机。", 460f, 414f, 19f, p.warn)
+                }
+                else -> {
+                    button(c, 460f, 342f, "立即重启", 220f) {
+                        powerArmed = 1
+                        powerSteps.clear()
+                        invalidate()
+                    }
+                    button(c, 700f, 342f, "立即关机", 220f) {
+                        powerArmed = 2
+                        powerSteps.clear()
+                        invalidate()
+                    }
+                }
             }
-            Ui.text(c, "再点一次「确认重启车机」才会真正重启。", 460f, 414f, 19f, p.warn)
+        }
+        if (powerSteps.isNotEmpty()) {
+            section(c, "尝试记录", 490f)
+            val show = powerSteps.takeLast(7)
+            val top = 506f
+            group(c, top, top + show.size * 32f + 18f)
+            show.forEachIndexed { i, step ->
+                Ui.text(c, Ui.fitText(step, 19f, 1360f), 480f, top + 26f + i * 32f, 19f, p.textDim)
+            }
         }
     }
 
-    private fun reboot() {
-        restartArmed = false
+    private fun startPowerAction(shutdown: Boolean) {
+        powerArmed = 0
+        powerBusy = true
+        powerSteps.clear()
+        powerSteps.add(if (shutdown) "开始关机…" else "开始重启…")
         invalidate()
-        toast("正在下发重启指令…")
+        toast(if (shutdown) "正在下发关机指令…" else "正在下发重启指令…")
+        val app = context.applicationContext
         Thread({
-            val ok = runCatching { SystemOps.reboot(context.applicationContext) }.getOrDefault(false)
-            post { toast(if (ok) "重启指令已下发" else "重启失败：没有 REBOOT 权限且 su 不可用") }
-        }, "e03-reboot").apply { isDaemon = true }.start()
+            val onStep: (String) -> Unit = { step ->
+                post {
+                    if (powerSteps.size < 24) powerSteps.add(step)
+                    invalidate()
+                }
+            }
+            val ok = runCatching {
+                if (shutdown) SystemOps.shutdown(app, onStep) else SystemOps.reboot(app, onStep)
+            }.getOrDefault(false)
+            post {
+                powerBusy = false
+                if (!ok) {
+                    powerSteps.add("未生效：设备未重启，请查看诊断日志")
+                    toast(if (shutdown) "关机失败：所有方式均未生效" else "重启失败：所有方式均未生效")
+                }
+                invalidate()
+            }
+        }, "e03-power").apply { isDaemon = true }.start()
     }
 
     // ---------------------------------------------------------------- 诊断日志
@@ -2668,7 +2983,12 @@ class SettingsCenter(
     }
 
     private fun hit(rect: RectF, action: () -> Unit) {
-        hits.add(Hit(rect, action))
+        val r = if (hitOffsetY == 0f) rect else RectF(rect).apply { offset(0f, hitOffsetY) }
+        if (scrollHitFilter) {
+            val visible = r.bottom >= 150f && r.top <= rightPanel.bottom
+            if (!visible) return
+        }
+        hits.add(Hit(r, action))
     }
 
     private fun switchRow(c: Canvas, y: Float, label: String, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -2810,6 +3130,10 @@ class SettingsCenter(
             navScroll = navScroller.currY.toFloat().coerceIn(0f, navMaxScroll)
             invalidate()
         }
+        if (rightScroller.computeScrollOffset()) {
+            rightScroll = rightScroller.currY.toFloat().coerceIn(0f, rightMaxScroll)
+            invalidate()
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -2826,6 +3150,16 @@ class SettingsCenter(
                     navLastY = event.y
                     navLastT = event.eventTime
                     navVelocity = 0f
+                    return true
+                }
+                if (!pickerOpen && !taskEditorOpen && rightMaxScroll > 0f && rightPanel.contains(event.x, event.y) && event.y > 150f) {
+                    rightScroller.abortAnimation()
+                    rightTouchActive = true
+                    rightDragging = false
+                    rightDownY = event.y
+                    rightLastY = event.y
+                    rightLastT = event.eventTime
+                    rightVelocity = 0f
                     return true
                 }
                 if (!pickerOpen && !taskEditorOpen) {
@@ -2859,6 +3193,23 @@ class SettingsCenter(
                     }
                     return true
                 }
+                if (rightTouchActive) {
+                    val dy = event.y - rightLastY
+                    val dt = (event.eventTime - rightLastT).coerceAtLeast(1L)
+                    if (!rightDragging && abs(event.y - rightDownY) > 10f) {
+                        rightDragging = true
+                        rightScroller.abortAnimation()
+                    }
+                    if (rightDragging) {
+                        rightScroll = (rightScroll - dy).coerceIn(0f, rightMaxScroll)
+                        val inst = -dy * 1000f / dt
+                        rightVelocity = (rightVelocity * 0.4f + inst * 0.6f).coerceIn(-4000f, 4000f)
+                        rightLastY = event.y
+                        rightLastT = event.eventTime
+                        invalidate()
+                    }
+                    return true
+                }
                 activeSlider?.let { applySlider(it, event.x) }
                 return true
             }
@@ -2876,6 +3227,19 @@ class SettingsCenter(
                         return true
                     }
                 }
+                if (rightTouchActive) {
+                    rightTouchActive = false
+                    if (rightDragging) {
+                        rightDragging = false
+                        if (abs(rightVelocity) > 300f) {
+                            rightScroller.fling(0, rightScroll.roundToInt(), 0, rightVelocity.roundToInt(), 0, 0, 0, rightMaxScroll.roundToInt())
+                            postOnAnimation(rightFlingRunnable)
+                        } else {
+                            invalidate()
+                        }
+                        return true
+                    }
+                }
                 if (activeSlider != null) {
                     activeSlider = null
                     return true
@@ -2886,6 +3250,8 @@ class SettingsCenter(
             MotionEvent.ACTION_CANCEL -> {
                 navTouchActive = false
                 navDragging = false
+                rightTouchActive = false
+                rightDragging = false
                 activeSlider = null
                 return true
             }
@@ -2927,7 +3293,10 @@ class SettingsCenter(
                     selectedKey = key
                     pickerOpen = false
                     taskEditorOpen = false
-                    restartArmed = false
+                    powerArmed = 0
+                    envConfirm = 0
+                    rightScroll = 0f
+                    rightScroller.abortAnimation()
                     caps = null
                     adbState = null
                     adbSupport = null
