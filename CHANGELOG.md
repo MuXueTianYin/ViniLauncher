@@ -2,6 +2,49 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.13.0] - 2026-12-16
+
+落实 5 条需求：高德分屏任务隔离 + 10 秒后台预热；桌面卡片 4 套固定布局；用户壁纸替换压缩打包；精简重构文档；补全诊断日志。
+
+### 新增
+
+- **分屏任务隔离 + 后台预热（`MapEmbed` / `LauncherView` / `core/SplitLaunchPolicy`）**：
+  - 删除 `MapEmbed` 全部自动任务迁移逻辑（`migrateIfNeeded`/`moveTaskToDisplay`/`migrateRunnable`/`PipApi.migrate`）；新增纯 Kotlin `SplitLaunchPolicy.decide(...)`：`REUSE_OWN`（虚拟屏已有任务复用）、`START_NEW`（无任务或支持多实例应用：`NEW_TASK|RESET_TASK_IF_NEEDED|MULTIPLE_TASK` 在虚拟屏开独立实例）、`OCCUPIED`（其它屏已有 singleTask 任务：不迁移不重拉，回调占位「正在主屏运行」）、`RECLAIM_AND_START`（仅用户显式「重试」`restart=true`：`removeTask` 回收其它屏任务并确认后在虚拟屏新开）、`ABORT_PREWARM`（预热命中其它屏任务静默释放）。
+  - 桌面抽屉 / 快捷应用卡 / 最近任务点击当前分屏应用且 `MapEmbed.isEmbeddedRunning(pkg)` 为真 → `openInEmbeddedSplitIfRunning` 关闭浮层并切到分屏页，不在主屏重复拉起。
+  - 固定 10 秒后台预热：`LauncherView.PREWARM_DELAY_MS=10000`（无设置项），首次 `onResume` 排程；`runPrewarm()` 仅在 `hostForeground && page==PAGE_SCENE` 触发，非前台时延后到下次回桌面重新排程；离屏 `ImageReader` Surface 建虚拟屏并启动分屏应用，`ImageReader` 监听消费帧并只在 `launched` 后统计首帧；`prewarm` 失败静默（`quietPrewarmFail`：不改 `failed`/不回调宿主/仅日志）；切分屏页时 `ensureDisplay` 把 TextureView Surface 重绑到既有虚拟屏并 `resize` 触发重绘，不重启应用；预热点亮后 `attachMs=24ms`、冷启首帧 92ms。
+  - `MapEmbed.isEmbeddedRunning/debugState/diagnosticSummary`；`occupiedElsewhere`、`reclaimOtherTasks`、`removeTaskById`、`isSingleTaskApp`（按 `ActivityInfo.launchMode` 判定，缓存）。
+- **桌面卡片 4 套固定布局（`CardLayout` / `ScenePage` / `SettingsCenter`）**：
+  - `CardLayout` 重写为 `Preset` 枚举：`CLASSIC`（默认经典五卡，宽度保持 374/392/364/328/302 + 4×16=1824）、`MUSIC_LARGE`（音乐卡宽 1824，大卡版式：104 封面/30 号标题/进度条/大按钮）、`CLIMATE_LARGE`（座舱舒适卡宽 1824，三键半径 32/大图标标签档位条）、`HIDDEN`（不绘制卡片行，仅壁纸+时钟歌词+天气+Dock）；持久化键 `scene_card_layout_v2` 存方案 id，旧值/非法值回退 `classic`；`PrefsStore.load()/save(Preset)`。
+  - `SettingsCenter.drawCards` 重写：4 张带迷你场景与排布示意的缩略图方案卡（选中强调色描边+勾选徽标+名称/描述）；保留卡片透明度/圆角/颜色滑杆与胶囊、恢复默认、快捷应用配置按钮（仅经典五卡显示，其它布局提示切回）；`drawPresetPreview` 绘制预览。
+  - `ScenePage` 大卡响应式：音乐卡宽度 >700 切换大卡版式并同步来源/播放/心形命中区；车控卡宽度 >600 三列增大并同步触摸分列（pad 40）。
+- **9 张用户壁纸压缩打包与 Bitmap 渲染（`Wallpapers` / `WallpaperRenderer`）**：
+  - 资源 `res/drawable-nodpi/preset_wallpaper_0..8.jpg`（源图用户 1,2,5,6,7,8,9,11,12 号，居中裁切 1920×1080 RGB，JPEG q83 optimize+progressive，合计 1,977,714 B）。
+  - `Wallpapers` 精简为 `WallpaperSpec(index,name,desc,resName)` 元数据，9 张命名：绯刃余晖/暮蓝海线/碧海红帽/雪夜列车/窗畔果香/夕照单车/雾原星尘/白墙笑颜/流星之夜。
+  - `WallpaperRenderer` 重写：`draw(canvas,spec,w,h,night,resources)` 按目标尺寸计算 2 的幂 `inSampleSize` 解码、居中裁切铺满、`(resName,w x h)` LRU 缓存（10 条/40MB）、夜间 40% 黑+顶部渐深罩层；`drawCustom` 共用罩层；`clearCache`。
+- **诊断日志补全（`MapEmbed` / `LauncherView` / `MainActivity`）**：
+  - 主屏配置变化（`MainActivity.onConfigurationChanged`：orientation/screenDp/smallestWidthDp/densityDpi/rotation/real/density）；主屏显示变化（`MapEmbed` 默认屏 DisplayListener）；分屏视图配置变化（`MapEmbed.onConfigurationChanged`）；虚拟屏/主屏快照 `vd=id,rot,real,density,orient,cfg` / `main=...`。
+  - 任务快照 `taskSnapshot`（`id,d,s,WxH`）；启动决策日志；预热全链路（排程/延后/跳过/触发/开始/虚拟屏就绪/首帧 `sinceLaunchMs`/就绪 `prewarmFrames+elapsedMs`/切入前台 Surface/静默失败）；页面切换与浮层开合；焦点回收 `trigger/method/taskId/rootId/display/targetDisplay`；触摸失败 WARN 全字段；宿主/可见性/Texture/虚拟屏生命周期/旋转异常日志。
+- **文档与测试**：
+  - 精简重构根 `README.md` 与 `docs/{README,配置,接口文档,调研案例,验收对照}.md`，统一索引与阅读路径；新增 `docs/evidence/v0.13.0/`（10 张截图 + `00-verify-v0130.txt`）。
+  - JVM 单测新增 4 条（CardLayout 4 方案/编码回退、Wallpapers 9 资源、SplitLaunchPolicy 任务隔离分支），共 10 类 56 条。
+
+### 变更
+
+- `version.properties`：`0.12.0`（12）→ `0.13.0`（13）。
+- `LauncherView`：`cardPreset` 取代 `cardLayout: List<Slot>`；`onResume` 记录桌面回前台并 `schedulePrewarm()`；`onLauncherStopped/onDetachedFromWindow/showPage/showOverlay/closeOverlay` 补日志；`openQuickApp/openDrawer/openRecents` 接入任务隔离重定向；`openSettings.onCardLayoutChanged` 读取 `Preset`。
+- `ScenePage`：`setCardLayout(Preset)`；`layoutRects` 用 `CardLayout.widths(preset)`；音乐/车控大卡响应式绘制与触摸坐标同步。
+- `SettingsCenter.drawWallpaper` 移除未用局部变量；预设缩略图调用 `WallpaperRenderer.draw(..., resources)`。
+- `MapEmbed`：`ensureDisplay` 支持预热 Surface 重绑与 `resize` 重绘；`onSurfaceTextureUpdated` 首帧日志增加 `attachMs/vd/mainDisplay/tasks`；`launch` 决策重写；`releaseDisplay` 释放 `ImageReader/Surface` 与 `prewarmMode`。
+- `MainActivity.onConfigurationChanged` 增加主屏配置日志。
+
+### 修复
+
+- **打开高德后回桌面卡死/触摸无响应**：高德 `MainMapActivity` 为 `singleTask`，v0.12 回桌面时自动 `moveTaskToDisplay` 把主屏任务搬回虚拟屏导致跨屏配置重建/焦点错乱；v0.13 绝不自动迁移：主屏占用时占位提示，显式重试回收后新开；抽屉/快捷卡/最近任务点击内嵌任务直接切分屏页。
+- **预热首帧误判**：虚拟屏刚建好时的空白帧不再计入预热首帧，只在 `launched` 后统计。
+- **预热在前台抖动时丢失**：桌面不在前台时预热改为延后重排（不标记完成），回到桌面 10 秒后仍可预热。
+- **预设壁纸体积与夜间可读性**：新图 q83 压缩后仅 +1.89 MiB；夜间统一暗部罩层保证浅色字可读。
+- **诊断信息不足**：补齐主屏旋转/config、任务快照、焦点、页面切换、预热、触摸失败等明细字段。
+
 ## [0.12.0] - 2026-12-16
 
 落实 3 条使用需求：排查并修复分屏/画中画「停在最后一帧无反应」「启动时偶发卡死/整个桌面无响应」并优化启动性能；壁纸「预设风景」由文字胶囊改为图片缩略图（参考嘟嘟壁纸库，无文字标签）；系统设置左侧菜单按 iOS/macOS 设置侧栏加大字号与行距并支持滚动。

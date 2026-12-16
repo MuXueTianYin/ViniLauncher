@@ -38,6 +38,6 @@ class BackgroundView(context: Context) : View(context) {
             }
         }
         val spec = Wallpapers.SPECS.getOrElse(Wallpapers.normalize(prefs.wallpaper)) { Wallpapers.SPECS[0] }
-        WallpaperRenderer.draw(canvas, spec, w, h, night)
+        WallpaperRenderer.draw(canvas, spec, w, h, night, resources)
     }
 }

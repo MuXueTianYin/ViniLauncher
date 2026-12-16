@@ -1,0 +1,134 @@
+e03-launcher v0.13.0 验收记录 2026-12-16
+
+== JVM 单元测试 ==
+suites=10 tests=56 failures=0 errors=0
+测试类：DeskStateTest(17) / PlatformRulesTest(11) / Camera360PolicyTest(4) / RecentTasksTest(3) /
+        LyricsTest(2) / SystemPolicyTest(2) / MediaSourcesTest(1) / ScheduledTasksTest(2) /
+        WallpaperAndSplitTest(9) / ThemeColorsTest(5)
+v0.13.0 新增 4 条：CardLayout 4 套固定方案与宽度、编码/解码与旧键回退、Wallpapers 9 张命名资源、
+SplitLaunchPolicy（singleTask 自动路径只占位、显式重试才回收、预热命中其它屏静默放弃、多实例新开）。
+
+== 三变体构建产物 ==
+app\build\outputs\apk\debug\app-debug.apk       bytes=6336135 sha256=b36da488a636d4c0237ca9c02fbce9346214304d923b0031cf4d9097f4b8cb0b
+app\build\outputs\apk\release\app-release.apk   bytes=5061128 sha256=2535b066f94c3bf699876e3f445ba87ee3657f5a3df054703470b2dd544cb0a1
+app\build\outputs\apk\system\app-system.apk     bytes=5061544 sha256=d570019fb690710ac69e32a4ce2b482af2fd34c59c16a18923eb9187a5d8c5b5
+
+== 包元数据 ==
+debug:   com.e03.launcher versionCode=13 versionName=0.13.0        minSdk=28 targetSdk=29 compileSdk=29
+release: com.e03.launcher versionCode=13 versionName=0.13.0        minSdk=28 targetSdk=29 compileSdk=29
+system:  com.e03.launcher versionCode=13 versionName=0.13.0-system minSdk=28 targetSdk=29 compileSdk=29
+MuMu emulator-5562: userId=1000 sharedUser=android.uid.system/1000 versionCode=13 versionName=0.13.0-system
+本应用 crash buffer 记录数：0
+
+== 需求1：高德分屏任务隔离 + 桌面就绪 10 秒后台预热 ==
+根因复核（v0.12 日志 + 真机轨迹）：
+  - 高德 MainMapActivity launchMode=2（singleTask）。主屏启动会把唯一的任务拉到 display 0；
+    回桌面时 v0.12 的 MapEmbed.launch() 走 others 分支 moveTaskToDisplay 把主屏任务自动搬回虚拟屏
+    → 跨屏配置重建/焦点错乱、停帧、触摸无响应。
+  - v0.13.0 删除全部自动任务迁移（Migrate/moveTaskToDisplay/PipApi.migrate 均移除）：
+    * 其它屏已有 singleTask 应用任务：不自动迁移、不重新拉起，显示占位「『高德地图』正在主屏运行」，
+      可点「重试」（先回收其它屏任务再在虚拟屏新开独立任务）；
+    * 支持多实例的应用：FLAG_ACTIVITY_NEW_TASK | MULTIPLE_TASK 在虚拟屏开独立实例；
+    * 桌面抽屉 / 快捷卡 / 最近任务点击正在虚拟屏运行的分屏应用：直接切到分屏页展示内嵌实例，
+      不在主屏重复拉起（任务隔离）；
+    * 开机预热失败静默回退，不改 failed / 不回调宿主；预热命中其它屏任务直接 ABORT_PREWARM；
+    * 桌面不在前台时预热延后，回前台后重新排程 10 秒。
+  - 固定 10 秒预热（LauncherView.PREWARM_DELAY_MS=10000，无设置项）：桌面就绪后 10 秒，
+    在 page==PAGE_SCENE && hostForeground 时用离屏 ImageReader Surface 建虚拟屏并启动分屏应用；
+    切到分屏页时把 TextureView Surface 重绑到已存在的虚拟屏（不重启应用）。
+
+关键实测日志（最终 system 包，MuMu Android 12 emulator-5562，清空日志后）：
+-- 预热排程/触发（桌面就绪 10 秒） --
+15:54:55.741 I E03/NavUI : 分屏预热已排程（桌面就绪后 10 秒） delayMs=10000
+15:55:05.744 I E03/NavUI : 分屏预热触发（桌面就绪后 10 秒） pkg=com.autonavi.amapauto view=1342x804 scale=0.8333333 ...
+15:55:05.757 I E03/NavUI : 分屏预热开始 pkg=com.autonavi.amapauto view=1342x804 size=1118x670 density=200 singleTask=true tasks=none mainDisplay=rot=1,real=1600x900,density=240,orient=2,cfg=1066x576
+15:55:05.761 I E03/NavUI : 分屏预热虚拟屏就绪 pkg=com.autonavi.amapauto display=5 size=1118x670 density=200 view=1342x804 createMs=4 offscreen=true vd=id=5,rot=0,real=1118x670,density=200,orient=2,cfg=1066x576 ...
+15:55:05.947 I E03/NavUI : 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=5 action=START_NEW singleTask=true otherTasks=0 reclaim=false prewarm=true tasks=none ...
+15:55:05.967 I E03/NavUI : 分屏嵌入已启动 pkg=com.autonavi.amapauto display=5 multipleTask=true mode=prewarm tasksBefore=none ...
+15:55:06.037 I E03/NavUI : 分屏预热已出首帧 pkg=com.autonavi.amapauto display=5 sinceLaunchMs=92 size=1118x670
+15:55:10.971 I E03/NavUI : 分屏预热就绪 pkg=com.autonavi.amapauto display=5 prewarmFrames=44 elapsedMs=5227 tasks=id=387,d=5,s=-1,894x536 vd=id=5,rot=0,real=1118x670,density=200,orient=2,cfg=1066x576
+-- 切到分屏页：预热切入前台 Surface（复用已启动任务，不重启高德） --
+15:55:21.287 I E03/App  : 页面切换 from=0 to=1 hostForeground=true overlay=false embed=... display=5 launched=true ... prewarm=true prewarmFrames=114 ...
+15:55:21.311 I E03/NavUI : 分屏预热切入前台 Surface display=5 pkg=com.autonavi.amapauto view=1342x804 size=1118x670 prewarmFrames=114 ...
+15:55:21.329 I E03/NavUI : 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=5 elapsedMs=15584 attachMs=24 view=1342x804 vd=id=5,rot=0,real=1118x670 ... tasks=id=387,d=5,s=-1,894x536
+（高德空任务冷启首帧 sinceLaunchMs=92ms；分屏页 Surface 重绑到首帧 attachMs=24ms，画面横屏无 90°；VD rotation 异常 1 在启动前被冻结回 0）
+-- 任务隔离：抽屉点击高德（内嵌任务存活）→ 直接切分屏页，任务仍在虚拟屏 --
+15:55:44.867 I E03/NavUI : 任务隔离：应用已在分屏虚拟屏运行，切到分屏页 pkg=com.autonavi.amapauto ... display=5 launched=true ...
+15:55:44.867 I E03/App  : 页面切换 from=0 to=1 hostForeground=true overlay=false embed=... display=5 launched=true ...
+dumpsys activity activities: Display #0 无 amapauto；Display #5 Task #387 visible=true
+-- 外部主屏启动高德（am start --display 0）→ 回桌面/分屏页：绝不自动迁移 --
+15:55:48.387 I E03/NavUI : 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=6 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=387,d=0,s=-1,1066x576 ...
+15:55:48.388 W E03/NavUI : 分屏嵌入任务在其它屏，保持任务隔离不自动迁移 pkg=com.autonavi.amapauto display=6 trigger=launch others=id=387,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x900,density=240,orient=2,cfg=1066x576
+dumpsys activity activities: Task #387 仍在 display=0（未被搬回），分屏页显示占位（截图 09）
+-- 用户显式点「重试」：回收主屏任务后在虚拟屏新开（不是跨屏搬运） --
+15:56:10.164 I E03/NavUI : 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=7 action=RECLAIM_AND_START singleTask=true otherTasks=1 reclaim=true prewarm=false tasks=id=387,d=0,s=-1,1066x576 ...
+15:56:10.166 I E03/NavUI : 分屏嵌入重试回收其它屏任务 pkg=com.autonavi.amapauto taskId=387 display=0 ok=true
+15:56:10.189 I E03/NavUI : 分屏嵌入已启动 pkg=com.autonavi.amapauto display=7 multipleTask=true mode=normal tasksBefore=id=387,d=0,s=-1,1066x576 ...
+15:56:10.265 I E03/NavUI : 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=7 elapsedMs=276 attachMs=276 view=1342x804 tasks=id=390,d=7,s=-1,894x536
+dumpsys: Task #390 在 display=7 visible=true（截图 10）
+-- 预热命中主屏任务：静默放弃（更早一次实测 15:53:02） --
+15:53:02.437 I E03/NavUI : 分屏嵌入启动决策 ... action=ABORT_PREWARM singleTask=true otherTasks=1 reclaim=false prewarm=true tasks=id=383,d=0 ...
+15:53:02.439 W E03/NavUI : 分屏预热失败（静默回退，不影响正常打开） pkg=com.autonavi.amapauto reason=任务隔离：应用已在其它屏运行 display=4 ...
+（随后主屏任务 id=383 保持原样，未被移动；failed 未置位）
+
+== 需求3：4 套固定卡片布局 + 带缩略图方案选择器 + 持久化 ==
+方案：CLASSIC 经典五卡（默认，宽度 374/392/364/328/302 + 4×16 = 1824）；
+      MUSIC_LARGE 音乐大卡（音乐卡宽 1824，封面 104、30 号标题、进度条、大按钮）；
+      CLIMATE_LARGE 车控大卡（座舱舒适卡宽 1824，三键半径 32、大图标/标签/档位条）；
+      HIDDEN 隐藏卡片（不绘制卡片行，仅壁纸+时钟歌词+天气，Dock 保留）。
+设置页「桌面卡片」：4 张带迷你场景预览的缩略图方案卡（时钟/歌词 + 对应卡片排布示意），
+选中强调色描边 + 勾选徽标；下方保留卡片透明度/圆角/颜色滑杆与胶囊；非经典布局隐藏快捷应用配置按钮并提示。
+持久化键：scene_card_layout_v2 = classic|music_large|climate_large|hidden（旧键内容自动回退 classic）；
+          card_opacity=100 / card_radius=24 / card_color=0 等旧卡风格键继续保留。
+实测：
+  - 依次点击音乐大卡/车控大卡/隐藏卡片，XML 分别写入 music_large / climate_large / hidden，桌面与截图 05/06/07 对应渲染正常；
+  - 点「恢复默认布局与风格」后 XML 回到 scene_card_layout_v2=classic、card_opacity=100、card_radius=24、card_color=0，
+    桌面恢复经典五卡（截图 01），快捷应用卡可继续配置；
+  - 最终状态 classic 与壁纸 index=0 在 force-stop 重启后保持。
+
+== 需求4：9 张用户壁纸压缩打包 + Bitmap 缓存渲染 ==
+来源文件（D:\迅雷下载\车机软件\壁纸，选 1,2,5,6,7,8,9,11,12）：
+  0 wallhaven-5y3711_1920x1080.jpeg  -> res/drawable-nodpi/preset_wallpaper_0.jpg  170,771 B  「绯刃余晖」
+  1 wallhaven-5ym138.jpg             -> preset_wallpaper_1.jpg  127,043 B  「暮蓝海线」
+  2 wallhaven-gwdg7e.jpg             -> preset_wallpaper_2.jpg  492,255 B  「碧海红帽」
+  3 wallhaven-k8d851.jpg             -> preset_wallpaper_3.jpg  186,304 B  「雪夜列车」
+  4 wallhaven-k8dzpd_1920x1080.png   -> preset_wallpaper_4.jpg  189,440 B  「窗畔果香」
+  5 wallhaven-lyd89q.jpg             -> preset_wallpaper_5.jpg  285,960 B  「夕照单车」
+  6 wallhaven-po7rdj.jpg             -> preset_wallpaper_6.jpg  119,666 B  「雾原星尘」
+  7 wallhaven-qrozrq.jpg             -> preset_wallpaper_7.jpg  250,183 B  「白墙笑颜」
+  8 wallhaven-yq9rwx.png             -> preset_wallpaper_8.jpg  156,092 B  「流星之夜」
+处理：Pillow ImageOps.fit 居中裁切 1920×1080 RGB，JPEG quality=83（范围内 82~85）optimize progressive，subsampling=2；
+      9 张合计 1,977,714 B（约 1.89 MiB）。release APK 由 v0.12.0 的 3,078,908 B 增至 5,061,128 B（+1,982,220 B ≈ +1.89 MiB）。
+渲染：WallpaperRenderer.draw(canvas, spec, w, h, night, resources) 从 drawable-nodpi 按目标尺寸计算 inSampleSize 解码
+      （缩略图 8× 采样 ~240×135，全屏 1×），居中裁切铺满；LinkedHashMap LRU 上限 10 条 / 40MB；
+      夜间叠 40% 黑 + 顶部渐深罩层；drawCustom 共用同一罩层；clearCache 可释放。
+实测：壁纸设置页 9 张新缩略图正确显示（截图 02）；点击第 1 张「绯刃余晖」后当前生效更新为「绯刃余晖 · 废墟之上的金发剑士」，
+XML design_wallpaper_index=0，桌面背景切换为该图（截图 03/01）；force-stop 重启后 index 仍为 0。
+
+== 需求5：诊断日志补全 ==
+新增明细（全部走 Logx，INFO/WARN 落盘，默认轮转上限不变）：
+  - 主屏/配置：MainActivity.onConfigurationChanged →「主屏配置变化 orientation/screenDp/smallestWidthDp/densityDpi/rotation/real/density」；
+    MapEmbed DisplayListener →「主屏显示变化 mainDisplay/vd/embed」；MapEmbed.onConfigurationChanged →「分屏视图配置变化」；
+    示例（实测）：12-16 15:39:36.740 I E03/Sys : 主屏配置变化 orientation=2 screenDp=1066x576 smallestWidthDp=600 densityDpi=240 rotation=1 real=1600x900 density=240
+  - 任务快照：runningAppTasks 统一输出 `id=..,d=..,s=..,WxH`（最多 6 条），用于启动决策/看门狗/体检/出帧/后台/吸附等日志。
+  - 启动决策：分屏嵌入启动决策 action=REUSE_OWN/START_NEW/OCCUPIED/RECLAIM_AND_START/ABORT_PREWARM + singleTask/otherTasks/reclaim/prewarm/tasks/mainDisplay。
+  - 预热：排程/延后/跳过/触发/开始/虚拟屏就绪/首帧 sinceLaunchMs/就绪 prewarmFrames+elapsedMs/切入前台 Surface/静默失败。
+  - 页面切换/浮层：showPage「页面切换 from/to/hostForeground/overlay/embed」；showOverlay/closeOverlay「打开浮层/关闭浮层 view」。
+  - 焦点：restoreLauncherFocus(trigger=attach/launch/launchReuse/firstFrame/visibility/touch) 记录成功 method/taskId/rootId/display/targetDisplay 或失败原因；
+    示例（实测）：15:56:43.858 I E03/NavUI : 焦点回收成功 trigger=touch method=setFocusedTask taskId=389 rootId=389 display=7 targetDisplay=0
+  - 触摸失败：forwarder 无 forwardEvent / forwardEvent 失败 / 无注入通道 / setDisplayId 失败 / injectInputEvent 失败均 WARN 记录
+    display/action/x/y/scaledX/scaledY/view/vd/reason。
+  - 宿主生命周期：桌面回到前台/退到后台、分屏宿主回到前台/退到后台、Texture 可用/销毁、可见性变化、虚拟屏就绪/释放、旋转异常、显示锁定完成。
+最终实测日志文件：e03-20261216-0.txt 19,530 B（重启后新会话），包含上述预热/隔离/回收/焦点/主屏配置等全部事件；本应用 crash buffer 0 条。
+
+== 证据截图清单（docs/evidence/v0.13.0/）==
+01-home-classic-newwall.png       经典五卡 + 新壁纸「绯刃余晖」桌面
+02-wallpaper-presets.png          壁纸设置页：9 张新预设缩略图
+03-wallpaper-picked.png           选第 1 张后「绯刃余晖 · 废墟之上的金发剑士」
+04-cards-layout-presets.png       设置·桌面卡片：4 套方案缩略图选择器 + 保留的透明度/圆角/颜色
+05-card-music-large.png           音乐大卡布局
+06-card-climate-large.png         车控大卡布局
+07-card-hidden.png                隐藏卡片布局（仅壁纸+时钟歌词+底部 Dock）
+08-split-prewarm-nav.png          10s 预热后台后切分屏页（attachMs=24，高德横屏正常）
+09-split-occupied-placeholder.png 任务在主屏时占位（不自动迁移）
+10-split-retry-reclaimed.png      显式重试回收主屏任务后分屏恢复（276ms 出画面）

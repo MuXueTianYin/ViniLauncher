@@ -45,3 +45,34 @@ object SplitScreen {
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg
     }
 }
+
+/**
+ * 分屏任务隔离决策（纯逻辑，可 JVM 单测）。
+ *
+ * 背景：高德车机版 MainMapActivity 是 singleTask，Android 跨屏启动会直接搬走已有任务
+ * （v0.12 在返回桌面时自动 moveTaskToDisplay 把主屏任务搬回虚拟屏 → 跨屏配置重建/焦点错乱冻结）。
+ * v0.13.0 的硬约束：
+ * - 虚拟屏已有承载任务 → 复用；
+ * - 其它屏有任务 + 应用支持多实例 → 用 MULTIPLE_TASK 在虚拟屏开独立实例；
+ * - 其它屏有任务 + singleTask/singleInstance → 绝不自动迁移：前台显示占位提示；
+ *   只有用户显式点「重试」才先回收其它屏任务再在虚拟屏新开；
+ * - 开机后台预热命中其它屏任务 → 静默放弃，不影响后续手动打开。
+ */
+object SplitLaunchPolicy {
+    enum class Action { REUSE_OWN, START_NEW, OCCUPIED, RECLAIM_AND_START, ABORT_PREWARM }
+
+    fun decide(
+        hasOwnTask: Boolean,
+        otherTaskCount: Int,
+        singleTaskApp: Boolean,
+        explicitReclaim: Boolean,
+        offscreenPrewarm: Boolean,
+    ): Action = when {
+        hasOwnTask -> Action.REUSE_OWN
+        otherTaskCount == 0 -> Action.START_NEW
+        !singleTaskApp -> Action.START_NEW
+        explicitReclaim -> if (offscreenPrewarm) Action.ABORT_PREWARM else Action.RECLAIM_AND_START
+        offscreenPrewarm -> Action.ABORT_PREWARM
+        else -> Action.OCCUPIED
+    }
+}

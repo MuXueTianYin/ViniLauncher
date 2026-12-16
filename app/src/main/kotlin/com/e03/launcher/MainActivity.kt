@@ -2,11 +2,14 @@ package com.e03.launcher
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -135,6 +138,22 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val display = runCatching {
+            (getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(Display.DEFAULT_DISPLAY)
+        }.getOrNull()
+        val real = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        runCatching { display?.getRealMetrics(real) }
+        Logx.i(
+            LogTags.SYS, "主屏配置变化",
+            "orientation" to newConfig.orientation,
+            "screenDp" to "${newConfig.screenWidthDp}x${newConfig.screenHeightDp}",
+            "smallestWidthDp" to newConfig.smallestScreenWidthDp,
+            "densityDpi" to newConfig.densityDpi,
+            "rotation" to (display?.rotation ?: -1),
+            "real" to "${real.widthPixels}x${real.heightPixels}",
+            "density" to real.densityDpi,
+        )
         // 屏幕尺寸 / 密度变化（如 wm density）后立即重新采集平台信息
         hideSystemUi()
         launcher?.onResume()

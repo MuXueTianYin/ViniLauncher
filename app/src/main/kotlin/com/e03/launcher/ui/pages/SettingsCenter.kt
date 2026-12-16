@@ -50,6 +50,7 @@ import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.log.Diagnostics
 import com.e03.launcher.core.log.LogLevel
+import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.LogTools
 import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.media.InstrumentBridge
@@ -1063,7 +1064,6 @@ class SettingsCenter(
     // ---------------------------------------------------------------- 壁纸
 
     private fun drawWallpaper(c: Canvas) {
-        val p = Skin.pal
         val hasDayCustom = CustomWallpaper.hasDay(context)
         val hasNightCustom = CustomWallpaper.hasNight(context)
         val hasCustom = hasDayCustom || hasNightCustom
@@ -1457,59 +1457,66 @@ class SettingsCenter(
         c.drawRect(rightPanel.left, rightPanel.top, rightPanel.right, rightPanel.bottom, android.graphics.Paint().apply { color = Skin.pal.scrim })
     }
 
-    // ---------------------------------------------------------------- 桌面卡片（参考 cardesk）
+    // ---------------------------------------------------------------- 桌面卡片（4 套固定布局 + 卡片风格）
 
     private fun drawCards(c: Canvas) {
         val p = Skin.pal
-        section(c, "卡片风格", 166f)
-        group(c, 186f, 398f)
-        sliderRow(c, 218f, "卡片透明度", prefs.cardOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
+        val current = cardStore.load()
+        section(c, "卡片布局方案", 162f)
+        val presets = CardLayout.Preset.values()
+        val gap = 16f
+        val totalW = 1856f - 460f
+        val cardW = (totalW - gap * (presets.size - 1)) / presets.size
+        val top = 184f
+        val cardH = 186f
+        presets.forEachIndexed { i, preset ->
+            val left = 460f + i * (cardW + gap)
+            val card = Ui.rect(left, top, left + cardW, top + cardH)
+            val selected = preset == current
+            Ui.fillRound(c, card, 18f, if (selected) p.accentSoft else Ui.withAlpha(p.text, if (p.dark) 0x14 else 0x0A))
+            Ui.strokeRound(c, card, 18f, if (selected) p.accent else p.stroke, if (selected) 2.4f else 1.1f)
+            val preview = Ui.rect(card.left + 10f, card.top + 10f, card.right - 10f, card.top + 120f)
+            c.save()
+            val clip = Path().apply { addRoundRect(preview, 12f, 12f, Path.Direction.CW) }
+            c.clipPath(clip)
+            drawPresetPreview(c, preview, preset)
+            c.restore()
+            Ui.strokeRound(c, preview, 12f, Ui.withAlpha(p.text, if (p.dark) 0x24 else 0x18), 1f)
+            if (selected) {
+                val bx = preview.right - 15f
+                val by = preview.top + 15f
+                Ui.circle(c, bx, by, 12f, p.accent)
+                Icons.draw(c, Icons.Kind.CHECK, bx, by, 13f, p.accentInk)
+            }
+            Ui.text(c, preset.label, card.left + 12f, card.top + 142f, 19f, if (selected) p.accentLight else p.text, bold = true)
+            Ui.text(c, Ui.fitText(preset.desc, 14f, card.width() - 24f), card.left + 12f, card.top + 166f, 14f, p.textDim)
+            hit(card) {
+                cardStore.save(preset)
+                onCardLayoutChanged()
+                Logx.i(LogTags.SETTING, "切换桌面卡片布局", "preset" to preset.id, "label" to preset.label)
+                invalidate()
+            }
+        }
+
+        section(c, "卡片风格", 404f)
+        group(c, 424f, 636f)
+        sliderRow(c, 458f, "卡片透明度", prefs.cardOpacity, CardStyle.MIN_OPACITY, CardStyle.MAX_OPACITY, "%") { v ->
             prefs.cardOpacity = v
             onCardStyleChanged()
         }
-        sliderRow(c, 264f, "卡片圆角", prefs.cardRadius, CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS, "px") { v ->
+        sliderRow(c, 508f, "卡片圆角", prefs.cardRadius, CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS, "px") { v ->
             prefs.cardRadius = v
             onCardStyleChanged()
         }
         val colorIdx = cardColors.indexOfFirst { it.second == prefs.cardColor }.takeIf { it >= 0 } ?: 0
-        chipRow(c, 322f, "卡片颜色", cardColors.map { it.first }, colorIdx) { idx ->
+        chipRow(c, 562f, "卡片颜色", cardColors.map { it.first }, colorIdx) { idx ->
             prefs.cardColor = cardColors[idx].second
             onCardStyleChanged()
             invalidate()
         }
-        uiText13(c, "自选颜色会按日/夜主题自动派生卡片内嵌层级；透明度对卡片与内嵌块同时生效。", 372f)
+        uiText13(c, "自选颜色会按日/夜主题自动派生卡片内嵌层级；透明度对卡片与内嵌块同时生效。", 610f)
 
-        section(c, "桌面卡片（首页底部卡片行）", 418f)
-        group(c, 438f, 836f)
-        val layout = CardLayout.normalize(cardStore.load() ?: CardLayout.DEFAULT)
-        val sizeLabels = CardLayout.Size.values().map { it.label }
-        layout.forEachIndexed { i, slot ->
-            val y = 472f + i * 54f
-            Ui.text(c, "${CardLayout.title(slot.id)}卡", 460f, y, 22f, p.text, bold = true)
-            val widths = sizeLabels.map { Ui.textWidth(it, 18f, bold = true) + 26f }
-            val gap = 10f
-            val total = widths.sum() + gap * (widths.size - 1)
-            optionChips(c, 1780f - total - 140f, y, sizeLabels, slot.size.ordinal, 18f, hits) { idx ->
-                val next = CardLayout.withSize(layout, slot.id, CardLayout.Size.values()[idx])
-                cardStore.save(next)
-                onCardLayoutChanged()
-                invalidate()
-            }
-            Ui.text(c, "显示", 1746f, y + 1f, 18f, p.textDim, align = Ui.Align.RIGHT)
-            iosSwitch(c, y + 1f, slot.visible)
-            hit(Ui.rect(1730f, y - 22f, 1862f, y + 26f)) {
-                val next = CardLayout.withVisible(layout, slot.id, !slot.visible)
-                if (next == layout) {
-                    toast("至少保留一张可见卡片")
-                } else {
-                    cardStore.save(next)
-                    onCardLayoutChanged()
-                }
-                invalidate()
-            }
-        }
-        val resetRect = Ui.rect(460f, 748f, 760f, 796f)
-        val quickRect = Ui.rect(776f, 748f, 1056f, 796f)
+        val resetRect = Ui.rect(460f, 680f, 760f, 728f)
         Ui.fillRound(c, resetRect, 14f, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x14))
         Ui.text(c, "恢复默认布局与风格", resetRect.centerX(), resetRect.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
         hit(resetRect) {
@@ -1519,13 +1526,75 @@ class SettingsCenter(
             prefs.cardColor = 0
             onCardStyleChanged()
             onCardLayoutChanged()
-            toast("已恢复默认卡片布局与风格")
+            Logx.i(LogTags.SETTING, "恢复默认卡片布局与风格")
+            toast("已恢复默认布局与风格")
             invalidate()
         }
-        Ui.fillRound(c, quickRect, 14f, p.accentSoft)
-        Ui.text(c, "配置快捷应用卡…", quickRect.centerX(), quickRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-        hit(quickRect) { onOpenQuickEdit() }
-        uiText13(c, "尺寸档位：自适应 / 小 / 中 / 大；隐藏最后一张会被拒绝。", 870f)
+        if (current == CardLayout.Preset.CLASSIC) {
+            val quickRect = Ui.rect(776f, 680f, 1056f, 728f)
+            Ui.fillRound(c, quickRect, 14f, p.accentSoft)
+            Ui.text(c, "配置快捷应用卡…", quickRect.centerX(), quickRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            hit(quickRect) { onOpenQuickEdit() }
+        } else {
+            Ui.text(c, "快捷应用卡仅在「经典五卡」布局显示，切回后可配置。", 776f, 704f, 18f, p.textDim)
+        }
+        uiText13(c, "4 套布局与卡片风格全部持久化；隐藏卡片仅保留壁纸、时钟歌词与底部 Dock。", 764f)
+    }
+
+    /** 卡片布局方案预览：迷你壁纸 + 时钟歌词 + 对应的底部卡片排布示意。 */
+    private fun drawPresetPreview(c: Canvas, r: RectF, preset: CardLayout.Preset) {
+        val p = Skin.pal
+        val top = if (p.dark) 0xFF2B3A50.toInt() else 0xFFCFE0F0.toInt()
+        val bottom = if (p.dark) 0xFF11161F.toInt() else 0xFFF3F7FB.toInt()
+        Ui.fillGradientRound(c, r, 12f, top, bottom)
+        Ui.text(c, "12:30", r.centerX(), r.top + 30f, 22f, Ui.withAlpha(p.text, 0xCC), bold = true, align = Ui.Align.CENTER)
+        val lineW = r.width() * 0.30f
+        Ui.fillRound(c, Ui.rect(r.centerX() - lineW / 2f, r.top + 50f, r.centerX() + lineW / 2f, r.top + 55f), 2.5f, Ui.withAlpha(p.text, 0x44))
+        Ui.fillRound(c, Ui.rect(r.centerX() - lineW * 0.35f, r.top + 63f, r.centerX() + lineW * 0.35f, r.top + 68f), 2.5f, Ui.withAlpha(p.text, 0x2E))
+
+        val rowTop = r.bottom - 36f
+        val rowBottom = r.bottom - 12f
+        val rowLeft = r.left + 10f
+        val rowRight = r.right - 10f
+        when (preset) {
+            CardLayout.Preset.CLASSIC -> {
+                val cards = CardLayout.widths(preset)
+                val gap = 4f
+                val available = (rowRight - rowLeft) - gap * (cards.size - 1)
+                val totalNat = cards.sumOf { it.second.toDouble() }.toFloat()
+                var x = rowLeft
+                for ((_, width) in cards) {
+                    val cw = available * (width / totalNat)
+                    val rect = Ui.rect(x, rowTop, x + cw, rowBottom)
+                    Ui.fillRound(c, rect, 4f, Ui.withAlpha(p.text, if (p.dark) 0x2E else 0x24))
+                    Ui.strokeRound(c, rect, 4f, Ui.withAlpha(p.text, 0x33), 0.8f)
+                    x += cw + gap
+                }
+            }
+            CardLayout.Preset.MUSIC_LARGE -> {
+                val rect = Ui.rect(rowLeft, rowTop, rowRight, rowBottom)
+                Ui.fillRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x44))
+                Ui.strokeRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x88), 0.8f)
+                Ui.fillRound(c, Ui.rect(rect.left + 4f, rect.top + 4f, rect.left + 18f, rect.bottom - 4f), 3f, p.accent)
+                Ui.fillRound(c, Ui.rect(rect.left + 24f, rect.top + 7f, rect.left + 70f, rect.top + 10f), 1.5f, Ui.withAlpha(p.text, 0x66))
+                Ui.fillRound(c, Ui.rect(rect.left + 24f, rect.top + 13f, rect.left + 52f, rect.top + 16f), 1.5f, Ui.withAlpha(p.text, 0x44))
+                Ui.circle(c, rect.right - 12f, rect.centerY(), 6f, p.accent)
+            }
+            CardLayout.Preset.CLIMATE_LARGE -> {
+                val rect = Ui.rect(rowLeft, rowTop, rowRight, rowBottom)
+                Ui.fillRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x44))
+                Ui.strokeRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x88), 0.8f)
+                for (j in 0..2) {
+                    val cx = rect.left + rect.width() * (j + 0.5f) / 3f
+                    Ui.circle(c, cx, rect.centerY(), 6f, Ui.withAlpha(p.accent, 0xAA))
+                    Ui.circle(c, cx, rect.centerY(), 2.5f, p.accent)
+                }
+            }
+            CardLayout.Preset.HIDDEN -> {
+                val dock = Ui.rect(r.left + r.width() * 0.22f, r.bottom - 13f, r.right - r.width() * 0.22f, r.bottom - 7f)
+                Ui.fillRound(c, dock, 3f, Ui.withAlpha(p.text, 0x33))
+            }
+        }
     }
 
     private fun uiText13(c: Canvas, text: String, y: Float) {
@@ -2251,7 +2320,7 @@ class SettingsCenter(
             val clip = Path().apply { addRoundRect(rect, 14f, 14f, Path.Direction.CW) }
             c.clipPath(clip)
             c.translate(rect.left, rect.top)
-            WallpaperRenderer.draw(c, Wallpapers.SPECS[i], cardW, cardH, night)
+            WallpaperRenderer.draw(c, Wallpapers.SPECS[i], cardW, cardH, night, resources)
             c.restore()
             if (selected) {
                 val ring = Ui.rect(rect.left + 1.5f, rect.top + 1.5f, rect.right - 1.5f, rect.bottom - 1.5f)

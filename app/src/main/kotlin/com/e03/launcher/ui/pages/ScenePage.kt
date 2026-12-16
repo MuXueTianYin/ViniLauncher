@@ -26,7 +26,7 @@ import kotlin.math.abs
 
 /**
  * 第一页（对照参考图一 LynkDesk 主场景）：中央日期 / 大时钟 / 三行逐字高亮歌词，右上天气；
- * 底部五卡（快捷应用、音乐、快捷车控、胎压、续航）按 [CardLayout] 动态排布（显隐 / 尺寸档位）。
+ * 底部卡片行按 [CardLayout.Preset] 4 套固定方案排布（经典五卡 / 音乐大卡 / 车控大卡 / 隐藏卡片）。
  */
 class ScenePage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
@@ -56,11 +56,11 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             invalidate()
         }
 
-    private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
+    private var cardPreset: CardLayout.Preset = CardLayout.DEFAULT
 
     private val rowLeft = 48f
     private val rowRight = 1872f
-    private val rowGap = 16f
+    private val rowGap = CardLayout.ROW_GAP
     private val cardTop = 804f
     private val cardBottom = 948f
 
@@ -79,27 +79,13 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     /** 快捷应用卡矩形（设计坐标），供 LauncherView 在编辑/拖拽时屏蔽翻页手势。 */
     fun quickCardRect(): RectF? = layoutRects()[CardLayout.QUICK]
 
-    fun setCardLayout(layout: List<CardLayout.Slot>) {
-        cardLayout = CardLayout.normalize(layout)
+    fun setCardLayout(preset: CardLayout.Preset) {
+        cardPreset = preset
         invalidate()
     }
 
-    private fun naturalWidth(id: String): Float = when (id) {
-        CardLayout.QUICK -> 374f
-        CardLayout.MUSIC -> 392f
-        CardLayout.CLIMATE -> 364f
-        CardLayout.TIRE -> 328f
-        CardLayout.RANGE -> 302f
-        else -> 300f
-    }
-
     private fun layoutRects(): Map<String, RectF> {
-        val row = CardLayout.widths(
-            layout = cardLayout,
-            rowWidth = rowRight - rowLeft,
-            gap = rowGap,
-            naturalWidth = { naturalWidth(it) },
-        )
+        val row = CardLayout.widths(cardPreset)
         val map = LinkedHashMap<String, RectF>()
         var x = rowLeft
         for ((id, w) in row) {
@@ -248,12 +234,21 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     // ---------------------------------------------------------------- 卡片：音乐
 
-    private fun musicSourceText(r: RectF): String =
-        Ui.fitText(state.media.source, 16f, (r.width() - 124f).coerceAtLeast(50f))
+    private fun musicWide(r: RectF): Boolean = r.width() > 700f
+
+    private fun musicSourceText(r: RectF): String = Ui.fitText(
+        state.media.source,
+        16f,
+        if (musicWide(r)) 360f else (r.width() - 124f).coerceAtLeast(50f),
+    )
+
+    private fun musicSourceX(r: RectF): Float = r.left + if (musicWide(r)) 154f else 20f
+
+    private fun musicSourceY(r: RectF): Float = r.top + if (musicWide(r)) 34f else 25f
 
     private fun musicSourceRect(r: RectF): RectF {
-        val srcX = r.left + 20f
-        val srcY = r.top + 25f
+        val srcX = musicSourceX(r)
+        val srcY = musicSourceY(r)
         return Ui.rect(srcX - 8f, srcY - 16f, srcX + 24f + Ui.textWidth(musicSourceText(r), 16f, bold = true) + 28f, srcY + 16f)
     }
 
@@ -261,11 +256,12 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val p = Skin.pal
         val m = state.media
         val t = m.track
+        val wide = musicWide(r)
         Ui.card(c, r)
 
         // 顶部来源胶囊（可点击切源）
-        val srcX = r.left + 20f
-        val srcY = r.top + 25f
+        val srcX = musicSourceX(r)
+        val srcY = musicSourceY(r)
         val sourceText = musicSourceText(r)
         val srcW = Ui.textWidth(sourceText, 16f, bold = true)
         val sourcePill = Ui.rect(srcX - 8f, srcY - 15f, srcX + 24f + srcW + 26f, srcY + 15f)
@@ -277,25 +273,47 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         Ui.text(c, sourceText, srcX + 24f, srcY, 16f, p.text, bold = true)
         chevron(c, srcX + 24f + srcW + 11f, srcY, p.textDim)
 
-        val cover = Ui.rect(r.left + 20f, r.top + 46f, r.left + 104f, r.top + 130f)
+        val cover = if (wide) {
+            Ui.rect(r.left + 24f, r.top + 20f, r.left + 128f, r.top + 124f)
+        } else {
+            Ui.rect(r.left + 20f, r.top + 46f, r.left + 104f, r.top + 130f)
+        }
         drawAlbumArt(c, cover, t.title)
 
-        val heartCx = r.right - 118f
-        val playCx = r.right - 58f
-        val cy = r.top + 84f
-        val textX = cover.right + 14f
-        val maxW = (heartCx - 30f - textX).coerceAtLeast(40f)
+        val heartCx = r.right - if (wide) 160f else 118f
+        val playCx = r.right - if (wide) 76f else 58f
+        val cy = r.top + if (wide) 72f else 84f
+        val heartR = if (wide) 24f else 18f
+        val playR = if (wide) 32f else 24f
+        val textX = cover.right + if (wide) 26f else 14f
+        val maxW = (heartCx - if (wide) 36f else 30f - textX).coerceAtLeast(40f)
         val title = if (m.hasTrack) t.title else "暂无播放"
         val subtitle = if (m.hasTrack) t.artist else "点击打开"
-        Ui.text(c, Ui.fitText(title, 23f, maxW, bold = true), textX, r.top + 66f, 23f, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
-        Ui.text(c, Ui.fitText(subtitle, 17f, maxW), textX, r.top + 96f, 17f, p.textDim)
+        val titleSize = if (wide) 30f else 23f
+        val subSize = if (wide) 18f else 17f
+        val titleY = r.top + if (wide) 84f else 66f
+        val subY = r.top + if (wide) 112f else 96f
+        Ui.text(c, Ui.fitText(title, titleSize, maxW, bold = true), textX, titleY, titleSize, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
+        Ui.text(c, Ui.fitText(subtitle, subSize, maxW), textX, subY, subSize, p.textDim)
+        if (wide) {
+            // 大卡补一条播放进度（仅展示，不拦截触摸）
+            val barLeft = textX
+            val barRight = (r.right - 240f).coerceAtLeast(barLeft + 120f)
+            val bar = Ui.rect(barLeft, r.top + 128f, barRight, r.top + 132f)
+            Ui.fillRound(c, bar, 2f, Ui.withAlpha(p.text, 0x24))
+            val dur = t.durationMs
+            val ratio = if (m.hasTrack && dur > 0L) (m.positionMs.toFloat() / dur).coerceIn(0f, 1f) else 0f
+            if (ratio > 0f) {
+                Ui.fillRound(c, Ui.rect(barLeft, bar.top, barLeft + (barRight - barLeft) * ratio, bar.bottom), 2f, p.accent)
+            }
+        }
 
-        Ui.circle(c, heartCx, cy, 18f, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x12))
-        Ui.ring(c, heartCx, cy, 18f, p.stroke, 1f)
-        Icons.draw(c, Icons.Kind.HEART, heartCx, cy, 22f, if (favorite) p.danger else p.text, filled = favorite)
-        Ui.circle(c, playCx, cy, 24f, p.accent)
-        Ui.ring(c, playCx, cy, 24f, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
-        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 2f), cy, 20f, p.accentInk)
+        Ui.circle(c, heartCx, cy, heartR, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x12))
+        Ui.ring(c, heartCx, cy, heartR, p.stroke, 1f)
+        Icons.draw(c, Icons.Kind.HEART, heartCx, cy, if (wide) 28f else 22f, if (favorite) p.danger else p.text, filled = favorite)
+        Ui.circle(c, playCx, cy, playR, p.accent)
+        Ui.ring(c, playCx, cy, playR, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
+        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 2f), cy, if (wide) 26f else 20f, p.accentInk)
     }
 
     private fun chevron(c: Canvas, cx: Float, cy: Float, color: Int) {
@@ -333,48 +351,66 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     // ---------------------------------------------------------------- 卡片：快捷车控
 
+    private fun climateWide(r: RectF): Boolean = r.width() > 600f
+
     private fun drawClimateCard(c: Canvas, r: RectF) {
         val p = Skin.pal
         val cl = state.climate
+        val wide = climateWide(r)
         Ui.card(c, r)
-        Ui.text(c, "座舱舒适", r.left + 18f, r.top + 25f, 15f, p.textDim, bold = true)
-        val pad = 16f
+        Ui.text(c, "座舱舒适", r.left + 18f, r.top + 25f, if (wide) 17f else 15f, p.textDim, bold = true)
+        val pad = if (wide) 40f else 16f
         val colW = (r.width() - pad * 2f) / 3f
         val cx0 = r.left + pad + colW * 0.5f
         val centers = floatArrayOf(cx0, cx0 + colW, cx0 + colW * 2f)
-        val cy = r.top + 68f
+        val cy = r.top + if (wide) 64f else 68f
+        val radius = if (wide) 32f else 24f
+        val iconSize = if (wide) 30f else 24f
+        val labelSize = if (wide) 18f else 15f
+        val labelY = r.top + if (wide) 108f else 106f
+        val dashY = r.top + if (wide) 130f else 124f
 
         val heat = if (cl.power) cl.driverHeat else 0
-        controlDisc(c, centers[0], cy, Icons.Kind.SEAT_HEAT, heat > 0, p.warn)
-        Ui.text(c, "主驾加热", centers[0], r.top + 106f, 15f, p.text, align = Ui.Align.CENTER)
-        dashes(c, centers[0], r.top + 124f, heat, p.warn)
+        controlDisc(c, centers[0], cy, Icons.Kind.SEAT_HEAT, heat > 0, p.warn, radius, iconSize)
+        Ui.text(c, "主驾加热", centers[0], labelY, labelSize, p.text, align = Ui.Align.CENTER)
+        dashes(c, centers[0], dashY, heat, p.warn, wide)
 
         val vent = if (cl.power) cl.driverVent else 0
-        controlDisc(c, centers[1], cy, Icons.Kind.SEAT_VENT, vent > 0, p.accentLight)
-        Ui.text(c, "主驾通风", centers[1], r.top + 106f, 15f, p.text, align = Ui.Align.CENTER)
-        dashes(c, centers[1], r.top + 124f, vent, p.accentLight)
+        controlDisc(c, centers[1], cy, Icons.Kind.SEAT_VENT, vent > 0, p.accentLight, radius, iconSize)
+        Ui.text(c, "主驾通风", centers[1], labelY, labelSize, p.text, align = Ui.Align.CENTER)
+        dashes(c, centers[1], dashY, vent, p.accentLight, wide)
 
         val maxFan = cl.power && cl.fan >= ClimateState.FAN_MAX
-        controlDisc(c, centers[2], cy, Icons.Kind.SWIRL, maxFan, p.accentLight)
-        Ui.text(c, "最大风量", centers[2], r.top + 106f, 15f, p.text, align = Ui.Align.CENTER)
-        dashes(c, centers[2], r.top + 124f, if (maxFan) 3 else 0, p.accentLight)
+        controlDisc(c, centers[2], cy, Icons.Kind.SWIRL, maxFan, p.accentLight, radius, iconSize)
+        Ui.text(c, "最大风量", centers[2], labelY, labelSize, p.text, align = Ui.Align.CENTER)
+        dashes(c, centers[2], dashY, if (maxFan) 3 else 0, p.accentLight, wide)
     }
 
-    private fun controlDisc(c: Canvas, cx: Float, cy: Float, kind: Icons.Kind, active: Boolean, activeColor: Int) {
+    private fun controlDisc(
+        c: Canvas,
+        cx: Float,
+        cy: Float,
+        kind: Icons.Kind,
+        active: Boolean,
+        activeColor: Int,
+        radius: Float = 24f,
+        iconSize: Float = 24f,
+    ) {
         val p = Skin.pal
-        Ui.circle(c, cx, cy, 24f, if (active) p.accentSoft else Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
-        Ui.ring(c, cx, cy, 24f, if (active) Ui.withAlpha(activeColor, 0xAA) else p.stroke, 1.4f)
-        Icons.draw(c, kind, cx, cy, 24f, if (active) activeColor else p.text)
+        Ui.circle(c, cx, cy, radius, if (active) p.accentSoft else Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
+        Ui.ring(c, cx, cy, radius, if (active) Ui.withAlpha(activeColor, 0xAA) else p.stroke, 1.4f)
+        Icons.draw(c, kind, cx, cy, iconSize, if (active) activeColor else p.text)
     }
 
-    private fun dashes(c: Canvas, cx: Float, y: Float, activeCount: Int, activeColor: Int) {
+    private fun dashes(c: Canvas, cx: Float, y: Float, activeCount: Int, activeColor: Int, wide: Boolean = false) {
         val p = Skin.pal
-        val w = 12f
-        val gap = 5f
+        val w = if (wide) 16f else 12f
+        val gap = if (wide) 6f else 5f
+        val h = if (wide) 4.4f else 3.5f
         val start = cx - (w * 3f + gap * 2f) / 2f
         for (i in 0 until 3) {
             val l = start + i * (w + gap)
-            Ui.fillRound(c, Ui.rect(l, y - 1.75f, l + w, y + 1.75f), 1.75f, if (i < activeCount) activeColor else Ui.withAlpha(p.text, 0x3D))
+            Ui.fillRound(c, Ui.rect(l, y - h / 2f, l + w, y + h / 2f), h / 2f, if (i < activeCount) activeColor else Ui.withAlpha(p.text, 0x3D))
         }
     }
 
@@ -540,13 +576,19 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
                 onPickSource?.invoke()
                 return
             }
-            val pdx = x - (r.right - 58f)
-            val pdy = y - (r.top + 84f)
-            if (pdx * pdx + pdy * pdy <= 34f * 34f) {
+            val wide = musicWide(r)
+            val heartX = r.right - if (wide) 160f else 118f
+            val playX = r.right - if (wide) 76f else 58f
+            val cy = r.top + if (wide) 72f else 84f
+            val playHit = if (wide) 44f else 34f
+            val heartHit = if (wide) 30f else 24f
+            val pdx = x - playX
+            val pdy = y - cy
+            if (pdx * pdx + pdy * pdy <= playHit * playHit) {
                 onPlayPause?.invoke()
                 return
             }
-            if (abs(x - (r.right - 118f)) <= 24f && abs(y - (r.top + 84f)) <= 24f) {
+            if (abs(x - heartX) <= heartHit && abs(y - cy) <= heartHit) {
                 favorite = !favorite
                 invalidate()
                 return
@@ -559,7 +601,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         }
         rects[CardLayout.CLIMATE]?.let { r ->
             if (r.contains(x, y)) {
-                val pad = 16f
+                val pad = if (climateWide(r)) 40f else 16f
                 val colW = (r.width() - pad * 2f) / 3f
                 val col = ((x - r.left - pad) / colW).toInt().coerceIn(0, 2)
                 val cl = state.climate

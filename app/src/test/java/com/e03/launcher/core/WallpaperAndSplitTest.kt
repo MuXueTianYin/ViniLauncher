@@ -59,4 +59,68 @@ class WallpaperAndSplitTest {
         assertTrue(SplitScreen.isAmap("com.autonavi.amapautp.yh"))
         assertFalse(SplitScreen.isAmap("com.android.gallery3d"))
     }
+
+    @Test
+    fun cardLayout_fourFixedPresetsAndWidths() {
+        val presets = CardLayout.Preset.values()
+        assertEquals(4, presets.size)
+        assertEquals(CardLayout.Preset.CLASSIC, CardLayout.DEFAULT)
+        val classic = CardLayout.widths(CardLayout.Preset.CLASSIC)
+        assertEquals(5, classic.size)
+        assertEquals(CardLayout.ROW_WIDTH, classic.sumOf { it.second.toDouble() }.toFloat() + CardLayout.ROW_GAP * 4)
+        assertEquals(listOf(CardLayout.MUSIC to CardLayout.ROW_WIDTH), CardLayout.widths(CardLayout.Preset.MUSIC_LARGE))
+        assertEquals(listOf(CardLayout.CLIMATE to CardLayout.ROW_WIDTH), CardLayout.widths(CardLayout.Preset.CLIMATE_LARGE))
+        assertTrue(CardLayout.widths(CardLayout.Preset.HIDDEN).isEmpty())
+        assertEquals(presets.size, presets.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun cardLayout_encodeDecodeAndLegacyFallback() {
+        for (preset in CardLayout.Preset.values()) {
+            assertEquals(preset, CardLayout.decode(CardLayout.encode(preset)))
+            assertEquals(preset, CardLayout.normalize(CardLayout.encode(preset)))
+        }
+        assertNull(CardLayout.decode("quick:AUTO:1,music:MEDIUM:1"))
+        assertEquals(CardLayout.Preset.CLASSIC, CardLayout.normalize("quick:AUTO:1,music:MEDIUM:1"))
+        assertEquals(CardLayout.Preset.CLASSIC, CardLayout.normalize(""))
+    }
+
+    @Test
+    fun wallpaperCatalog_nineNamedResources() {
+        assertEquals(9, Wallpapers.COUNT)
+        assertEquals(9, Wallpapers.SPECS.size)
+        assertEquals(9, Wallpapers.NAMES.toSet().size)
+        assertTrue(Wallpapers.SPECS.all { it.name.isNotBlank() && it.desc.isNotBlank() && it.resName.startsWith("preset_wallpaper_") })
+        assertEquals(Wallpapers.SPECS.map { it.index }, (0..8).toList())
+        assertEquals(0, Wallpapers.next(8))
+        assertEquals(8, Wallpapers.prev(0))
+        assertEquals(3, Wallpapers.spec(-6).index)
+    }
+
+    @Test
+    fun splitLaunchPolicy_neverAutomaticallyMigratesSingleTaskTask() {
+        // singleTask 应用（高德）在其它屏已有任务：自动路径只能占位，不能迁移/拉起
+        assertEquals(
+            SplitLaunchPolicy.Action.OCCUPIED,
+            SplitLaunchPolicy.decide(false, 1, singleTaskApp = true, explicitReclaim = false, offscreenPrewarm = false),
+        )
+        // 用户显式重试：先回收其它屏任务再在虚拟屏新开
+        assertEquals(
+            SplitLaunchPolicy.Action.RECLAIM_AND_START,
+            SplitLaunchPolicy.decide(false, 1, singleTaskApp = true, explicitReclaim = true, offscreenPrewarm = false),
+        )
+        // 后台预热命中其它屏任务：静默放弃
+        assertEquals(
+            SplitLaunchPolicy.Action.ABORT_PREWARM,
+            SplitLaunchPolicy.decide(false, 1, singleTaskApp = true, explicitReclaim = false, offscreenPrewarm = true),
+        )
+        // 支持多实例的应用：始终在虚拟屏开独立任务
+        assertEquals(
+            SplitLaunchPolicy.Action.START_NEW,
+            SplitLaunchPolicy.decide(false, 1, singleTaskApp = false, explicitReclaim = false, offscreenPrewarm = false),
+        )
+        // 虚拟屏已有任务：复用；完全没有任务：新开
+        assertEquals(SplitLaunchPolicy.Action.REUSE_OWN, SplitLaunchPolicy.decide(true, 0, true, false, false))
+        assertEquals(SplitLaunchPolicy.Action.START_NEW, SplitLaunchPolicy.decide(false, 0, true, false, false))
+    }
 }

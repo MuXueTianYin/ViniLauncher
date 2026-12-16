@@ -87,6 +87,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         const val PAGE_COUNT = 2
         private const val SWIPE_INTERCEPT_DESIGN = 24f
         private const val SWIPE_COMMIT_DESIGN = 80f
+        /** 桌面就绪后固定 10 秒后台预热分屏应用（不做设置项）。 */
+        private const val PREWARM_DELAY_MS = 10_000L
     }
 
     val state = DeskState()
@@ -108,7 +110,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var autoTriggersDone = false
     private var taskLaunchScheduled = false
     private val cardStore = CardLayout.PrefsStore(prefs)
-    private var cardLayout: List<CardLayout.Slot> = CardLayout.DEFAULT
+    private var cardPreset: CardLayout.Preset = CardLayout.DEFAULT
     private lateinit var scene: ScenePage
     private lateinit var nav: NavPage
     private lateinit var mapEmbed: MapEmbed
@@ -126,6 +128,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var overlayDockWarned = false
     private var pendingAfterLauncherFront: (() -> Unit)? = null
     private var hostForeground = false
+    private var prewarmScheduled = false
+    private var prewarmDone = false
+    private val prewarmRunnable = Runnable { runPrewarm() }
     private val windowManager by lazy { context.getSystemService(Context.WINDOW_SERVICE) as WindowManager }
 
     private var downX = 0f
@@ -150,7 +155,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     init {
         applyCardStyle()
-        cardLayout = cardStore.load() ?: CardLayout.DEFAULT
+        cardPreset = cardStore.load()
         mediaBridge.start(context)
         WeatherBridge.start(context)
         VehicleBridge.start(context)
@@ -174,13 +179,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
         addView(content, LayoutParams(Design.W, Design.H))
 
         scene = ScenePage(context, state).apply {
-            setCardLayout(cardLayout)
+            setCardLayout(cardPreset)
             onPlayPause = { togglePlay() }
             onClimateChanged = { invalidateClimate() }
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
             onQuickApp = { app ->
-                if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
+                if (!openInEmbeddedSplitIfRunning(app.pkg) && !InstalledApps.launch(context, app)) {
+                    toast("无法打开「${app.label}」")
+                }
             }
             onQuickToggleEdit = {
                 scene.quickEditing = !scene.quickEditing
@@ -326,6 +333,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(prewarmRunnable)
         AmapNavBridge.stop(context)
         super.onDetachedFromWindow()
     }
@@ -335,6 +343,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** Activity.onResume 调用：重新采集平台 / 默认桌面 / 签名等系统事实。 */
     fun onResume() {
         hostForeground = true
+        Logx.i(
+            LogTags.APP,
+            "桌面回到前台",
+            "page" to page,
+            "overlay" to (overlay != null),
+            "embed" to if (::mapEmbed.isInitialized) mapEmbed.diagnosticSummary() else "init",
+        )
         hidePersistentDock()
         if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
         refreshPlatform()
@@ -380,11 +395,61 @@ class LauncherView(context: Context) : FrameLayout(context) {
         pendingAfterLauncherFront = null
         pending?.invoke()
         if (page == PAGE_NAV) mapEmbed.onHostResumed()
+        schedulePrewarm()
+    }
+
+    /** 桌面就绪后固定 10 秒排程一次后台预热；不做设置项。 */
+    private fun schedulePrewarm() {
+        if (prewarmScheduled || prewarmDone) return
+        prewarmScheduled = true
+        Logx.i(LogTags.NAV_UI, "分屏预热已排程（桌面就绪后 10 秒）", "delayMs" to PREWARM_DELAY_MS)
+        handler.postDelayed(prewarmRunnable, PREWARM_DELAY_MS)
+    }
+
+    private fun runPrewarm() {
+        if (!hostForeground) {
+            // 不在前台（如开机后短暂被其他应用盖住）：不标记完成，回到桌面后重新排程 10 秒
+            prewarmScheduled = false
+            Logx.i(LogTags.NAV_UI, "分屏预热延后", "reason" to "hostNotForeground")
+            return
+        }
+        if (page != PAGE_SCENE) {
+            prewarmDone = true
+            Logx.i(LogTags.NAV_UI, "分屏预热跳过", "reason" to "page=$page")
+            return
+        }
+        val pkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
+        if (pkg == null || !mapEmbed.available || mapEmbed.failed) {
+            prewarmDone = true
+            val reason = when {
+                pkg == null -> "无分屏应用"
+                !mapEmbed.available -> "分屏应用不可用"
+                else -> "分屏已失败"
+            }
+            Logx.i(LogTags.NAV_UI, "分屏预热跳过", "reason" to reason, "pkg" to (pkg ?: "none"), "embed" to mapEmbed.diagnosticSummary())
+            return
+        }
+        prewarmDone = true
+        val inner = nav.mapInnerRect()
+        val dm = resources.displayMetrics
+        val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
+        val viewW = inner.width().toInt()
+        val viewH = inner.height().toInt()
+        Logx.i(
+            LogTags.NAV_UI,
+            "分屏预热触发（桌面就绪后 10 秒）",
+            "pkg" to pkg,
+            "view" to "${viewW}x$viewH",
+            "scale" to scale,
+            "embed" to mapEmbed.diagnosticSummary(),
+        )
+        mapEmbed.prewarm(viewW, viewH)
     }
 
     /** Activity.onStop：离开桌面（其他应用前台）时挂出常驻 Dock 悬浮窗。 */
     fun onLauncherStopped() {
         hostForeground = false
+        Logx.i(LogTags.APP, "桌面退到后台", "page" to page, "embed" to mapEmbed.diagnosticSummary())
         mapEmbed.onHostStopped()
         if (prefs.persistentDock) showPersistentDock()
     }
@@ -733,6 +798,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
     fun showPage(target: Int) {
         val next = ((target % PAGE_COUNT) + PAGE_COUNT) % PAGE_COUNT
         if (next == page) return
+        Logx.i(
+            LogTags.APP,
+            "页面切换",
+            "from" to page,
+            "to" to next,
+            "hostForeground" to hostForeground,
+            "overlay" to (overlay != null),
+            "embed" to mapEmbed.diagnosticSummary(),
+        )
         val outgoing = pageView(page)
         val incoming = pageView(next)
         val step = if (next > page) 1 else -1
@@ -765,6 +839,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun showOverlay(view: View) {
         closeOverlay(immediate = true)
         overlay = view
+        Logx.i(LogTags.APP, "打开浮层", "view" to view.javaClass.simpleName, "page" to page)
         addChild(view, 0, 0, Design.W, Design.H)
         view.alpha = 0f
         view.animate().alpha(1f).setDuration(160L).start()
@@ -773,6 +848,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun closeOverlay(immediate: Boolean = false) {
         val view = overlay ?: return
         overlay = null
+        Logx.i(LogTags.APP, "关闭浮层", "view" to view.javaClass.simpleName, "page" to page, "immediate" to immediate)
         view.animate().cancel()
         if (immediate) {
             content.removeView(view)
@@ -916,6 +992,25 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
+    /**
+     * 任务隔离：若点击的应用正是分屏卡内嵌应用且虚拟屏已有存活任务，切到分屏页展示内嵌实例，
+     * 不在主屏重复拉起（高德是 singleTask，主屏拉起会把内嵌任务抢走并触发跨屏迁移冻结）。
+     */
+    private fun openInEmbeddedSplitIfRunning(pkg: String): Boolean {
+        val splitPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg) ?: return false
+        if (pkg != splitPkg) return false
+        if (!mapEmbed.isEmbeddedRunning(pkg)) return false
+        Logx.i(
+            LogTags.NAV_UI,
+            "任务隔离：应用已在分屏虚拟屏运行，切到分屏页",
+            "pkg" to pkg,
+            "embed" to mapEmbed.diagnosticSummary(),
+        )
+        closeOverlay(immediate = true)
+        showPage(PAGE_NAV)
+        return true
+    }
+
     private fun openDrawer() {
         if (overlay != null) return
         val apps = installedApps()
@@ -924,8 +1019,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 context,
                 apps,
                 onOpenApp = { app ->
-                    closeOverlay(immediate = true)
-                    if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
+                    if (!openInEmbeddedSplitIfRunning(app.pkg)) {
+                        closeOverlay(immediate = true)
+                        if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
+                    }
                 },
                 onClose = { closeOverlay() },
             ),
@@ -1007,8 +1104,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 context = context,
                 tasks = recentTasks,
                 onOpenApp = { app ->
-                    closeOverlay(immediate = true)
-                    if (!recentTasks.open(app)) toast("无法打开「${app.label}」")
+                    if (!openInEmbeddedSplitIfRunning(app.pkg)) {
+                        closeOverlay(immediate = true)
+                        if (!recentTasks.open(app)) toast("无法打开「${app.label}」")
+                    }
                 },
                 onClose = { closeOverlay() },
             ),
@@ -1081,8 +1180,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onReprobe = { refreshPlatform() },
             onClose = { closeOverlay() },
             onCardLayoutChanged = {
-                cardLayout = cardStore.load() ?: CardLayout.DEFAULT
-                scene.setCardLayout(cardLayout)
+                cardPreset = cardStore.load()
+                scene.setCardLayout(cardPreset)
                 refreshAll()
             },
             onCardStyleChanged = {
