@@ -1,0 +1,105 @@
+e03-launcher v0.12.0 验收记录 2026-12-16 14:09:02
+
+== JVM 单元测试 ==
+suites=10 tests=52 failures=0 errors=0
+测试类：DeskStateTest(17) / PlatformRulesTest(11) / Camera360PolicyTest(4) / RecentTasksTest(3) / LyricsTest(2) / SystemPolicyTest(2) / MediaSourcesTest(1) / ScheduledTasksTest(2) / WallpaperAndSplitTest(5) / ThemeColorsTest(5)
+
+== 构建产物 ==
+app\build\outputs\apk\debug\app-debug.apk bytes=3735497 sha256=3a3d7731c9308e08a6243ba4fa414ead52fab2ccc7d2c036b2c3a01d05f4a850
+app\build\outputs\apk\release\app-release.apk bytes=3078908 sha256=2d44751a04986943a84c98920fefe4aa639e5491921b6a41da2abaf95224ab8a
+app\build\outputs\apk\system\app-system.apk bytes=3079320 sha256=ba632b0bd6f53f8e7127177bcec0466e262211da2fede203c370e72cd2326946
+
+== 包元数据 ==
+debug: com.e03.launcher versionCode=12 versionName=0.12.0 minSdk=28 targetSdk=29 compileSdk=29 签名=Android Debug
+release: com.e03.launcher versionCode=12 versionName=0.12.0 签名=AOSP testkey SHA-256 c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system: com.e03.launcher versionCode=12 versionName=0.12.0-system 签名=AOSP testkey SHA-256 c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8 sharedUserId=android.uid.system
+
+== MuMu emulator-5562 包信息 ==
+userId=1000
+sharedUser=SharedUserSetting{1952bad android.uid.system/1000}
+versionCode=12 minSdk=28 targetSdk=29
+versionName=0.12.0-system
+emulator-5562 logcat -b crash 本应用记录数: 0
+
+== 问题定位（奇葩 bug 根因）==
+1) 画面停在最后一帧、点按无反应（v0.11 复现并修复）：
+   - 在分屏页直接 am force-stop 承载应用后，RunningTaskInfo 已无该应用任务，但 v0.11 的 MapEmbed 仅在页面可见性变化/浮层收起时调用 ensureAlive，
+     且 framesSeen 一直为 true、没有周期体检 → 永远停在最后一帧；触摸注入因虚拟屏无窗口被 InputDispatcher 丢弃：
+     InputDispatcher: Dropping event because there is no touchable window ... in display 2
+   - 另：帧完成标志 framesSeen 在重新拉起时未清零，6s 看门狗 / 迁移兜底永久失效；失败时也不会回退占位。
+2) 整个桌面/系统无响应、启动高德时偶发（v0.11 代码缺陷 + 修复）：
+   - v0.11 migrateIfNeeded 在第 5 轮（约 4s）仍无任务就 fail()，watchdog 6s 也 fail()；冷启动/系统忙碌时高德尚未创建任务就被
+     releaseDisplay() 释放虚拟屏，把正在启动的任务踢回主屏 → MuMu 窗口/任务状态错乱甚至卡死。
+   - 修复：删除 4s 硬失败；看门狗改为「虚拟屏已有任务或还没看到任务」时每 5s 逐次延长（最多 3 次，约 21s）再失败；
+     连续恢复 3 次仍无画面才回退失败占位给用户重试，避免无限重启与中途释放。
+   - 启动主线程耗时：v0.11 首次反射 Binder 代理方法表把主线程堵约 120ms（setupMs=124）；
+     现改为后台预热反射缓存 + 锁方向/冻结旋转/ dontOverride 放后台线程与 180ms 横屏等待重叠，主线程建屏准备仅 4~7ms。
+3) Android 9/10（真实 E03）兼容缺陷：
+   - API 28 RunningTaskInfo 没有 displayId 字段（v0.11 回退成 0 → 永远认为任务不在虚拟屏、反复拉起）；
+     现改用任务 configuration.screenWidthDp/HeightDp 与虚拟屏/主屏尺寸对比兜底（true/false/null 三态，判不准不乱动）。
+   - API 28 moveTaskToDisplay/moveRootTaskToDisplay 不存在，现走 ActivityManager.getService().moveStackToDisplay(stackId, displayId)
+     （moveStackToDisplay 第一参使用 RunningTaskInfo.stackId）。
+   - API 28 全局单 resumed：v0.11 把焦点抢回主屏会暂停虚拟屏应用 → 冻结；现 restoreLauncherFocus 仅 Android 10+ 执行，
+     Android 9 改为在需要时用 getAllStackInfos + setFocusedStack/setFocusedTask 限定在本虚拟屏栈补一次 onResume 唤醒（不碰主屏任务）。
+4) 输出面丢失：虚拟屏绑的 Surface 与 TextureView 当前 Surface 不一致/失效时，healthTick 自动重绑（不重启应用）。
+
+== 关键实测日志摘录（工具抓取原文）==
+-- 需求1：重启模拟器后冷启分屏（高德未运行，v0.12 后台锁方向 + 缓存优化）--
+12-16 14:04:55.190 I/E03/NavUI( 2154): 高德嵌入虚拟屏就绪 display=2 size=1118x670 density=200 view=1342x804 createMs=5
+12-16 14:04:55.195 D/E03/NavUI( 2154): 分屏嵌入建屏准备完成 setupMs=7
+12-16 14:04:55.313 I/E03/NavUI( 2154): 分屏嵌入锁定虚拟屏方向 display=2 params=2
+12-16 14:04:55.390 W/E03/NavUI( 2154): 分屏嵌入检测到虚拟屏旋转异常 display=2 rotation=1
+12-16 14:04:55.392 I/E03/NavUI( 2154): 分屏嵌入冻结虚拟屏旋转 display=2 rotation=0
+12-16 14:04:55.398 I/E03/NavUI( 2154): 分屏嵌入锁定虚拟屏方向 display=2 params=2
+12-16 14:04:55.403 I/E03/NavUI( 2154): 分屏嵌入冻结虚拟屏旋转 display=2 rotation=0
+12-16 14:04:55.428 I/E03/NavUI( 2154): 分屏嵌入启动时机 waits=0 landscape=true rotation=0 real=1118x670
+12-16 14:04:55.487 I/E03/NavUI( 2154): 分屏嵌入已启动 pkg=com.autonavi.amapauto display=2 multipleTask=false
+12-16 14:04:55.490 I/E03/NavUI( 2154): 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=308
+FocusedDisplayId: 0
+（最终 APK 复测 14:08:04：setupMs=7、elapsedMs=276、FocusedDisplayId=0）
+-- 优化前后对比（同一台 MuMu，冷启分屏）--
+v0.11 优化前（13:58:06）：setupMs=124（主线程阻塞）、elapsedMs=412
+v0.12 优化后（13:59:32）：setupMs=4、elapsedMs=273 → 主线程准备耗时 -97%，端到端 -34%
+-- 需求1：承载应用被杀后的周期自愈（v0.11 会永久冻结，v0.12 自动恢复）--
+12-16 14:05:14.221 I/E03/NavUI( 2154): 分屏嵌入任务不在虚拟屏，重新拉起 pkg=com.autonavi.amapauto display=2 reason=任务已消失 attempt=1
+12-16 14:05:14.239 I/E03/NavUI( 2154): 分屏嵌入已启动 pkg=com.autonavi.amapauto display=2 multipleTask=false
+12-16 14:05:14.274 I/E03/NavUI( 2154): 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=54
+（自愈后拉起同一分屏虚拟屏 display=2，新 task #370 visible=true；截图 07 为重新拉起后的高德启动画面）
+-- 需求1：正常全屏打开高德 → 回桌面进分屏，迁移同一任务（保留状态）--
+12-16 14:05:51.893 I/E03/NavUI( 2154): 分屏嵌入任务不在虚拟屏，重新拉起 pkg=com.autonavi.amapauto display=2 reason=任务不在虚拟屏 attempt=1
+12-16 14:05:51.904 I/E03/NavUI( 2154): 分屏嵌入迁移结果 method=moveRootTaskToDisplay sig=int,int ret=null id=370 display=2
+12-16 14:05:51.904 I/E03/NavUI( 2154): 分屏嵌入复用已打开任务 pkg=com.autonavi.amapauto taskId=370 from=0 display=2
+12-16 14:05:52.257 I/E03/NavUI( 2154): 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=364
+FocusedDisplayId: 0
+-- 需求1：底部 Dock 常驻回归 --
+14:05:45.989 底部 Dock 悬浮窗已显示 type=2038 height=80 scale=0.8333333；dumpsys window: mDisplayId=0（高德全屏前台，截图 09）
+-- 需求2：壁纸预设改为图片缩略图（无文字）--
+新版「预设风景」= 9 张 146×82（16:9）圆角实景缩略图一排（WallpaperRenderer 实际渲染当前日/夜配色并缓存），
+选中项强调色描边环 + 右上角圆形勾选徽标；点击第 4 张（日照金山）后 prefs：design_wallpaper_index=3、design_wallpaper_default_daynight=false（截图 04/05）；
+下方自定义静态/动态视频/GIF 动图/壁纸轮播分组整体顺延 +36 无重叠、面板底部留白 16。
+-- 需求3：系统设置左侧菜单（iOS/macOS 可滚动侧栏）--
+字号 19→22（分组标题 16→17）、行高 28→40、行距 29→44（点击区 40 高）、图标底 24→28、图标 14→16；
+左栏可上下拖动并带惯性滚动（OverScroller），右侧细滚动条，打开设置时自动把当前选中项滚到可见位置；
+实测上滑/下滑滚动、滚动后点击底部「诊断日志」正常切换并高亮（截图 01/02/03）。
+
+== 实测步骤与结果摘要 ==
+1) 画中画/分屏卡稳定性与启动性能（重启模拟器 `adb reboot` 后测试）：
+   a. 冷启直接进分屏（高德未运行）：建屏 createMs=5，主线程 setupMs=4~7，后台锁方向/冻结旋转与 180ms 横屏等待重叠，总出帧 elapsedMs=276~308（v0.11 为 412）；期间 MuMu 旋转异常 rotation=1 被 DisplayListener 捕获并重新冻结回 0，启动前 waits=0 landscape=true rotation=0，画面横屏无 90°。
+   b. 承载应用被强杀/回收：v0.11 停在最后一帧且点按被 InputDispatcher 丢弃；v0.12 1s ticker 驱动 healthTick（2s 节流、连续 2 次缺失）自动重拉并重置帧标志，日志「任务不在虚拟屏，重新拉起 attempt=1」→「已出画面」，新任务正常显示。
+   c. 先正常全屏打开高德再回桌面点分屏：moveRootTaskToDisplay 把已有 task #370 从 display=0 移入虚拟屏 display=2，出画面 elapsedMs=364，FocusedDisplayId=0。
+   d. 看门狗不再 4s/6s 硬失败：虚拟屏有任务/尚未见任务时每 5s 延长（最多 3 次），连续恢复失败 3 次回退占位带重试；输出面丢失自动重绑。
+   e. Android 9/10 兼容：补 API 28 无 displayId 的尺寸兜底判据、moveStackToDisplay(stackId) 迁移、单 resumed 下唤醒虚拟屏栈而不抢主屏焦点。
+2) 壁纸预设缩略图：9 张圆角风景缩略图直接显示当前主题的实际渲染图，无文字标签；选中描边环 + 勾选徽标；点击第 4 张后当前生效变「日照金山 · 阳光打亮山脊」且持久化 index=3；其余分组布局无重叠。
+3) 系统设置侧栏：字号/行高/图标全部加大，滚动条可见，拖动与惯性滚动正常（修复了首次实现 fling 方向反转导致回弹的问题），滚动后点击底部项正常切换；一屏约 20 项，最下方「系统」分组滑动可见。
+4) 回归：底部 Dock 悬浮窗在高德全屏仍常驻主屏（mDisplayId=0）；分屏内高德触摸/搜索可用；52 条单测、三变体构建通过；crash buffer 本应用 0 条。
+
+== 证据截图清单（docs/evidence/v0.12.0/）==
+01-settings-nav-top.png
+02-settings-nav-scrolled.png
+03-settings-nav-tap-bottom.png
+04-wallpaper-thumbnails.png
+05-wallpaper-picked.png
+06-split-reboot-cold.png
+07-split-selfheal-relaunch.png
+08-split-normal-open-move.png
+09-overlay-dock-over-gaode.png

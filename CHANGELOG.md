@@ -2,6 +2,49 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.12.0] - 2026-12-16
+
+落实 3 条使用需求：排查并修复分屏/画中画「停在最后一帧无反应」「启动时偶发卡死/整个桌面无响应」并优化启动性能；壁纸「预设风景」由文字胶囊改为图片缩略图（参考嘟嘟壁纸库，无文字标签）；系统设置左侧菜单按 iOS/macOS 设置侧栏加大字号与行距并支持滚动。
+
+### 新增
+
+- **分屏卡周期自愈与防冻结（`MapEmbed`）**：
+  - `healthTick()`：宿主在分屏页可见且前台时由 1s ticker 驱动（内部 2s 节流），检测 VirtualDisplay 输出面身份（`VirtualDisplay.getSurface()` 与当前 `TextureSurface` 不一致/失效则重绑，不重启应用）；RunningTaskInfo 连续 2 次确认任务不在本虚拟屏则自动重新拉起/迁移。
+  - `onLoading` 回调：承载应用被回收/任务消失后重新拉起前，宿主切回「正在加载」占位并隐藏旧帧，不再长期停在最后一帧；重新拉起同时清零 `framesSeen`/`readyNotified`，看门狗与迁移兜底重新生效。
+  - 重新拉起冷却（4s）与次数上限（3 次），达到上限回退失败占位（带重试/更换应用），避免无限重启。
+  - `onHostStopped()/onHostResumed()`：桌面 onStop/onResume 时同步分屏体检（输出面重绑 + 任务归属复查）。
+  - 看门狗不再在 4s 硬失败：删除 `migrateIfNeeded` 第 5 轮（约 4s）`fail()`；`watchdog` 在虚拟屏已有任务或尚未看到任务时每 5s 逐次延长（最多 3 次，约 21s）再判失败，避免冷启动高德较慢时提前 `releaseDisplay()` 把启动中任务踢回主屏导致系统窗口状态错乱。
+- **Android 9/10（API 28/29）分屏兼容**：
+  - `AppTask(taskId, stackId, displayId, widthDp, heightDp)`：RunningTaskInfo 读取改为缓存隐藏字段；API 28 无 `displayId` 字段时用任务 `configuration.screenWidthDp/HeightDp` 与虚拟屏/主屏 dp 尺寸对比得出三态（确认在/确认不在/判不准），判不准不误动。
+  - `moveStackToDisplay` 使用 `RunningTaskInfo.stackId` 作为第一参（Android 9 无 moveTaskToDisplay/moveRootTaskToDisplay 时可用）。
+  - `restoreLauncherFocus()` 仅 Android 10+ 执行（多屏多 resume）；Android 9 单 resumed 下改为 `wakeEmbeddedTaskIfNeeded()`：`ActivityManager.getService().getAllStackInfos()` 严格筛选 `displayId == 本虚拟屏` 的栈，调用 `setFocusedStack(stackId)`（兜底 `setFocusedTask(taskId)`）补一次 onResume，不碰主屏任务、不重发 Intent。
+- **启动性能优化（`MapEmbed` + `PipApi` 反射缓存）**：
+  - 底部新增私有 `PipApi`：ActivityTaskManager/ActivityManager/WindowManager 服务句柄、反射方法表、RunningTaskInfo/StackInfo 字段、InputManager/窗口 Session 等只解析一次并缓存；桌面前台初始化时在后台线程 `MapEmbed.warmup()` 预热，避免首次点分屏在主线程生成 Binder 代理方法表（实测主线程 ~120ms 阻塞）。
+  - `ensureDisplay` 建虚拟屏改为直接调用公开 API `DisplayManager.createVirtualDisplay`；`lockDisplayOrientation/lockDisplayRotation/dontOverrideDisplayInfo` 移到后台线程 `e03-pip-lock`，与 180ms 横屏配置等待并行；`pollLaunch` 等待后台锁定完成才启动。实测建屏准备主线程耗时 124ms → 4~7ms，冷启出画面端到端 412ms → 273~308ms。
+  - 首帧后取消后续迁移轮询；新增日志字段 `createMs/setupMs/elapsedMs`（出画面总耗时）。
+- **壁纸预设图片缩略图（`SettingsCenter.presetThumbnails`）**：
+  - 「预设风景（9 张）」文字胶囊行替换为 9 张 146×82（16:9）圆角实景缩略图一排（用 `WallpaperRenderer.draw` 按当前日/夜配色真实渲染并复用其缓存），不显示文字标签；选中项用主题强调色描边环（3px）+ 右上角圆形勾选徽标，未选中细描边（iOS 壁纸库/照片选择器风格）。
+  - 移除「点选切换」文本行；壁纸页下方自定义静态/动态视频/GIF/轮播分组整体顺延 +36，修复预存「使用自定义壁纸」按钮压到预设区的问题（移到自定义分组标题行右侧胶囊）。
+- **系统设置左侧菜单加大与可滚动侧栏（`SettingsCenter`）**：
+  - 字号 19→22（分组标题 16→17）、行高 28→40、行距 29→44、图标底 24→28、图标 14→16、行圆角 15→16，文字超宽自动 `fitText` 省略。
+  - 左侧面板支持上下拖动滚动 + 惯性 fling（`OverScroller` + `navFlingRunnable`）、右侧细滚动条（滚动时加深）、裁剪在面板圆角内；打开设置时按 `initialKey` 自动将选中项滚到面板中部可见位置；滚动后点击项命中区随当前绘制位置更新；`onTouchEvent` 区分拖动与点按（位移阈值 10px）。
+- **研究补充**：`docs/调研案例.md` 新增 §15（iOS HIG 44pt 触控目标 / macOS System Settings 侧栏 / Apple Photos 与 macOS 壁纸库缩略图 / W3C WCAG 2.5.5 / Material 48dp / AOSP VirtualDisplay 与 Runtime 资源 / cardesk 画中画黑屏自愈与 Android 9 单 resumed 唤醒 / API 28 RunningTaskInfo 字段调研），累计 60 个 GitHub 开源项目 + 历轮平台文档/本地参考案例 90+ 项。
+
+### 变更
+
+- `version.properties`：`0.11.0`（11）→ `0.12.0`（12）。
+- `LauncherView`：新增 `hostForeground`；1s ticker 在分屏页且前台时调用 `mapEmbed.healthTick()`；初始化时后台线程 `MapEmbed.warmup()`；`onResume` 末尾 `mapEmbed.onHostResumed()`、`onLauncherStopped` 调用 `mapEmbed.onHostStopped()`；`mapEmbed.onLoading` 切回加载占位。
+- `MapEmbed`：新增 `healthTick/onHostStopped/onHostResumed/onLoading`；`relaunchForMissing/healSurfaceIfNeeded/wakeEmbeddedTaskIfNeeded`；`runningAppTasks` 返回结构扩展并缓存字段；`isOnOurDisplay` 三态判据；`moveTaskToDisplay(AppTask)`；`PipApi` 反射缓存与 `warmup()`；删除未使用的 `wmService()` 与局部 `focusMethods`。
+- `SettingsCenter`：`drawWallpaper` 预设分区改为 `presetThumbnails` 并顺延下方 y 坐标；`drawNav` 重写为可滚动大行高布局；新增 `navScroll/navMaxScroll/navAutoScroll/navTouchActive/navDragging/navVelocity/navScroller/navFlingRunnable` 与 `computeScroll()`；`onTouchEvent` 增加侧栏拖动/fling/点按区分；删除预存的按钮错位（「使用自定义壁纸」改为标题行胶囊）。
+
+### 修复
+
+- **画中画/分屏卡停在最后一帧、点按无反应**：周期体检 + 重拉前切回加载占位 + 重置帧标志；实测分屏页强杀承载应用后自动重新拉起并恢复出画面（v0.11 会永久冻结且 InputDispatcher 报 Dropping event）。
+- **启动高德时偶发卡死 / 整个桌面或系统无响应**：移除 4s/6s 硬失败释放虚拟屏逻辑（冷启慢时会把启动中任务踢回主屏），改为看门狗逐次延长；输出面丢失重绑；Android 9 单 resumed 不再把焦点抢回主屏导致承载应用暂停。
+- **首次点分屏主线程卡顿**：反射缓存后台预热 + 显示锁定异步并行，主线程建屏准备 124ms → 4~7ms，冷启总出画面 412ms → 273~308ms。
+- **壁纸预设行文字胶囊与筛选**：改为真实图片缩略图、无文字、选中描边环 + 勾选；修复「使用自定义壁纸」按钮位置错乱。
+- **设置左栏文字偏小、行距过密易误触**：按 iOS/macOS 侧栏规范加大字号/行高/点击区并支持滚动与惯性，滚动条提示。
+
 ## [0.11.0] - 2026-12-16
 
 落实 6 条使用需求：彻底修复高德分屏冷启 90° 与「已正常打开后再进分屏无反应/丢状态」；底部 Dock 常驻悬浮窗覆盖所有应用并隐藏原车底栏（参考嘟嘟会员底座）；动态壁纸时禁用横滑切静态且壁纸切换去文字提示；修复壁纸设置页分区标题与卡片、快捷应用编辑胶囊与图标的重叠；首页底部五卡按 iOS 小组件 + macOS 玻璃风格重排；新增日间/夜间/自动主题记忆与强调色预设/自定义选色（参考溯璃后台主题色）。

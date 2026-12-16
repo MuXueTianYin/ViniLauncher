@@ -125,6 +125,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var overlayDockAttached = false
     private var overlayDockWarned = false
     private var pendingAfterLauncherFront: (() -> Unit)? = null
+    private var hostForeground = false
     private val windowManager by lazy { context.getSystemService(Context.WINDOW_SERVICE) as WindowManager }
 
     private var downX = 0f
@@ -140,6 +141,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             status.invalidate()
             // 只刷新当前可见页，避免第二页内嵌高德时还每秒重绘首页/隐藏页
             if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
+            if (page == PAGE_NAV && hostForeground) mapEmbed.healthTick()
             dock.invalidate()
             overlayDock?.invalidate()
             handler.postDelayed(this, 1000L)
@@ -219,6 +221,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 nav.invalidate()
                 embed.alpha = 1f
             }
+            embed.onLoading = {
+                nav.mapEmbedded = false
+                nav.splitFailed = false
+                nav.splitFailReason = ""
+                embed.alpha = 0f
+                nav.invalidate()
+            }
             embed.onFailed = { reason ->
                 nav.mapEmbedded = false
                 nav.splitFailed = true
@@ -279,6 +288,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         refreshSceneQuickApps()
         applyWallpaper()
         refreshPlatform()
+        // 后台预热分屏反射缓存（Binder 代理方法表首次生成较慢，避开首次点分屏的主线程）
+        Thread({ MapEmbed.warmup() }, "e03-pip-warm").apply { isDaemon = true }.start()
     }
 
     private fun addChild(view: View, x: Int, y: Int, w: Int, h: Int) {
@@ -323,6 +334,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** Activity.onResume 调用：重新采集平台 / 默认桌面 / 签名等系统事实。 */
     fun onResume() {
+        hostForeground = true
         hidePersistentDock()
         if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
         refreshPlatform()
@@ -367,15 +379,19 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val pending = pendingAfterLauncherFront
         pendingAfterLauncherFront = null
         pending?.invoke()
+        if (page == PAGE_NAV) mapEmbed.onHostResumed()
     }
 
     /** Activity.onStop：离开桌面（其他应用前台）时挂出常驻 Dock 悬浮窗。 */
     fun onLauncherStopped() {
+        hostForeground = false
+        mapEmbed.onHostStopped()
         if (prefs.persistentDock) showPersistentDock()
     }
 
     /** Activity.onDestroy：清理悬浮窗，避免窗口泄漏。 */
     fun onLauncherDestroyed() {
+        hostForeground = false
         hidePersistentDock()
         overlayDock = null
     }

@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
+import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
+import android.widget.OverScroller
 import android.widget.Toast
 import com.e03.launcher.core.AdbBridge
 import com.e03.launcher.core.AdbController
@@ -56,6 +58,7 @@ import com.e03.launcher.core.media.MediaSources
 import com.e03.launcher.core.net.LanServer
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
+import com.e03.launcher.ui.widget.WallpaperRenderer
 import com.e03.launcher.ui.withOverlayOpacity
 import java.util.Locale
 import kotlin.math.abs
@@ -138,6 +141,27 @@ class SettingsCenter(
     private var selectedKey = initialKey
     private var downX = 0f
     private var downY = 0f
+    private var navScroll = 0f
+    private var navMaxScroll = 0f
+    private var navAutoScroll = true
+    private var navTouchActive = false
+    private var navDragging = false
+    private var navDownY = 0f
+    private var navLastY = 0f
+    private var navLastT = 0L
+    private var navVelocity = 0f
+    private val navScroller by lazy { OverScroller(context) }
+    private val navFlingRunnable = object : Runnable {
+        override fun run() {
+            if (navScroller.computeScrollOffset()) {
+                navScroll = navScroller.currY.toFloat().coerceIn(0f, navMaxScroll)
+                invalidate()
+                postOnAnimation(this)
+            } else {
+                invalidate()
+            }
+        }
+    }
 
     private val navGroups = listOf(
         "智能功能" to listOf(
@@ -210,25 +234,68 @@ class SettingsCenter(
 
     private fun drawNav(c: Canvas) {
         val p = Skin.pal
-        var y = 98f
+        val pitch = 44f
+        val rowH = 40f
+        val headerStep = 35f
+        val startCenter = 30f
+        val viewH = leftPanel.height()
+        // 先量内容总高与当前选中项位置（用于滚动范围与打开时自动定位）
+        var cy = startCenter
+        var selectedCenter = -1f
+        for ((_, items) in navGroups) {
+            cy += headerStep
+            for (item in items) {
+                if (item.key == selectedKey) selectedCenter = cy
+                cy += pitch
+            }
+        }
+        val contentH = cy
+        navMaxScroll = (contentH - viewH).coerceAtLeast(0f)
+        if (navAutoScroll) {
+            navAutoScroll = false
+            navScroller.abortAnimation()
+            navScroll = if (selectedCenter > 0f) (selectedCenter - viewH / 2f).coerceIn(0f, navMaxScroll) else 0f
+        }
+        navScroll = navScroll.coerceIn(0f, navMaxScroll)
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(leftPanel, 28f, 28f, Path.Direction.CW) })
+        var y = leftPanel.top + startCenter - navScroll
         for ((group, items) in navGroups) {
-            Ui.text(c, group, 54f, y, 16f, p.textFaint, bold = true)
-            y += 24f
+            Ui.text(c, group, 54f, y, 17f, p.textFaint, bold = true)
+            y += headerStep
             for (item in items) {
                 val selected = item.key == selectedKey
-                val row = Ui.rect(36f, y - 14f, 386f, y + 14f)
-                if (selected) {
-                    Ui.fillRound(c, row, 15f, p.accentSoft)
-                    Ui.fillRound(c, Ui.rect(36f, y - 10f, 39.5f, y + 10f), 2f, p.accent)
+                val row = Ui.rect(34f, y - rowH / 2f, 388f, y + rowH / 2f)
+                if (row.bottom >= leftPanel.top && row.top <= leftPanel.bottom) {
+                    if (selected) {
+                        Ui.fillRound(c, row, 16f, p.accentSoft)
+                        Ui.fillRound(c, Ui.rect(34f, y - 11f, 38f, y + 11f), 2f, p.accent)
+                    }
+                    val (kind, tint) = navGlyph(item.key)
+                    Ui.fillRound(c, Ui.rect(49f, y - 14f, 77f, y + 14f), 8f, tint)
+                    Icons.draw(c, kind, 63f, y, 16f, 0xFFFFFFFF.toInt())
+                    Ui.text(
+                        c,
+                        Ui.fitText(item.label, 22f, 388f - 92f - 8f, bold = selected),
+                        92f, y, 22f,
+                        if (selected) p.accentLight else p.text,
+                        bold = selected,
+                    )
+                    navHits.add(row to item.key)
                 }
-                val (kind, tint) = navGlyph(item.key)
-                Ui.fillRound(c, Ui.rect(52f, y - 12f, 76f, y + 12f), 7f, tint)
-                Icons.draw(c, kind, 64f, y, 14f, 0xFFFFFFFF.toInt())
-                Ui.text(c, item.label, 88f, y, 19f, if (selected) p.accentLight else p.text, bold = selected)
-                navHits.add(row to item.key)
-                y += 29f
+                y += pitch
             }
-            y += 6f
+        }
+        c.restore()
+        if (navMaxScroll > 0f) {
+            val trackTop = leftPanel.top + 18f
+            val trackBottom = leftPanel.bottom - 18f
+            val trackH = trackBottom - trackTop
+            val thumbH = (trackH * viewH / contentH).coerceAtLeast(44f)
+            val frac = (navScroll / navMaxScroll).coerceIn(0f, 1f)
+            val top = trackTop + (trackH - thumbH) * frac
+            val active = navDragging || !navScroller.isFinished
+            Ui.fillRound(c, Ui.rect(385f, top, 389f, top + thumbH), 2f, Ui.withAlpha(p.text, if (active) 0x66 else 0x33))
         }
     }
 
@@ -1040,14 +1107,12 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "预设风景（9 张）", 288f)
-        group(c, 306f, 358f)
-        chipRow(
+        section(c, "预设风景", 288f)
+        presetThumbnails(
             c,
-            332f,
-            "点选切换",
-            Wallpapers.NAMES,
-            if (usingGif || usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
+            top = 310f,
+            night = Skin.pal.dark,
+            selectedIndex = if (usingGif || usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
         ) { idx ->
             prefs.wallpaper = idx
             usePresetWallpaper(keepDefaultDayNight = false)
@@ -1055,10 +1120,12 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "自定义静态壁纸", 380f)
-        group(c, 398f, 492f)
+        section(c, "自定义静态壁纸", 414f)
         if (hasCustom && !usingCustom && !usingVideo && !usingGif) {
-            button(c, 1596f, 344f, "使用自定义壁纸", 260f) {
+            val useRect = Ui.rect(1626f, 396f, 1856f, 432f)
+            Ui.fillRound(c, useRect, 18f, Skin.pal.accentSoft)
+            Ui.text(c, "使用自定义壁纸", useRect.centerX(), useRect.centerY(), 19f, Skin.pal.accentLight, bold = true, align = Ui.Align.CENTER)
+            hit(useRect) {
                 prefs.wallpaperCustom = true
                 prefs.wallpaperDefaultDayNight = false
                 prefs.videoWallpaperEnabled = false
@@ -1069,7 +1136,8 @@ class SettingsCenter(
                 invalidate()
             }
         }
-        actionRow(c, 424f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
+        group(c, 434f, 528f)
+        actionRow(c, 460f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
             add("导入" to { onPickImage(false) })
             if (hasDayCustom) {
                 add("删除" to {
@@ -1080,7 +1148,7 @@ class SettingsCenter(
                 })
             }
         })
-        actionRow(c, 466f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
+        actionRow(c, 502f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
             add("导入" to { onPickImage(true) })
             if (hasNightCustom) {
                 add("删除" to {
@@ -1092,9 +1160,9 @@ class SettingsCenter(
             }
         })
 
-        section(c, "动态视频壁纸", 514f)
-        group(c, 532f, 678f)
-        switchRow(c, 564f, "启用视频壁纸", usingVideo) { on ->
+        section(c, "动态视频壁纸", 550f)
+        group(c, 568f, 714f)
+        switchRow(c, 600f, "启用视频壁纸", usingVideo) { on ->
             if (on && !hasVideo) {
                 toast("请先导入视频壁纸")
                 return@switchRow
@@ -1112,7 +1180,7 @@ class SettingsCenter(
         }
         actionRow(
             c,
-            608f,
+            644f,
             "日间视频",
             if (hasDayVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.sizeBytes(context))}" else "未导入",
             buildList {
@@ -1132,7 +1200,7 @@ class SettingsCenter(
         )
         actionRow(
             c,
-            650f,
+            686f,
             "夜间视频",
             if (hasNightVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
             buildList {
@@ -1151,9 +1219,9 @@ class SettingsCenter(
             },
         )
 
-        section(c, "GIF 动图壁纸", 700f)
-        group(c, 718f, 860f)
-        switchRow(c, 750f, "启用动图壁纸", usingGif) { on ->
+        section(c, "GIF 动图壁纸", 736f)
+        group(c, 754f, 896f)
+        switchRow(c, 786f, "启用动图壁纸", usingGif) { on ->
             if (on && !hasGif) {
                 toast("请先导入 GIF 动图壁纸")
                 return@switchRow
@@ -1171,7 +1239,7 @@ class SettingsCenter(
         }
         actionRow(
             c,
-            794f,
+            830f,
             "日间动图",
             if (hasDayGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.sizeBytes(context))}" else "未导入",
             buildList {
@@ -1191,7 +1259,7 @@ class SettingsCenter(
         )
         actionRow(
             c,
-            834f,
+            870f,
             "夜间动图",
             if (hasNightGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
             buildList {
@@ -1210,15 +1278,15 @@ class SettingsCenter(
             },
         )
 
-        section(c, "壁纸轮播", 882f)
-        group(c, 900f, 1004f)
-        switchRow(c, 932f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
+        section(c, "壁纸轮播", 918f)
+        group(c, 936f, 1040f)
+        switchRow(c, 968f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
             prefs.wallpaperCarousel = it
             invalidate()
         }
         chipRow(
             c,
-            976f,
+            1012f,
             "轮播间隔",
             WallpaperCarousel.INTERVAL_SECONDS.map { if (it >= 60) "${it / 60} 分钟" else "$it 秒" },
             WallpaperCarousel.INTERVAL_SECONDS.indexOf(prefs.wallpaperCarouselIntervalSec),
@@ -2168,8 +2236,47 @@ class SettingsCenter(
         }
     }
 
+    /** 预设风景缩略图：9 张 16:9 圆角实景图一排（不显示文字），选中用强调色描边环 + 右上角勾选徽标（iOS 壁纸库风格）。 */
+    private fun presetThumbnails(c: Canvas, top: Float, night: Boolean, selectedIndex: Int, onSelect: (Int) -> Unit) {
+        val p = Skin.pal
+        val gap = 10f
+        val count = Wallpapers.COUNT
+        val cardW = ((1856f - 460f - gap * (count - 1)) / count).toInt().toFloat()
+        val cardH = (cardW * 9f / 16f).toInt().toFloat()
+        var x = 460f
+        for (i in 0 until count) {
+            val rect = Ui.rect(x, top, x + cardW, top + cardH)
+            val selected = i == selectedIndex
+            c.save()
+            val clip = Path().apply { addRoundRect(rect, 14f, 14f, Path.Direction.CW) }
+            c.clipPath(clip)
+            c.translate(rect.left, rect.top)
+            WallpaperRenderer.draw(c, Wallpapers.SPECS[i], cardW, cardH, night)
+            c.restore()
+            if (selected) {
+                val ring = Ui.rect(rect.left + 1.5f, rect.top + 1.5f, rect.right - 1.5f, rect.bottom - 1.5f)
+                Ui.strokeRound(c, ring, 12.5f, p.accent, 3f)
+                val bx = rect.right - 16f
+                val by = rect.top + 16f
+                Ui.circle(c, bx, by, 13f, p.accent)
+                Icons.draw(c, Icons.Kind.CHECK, bx, by, 14f, p.accentInk)
+            } else {
+                Ui.strokeRound(c, rect, 14f, Ui.withAlpha(p.text, if (p.dark) 0x33 else 0x26), 1.2f)
+            }
+            hit(rect) { onSelect(i) }
+            x += cardW + gap
+        }
+    }
+
     private fun toast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun computeScroll() {
+        if (navScroller.computeScrollOffset()) {
+            navScroll = navScroller.currY.toFloat().coerceIn(0f, navMaxScroll)
+            invalidate()
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -2178,6 +2285,16 @@ class SettingsCenter(
                 downX = event.x
                 downY = event.y
                 activeSlider = null
+                if (!pickerOpen && !taskEditorOpen && leftPanel.contains(event.x, event.y) && navMaxScroll > 0f) {
+                    navScroller.abortAnimation()
+                    navTouchActive = true
+                    navDragging = false
+                    navDownY = event.y
+                    navLastY = event.y
+                    navLastT = event.eventTime
+                    navVelocity = 0f
+                    return true
+                }
                 if (!pickerOpen && !taskEditorOpen) {
                     val s = sliders.firstOrNull {
                         abs(event.y - it.rect.centerY()) <= 24f &&
@@ -2192,10 +2309,40 @@ class SettingsCenter(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (navTouchActive) {
+                    val dy = event.y - navLastY
+                    val dt = (event.eventTime - navLastT).coerceAtLeast(1L)
+                    if (!navDragging && abs(event.y - navDownY) > 10f) {
+                        navDragging = true
+                        navScroller.abortAnimation()
+                    }
+                    if (navDragging) {
+                        navScroll = (navScroll - dy).coerceIn(0f, navMaxScroll)
+                        val inst = -dy * 1000f / dt
+                        navVelocity = (navVelocity * 0.4f + inst * 0.6f).coerceIn(-4000f, 4000f)
+                        navLastY = event.y
+                        navLastT = event.eventTime
+                        invalidate()
+                    }
+                    return true
+                }
                 activeSlider?.let { applySlider(it, event.x) }
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (navTouchActive) {
+                    navTouchActive = false
+                    if (navDragging) {
+                        navDragging = false
+                        if (abs(navVelocity) > 300f) {
+                            navScroller.fling(0, navScroll.roundToInt(), 0, navVelocity.roundToInt(), 0, 0, 0, navMaxScroll.roundToInt())
+                            postOnAnimation(navFlingRunnable)
+                        } else {
+                            invalidate()
+                        }
+                        return true
+                    }
+                }
                 if (activeSlider != null) {
                     activeSlider = null
                     return true
@@ -2204,6 +2351,8 @@ class SettingsCenter(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                navTouchActive = false
+                navDragging = false
                 activeSlider = null
                 return true
             }
