@@ -68,9 +68,9 @@ object HomeGuard {
         return ok
     }
 
-    /** 用户可见的申请入口：先静默尝试，失败再打开系统默认桌面设置 / 角色申请。 */
-    fun request(context: Context) {
-        if (enforce(context)) return
+    /** 用户可见的申请入口：先静默尝试，失败再打开系统默认桌面设置 / 角色申请；返回是否已生效或已打开申请页。 */
+    fun request(context: Context): Boolean {
+        if (enforce(context)) return true
         val app = context.applicationContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val rm = app.getSystemService(Context.ROLE_SERVICE) as? RoleManager
@@ -78,7 +78,7 @@ object HomeGuard {
             if (intent != null && runCatching {
                     app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }.isSuccess
-            ) return
+            ) return true
         }
         val intents = listOf(
             Intent(Settings.ACTION_HOME_SETTINGS),
@@ -86,8 +86,9 @@ object HomeGuard {
             Intent(Settings.ACTION_SETTINGS),
         )
         for (intent in intents) {
-            if (runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+            if (runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return true
         }
+        return false
     }
 
     private fun invokeSetHome(ipm: Any?, target: ComponentName, userId: Int): Boolean = runCatching {

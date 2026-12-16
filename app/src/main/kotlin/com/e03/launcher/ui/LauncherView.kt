@@ -493,6 +493,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
         mapEmbed.onHostResumed()
         rightEmbed.onHostResumed()
         schedulePrewarm()
+        (overlay as? SettingsCenter)?.onHostResume()
+    }
+
+    /** Activity.onPause：权限引导打开系统授权页时记录离开状态，返回后由 onHostResume 续接下一步。 */
+    fun onLauncherPaused() {
+        (overlay as? SettingsCenter)?.onHostPaused()
+    }
+
+    /** 运行时权限回调：交给设置中心权限引导续接下一步。 */
+    fun onPermissionGuideResult() {
+        (overlay as? SettingsCenter)?.onRuntimePermissionResult()
     }
 
     /** 高德仅进入分屏时启动，其它分屏应用保留延时预热。 */

@@ -1,30 +1,29 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.19.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.20.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.19.0`（`versionCode 19`，单一来源 `version.properties`）
-- 更新：2026-12-16
+- 版本：`0.20.0`（`versionCode 20`，单一来源 `version.properties`）
+- 更新：2026-12-17
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## v0.19.0 要点
+## v0.20.0 要点
 
-1. **右侧分屏（隔离重做）**：音乐卡右上角「切换应用」→「选择右侧应用」（含「音乐卡（默认）」），应用模式头栏保留「切换/音乐」，设置页恢复「右侧应用」行与四行布局；右侧使用第二个 `MapEmbed(context, rightPane=true)`，仅第二页且已配置时启动/释放，**开机与首页绝不创建右侧虚拟屏**，左侧高德代码/虚拟屏保持 v0.18 原样；右侧独有 trusted（API 31+，需 `ADD_TRUSTED_DISPLAY`）、竖屏 `portraitReady` 判定、释放前清理本屏任务、焦点回收与 MuMu 标签关闭，切回音乐卡不弹主屏。
-2. **桌面卡片 4 套新方案**：保留「经典五卡」「隐藏卡片」，替换为「右侧竖排」（快捷/音乐/车控三卡 400 宽靠右垂直堆叠，歌词区收窄让位）与「双卡大组件」（音乐 + 车控各 904 宽左右对半大卡）；旧 `music_large`/`climate_large` 自动回退经典五卡。
-3. **诊断日志页 UI 优化**：统一卡片内边距与标题间距、按钮行底部呼吸位、日志 18px/行高 30/条目间距 10、每条最多两行（空格断行 + 末行省略）、按可用高度从最新向旧自适应填充。
-4. **回归验证**：5560 system 0.19.0-system 实测右侧 B 站内嵌/触摸/视频页/切回音乐卡任务清理、离开第二页释放、持久化冷启动隔离（`deferred=true`）、网易云开机自动播放（`from=netease ok=true`）、高德横屏 `rot=0` 1146×733 244~265ms、双侧同时内嵌与分隔条 resize；详见 [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.19.0/00-verify-v0190.txt)。
+1. **权限自检重排 + 一键申请**：默认设置→权限自检上方列 6 项用户可授权权限（默认桌面、媒体会话读取/通知使用权、定位（天气）、电池优化、悬浮窗（常驻 Dock）、存储（壁纸/文件）），下方只读分区列 7 项 system 签名权限与系统身份（分屏/触摸注入、可信虚拟屏、最近任务、状态栏/系统写入、媒体会话控制、重启/热点/ADB、平台签名/系统 UID）；右上「一键申请（N）」按未授权项顺序引导：先合并弹定位/存储运行时弹窗，再依次打开默认桌面→通知使用权→电池优化→悬浮窗系统页，返回桌面自动检测并续接下一项，结束汇总剩余未授权数；拒绝/无法打开自动跳过不卡死。
+2. **兼容旧能力**：各用户权限行保留「去申请」单项入口（未授权时显示）；状态栏/系统写入行保留「立即应用」；签名级权限对普通包显示未授权并可看出需 system 包。
+3. **验证**：62 条单测通过、三变体构建通过；5560 system 0.20.0-system 实测权限页布局、一键申请电池优化允许/拒绝路径与白名单/剩余项提示；临时 debug 包验证 HOME→NOTIFY→BATTERY→OVERLAY 与 RUNTIME+HOME+BATTERY 顺序自动续接；恢复 system 包与原偏好。详见 [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.20.0/00-verify-v0200.txt)。
 
 ## 当前状态
 
 | 项目 | 结果 |
 |------|------|
 | JVM 单测 | 10 个测试类、62 条用例，failures=0 errors=0 |
-| 三变体构建 | debug 5,007,500 B，release 4,052,613 B，system 4,053,061 B，均已验签（v0.19.0） |
+| 三变体构建 | debug 4,735,616 B，release 4,065,873 B，system 4,066,321 B，均已验签（v0.20.0） |
 | 签名 | release 与 system 使用本机 AOSP testkey，只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌必须安装 system 包** |
-| MuMu | API 32，1600×900：`app-system.apk`（uid 1000）v0.19.0 确认开机隔离（右侧不建屏）、`启动默认播放器 from=netease ok=true`、高德 `rot=0 1146×733` ~247ms 出画面、右侧 B 站 `363×667 rot=0 portrait=true` ~250ms 出画面与视频页触摸、切回音乐卡任务清理、双侧拖动 resize、设置冲突与持久化 |
+| MuMu | API 32，1600×900：`app-system.apk`（uid 1000）v0.20.0 确认权限自检一键申请（电池优化弹窗允许/拒绝、`申请中 1/1`、结束提示 remaining）；debug 包验证多系统页顺序引导与自动续接；恢复 system 后默认桌面强制生效、`启动默认播放器 from=netease ok=true` |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.19.0/00-verify-v0190.txt)、`docs/evidence/v0.19.0/` 8 张截图 |
+| 证据 | [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.20.0/00-verify-v0200.txt)、`docs/evidence/v0.20.0/` 3 张截图 |
 
 ## 功能一览
 
@@ -38,7 +37,7 @@
 | 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开 |
 | 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
 | 壁纸 | 9 张 `drawable-nodpi` 原创风景（WebP 1672×941，质量 86）+ 夜间罩层；自定义静态日/夜图；视频/GIF 动图壁纸日/夜导入；预设轮播（15s/30s/1min/5min）；优先级 GIF > 视频 > 自定义 > 预设 |
-| 设置中心 | 双栏可滚动 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、局域网传输、氛围灯、360 环影、启停控制、车辆信息、自动热点、ADB 调试、原厂设置、默认设置、系统诊断、重启车机、诊断日志（v0.19.0 排版优化）、关于 |
+| 设置中心 | 双栏可滚动 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、局域网传输、氛围灯、360 环影、启停控制、车辆信息、自动热点、ADB 调试、原厂设置、默认设置（v0.20.0 权限自检清单 + 一键申请）、系统诊断、重启车机、诊断日志（v0.19.0 排版优化）、关于 |
 | 默认桌面与后台 | `HomeGuard` 启动强制默认 HOME（可关）；`SystemPolicy` 隐藏状态栏/导航栏；`LauncherBackendService` 前台保活；`BootReceiver` 开机自启；诊断日志落盘与导出 |
 
 ## 快速开始
@@ -79,7 +78,7 @@ e03-launcher/
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system）
 ├─ app/src/test/java/com/e03/launcher/core/（10 个测试类 62 条）
-├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.19.0）
+├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.20.0）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
 
@@ -90,7 +89,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=19`、`versionName=0.19.0` |
+| 版本 | `version.properties`：`versionCode=20`、`versionName=0.20.0` |
 | 平台密钥优先级 | `-PplatformKeyDir` > `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform` |
 | 运行时依赖 | 无；`testImplementation junit:4.13.2` |
 | 卡片布局键 | `scene_card_layout_v2` = `classic`（默认）/`right_stack`/`dual_focus`/`hidden`；旧 `music_large`/`climate_large` 回退 `classic` |
@@ -108,8 +107,8 @@ e03-launcher/
 | [docs/配置.md](docs/配置.md) | SDK/工具链、签名密钥、三变体、平台识别、Prefs 键表、模拟器、Manifest 权限、依赖与发版 |
 | [docs/接口文档.md](docs/接口文档.md) | 分层结构、页面与命中区、MapEmbed/SplitLaunchPolicy、CardLayout、Wallpapers/WallpaperRenderer、Prefs、日志、测试 |
 | [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论、60 个开源案例速览、历轮参考与取舍、许可声明 |
-| [docs/验收对照.md](docs/验收对照.md) | v0.19.0 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.19.0 → v0.1.0） |
+| [docs/验收对照.md](docs/验收对照.md) | v0.20.0 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.20.0 → v0.1.0） |
 
 ## 独立实现与参考声明
 

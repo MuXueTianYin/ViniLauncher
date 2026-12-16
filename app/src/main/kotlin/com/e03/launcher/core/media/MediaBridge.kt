@@ -324,10 +324,10 @@ object MediaBridge {
         return enabled.contains(component.flattenToString()) || enabled.contains(component.packageName)
     }
 
-    fun openNotificationAccess(context: Context) {
+    fun openNotificationAccess(context: Context): Boolean {
         val intent = Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        return runCatching { context.startActivity(intent) }.isSuccess
     }
 
     /** 当前绑定的播放器包名（没有会话时为空串）。 */

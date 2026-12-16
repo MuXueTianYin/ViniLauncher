@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.OverScroller
 import android.widget.Toast
+import com.e03.launcher.MainActivity
 import com.e03.launcher.core.AdbBridge
 import com.e03.launcher.core.AdbController
 import com.e03.launcher.core.AdbDiagnostics
@@ -59,6 +60,7 @@ import com.e03.launcher.core.media.MediaSources
 import com.e03.launcher.core.net.LanServer
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
+import com.e03.launcher.ui.widget.MapEmbed
 import com.e03.launcher.ui.widget.WallpaperRenderer
 import com.e03.launcher.ui.withOverlayOpacity
 import java.util.Locale
@@ -124,6 +126,26 @@ class SettingsCenter(
     private var issState: String? = null
     private var issLoading = false
     private var restartArmed = false
+    private enum class PermStep { RUNTIME, HOME, NOTIFY, BATTERY, OVERLAY }
+    private data class PermRow(
+        val title: String,
+        val status: String,
+        val ok: Boolean,
+        val actionLabel: String? = null,
+        val action: (() -> Unit)? = null,
+        val step: PermStep? = null,
+    )
+    private var permFlowActive = false
+    private var permFlowSteps: List<PermStep> = emptyList()
+    private var permFlowIndex = 0
+    private var permPendingStep: PermStep? = null
+    private var permHostLeft = false
+    private val permRuntimeFallback = Runnable {
+        if (permFlowActive && permPendingStep == PermStep.RUNTIME) {
+            Logx.w(LogTags.SETTING, "一键申请权限运行时权限回调超时，继续下一项")
+            completePermStepAndContinue()
+        }
+    }
     private val cardColors = listOf(
         "跟随主题" to 0,
         "墨蓝" to 0xFF16202E.toInt(),
@@ -736,105 +758,380 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "权限自检", 372f)
-        val notificationGranted = MediaBridge.get().notificationAccessGranted(context)
-        val mediaControlGranted = checkPermission("android.permission.MEDIA_CONTENT_CONTROL")
-        group(c, 392f, 772f)
-        actionRow(
+        section(c, "权限自检", 366f)
+        val userRows = userPermRows()
+        val pending = userRows.count { !it.ok }
+        val guideRect = Ui.rect(1636f, 342f, 1856f, 390f)
+        Ui.pill(
             c,
-            424f,
-            "媒体会话读取",
-            when {
-                mediaControlGranted -> "MEDIA_CONTENT_CONTROL 已授权"
-                notificationGranted -> "通知使用权已授权"
-                else -> "未授权（音乐可能读不到）"
-            },
-            listOf("通知使用权" to { MediaBridge.get().openNotificationAccess(context) }),
+            guideRect,
+            if (pending > 0 || permFlowActive) p.accent else p.surfaceSoft,
+            if (pending > 0 || permFlowActive) null else p.stroke,
         )
-        line(c, 456f)
-        actionRow(
-            c,
-            478f,
-            "最近任务控制",
-            if (checkPermission("android.permission.REMOVE_TASKS")) "REMOVE_TASKS 已授权" else "未授权（需 system 包）",
-            listOf("应用详情" to { openAppDetails() }),
-        )
-        line(c, 510f)
-        actionRow(
-            c,
-            532f,
-            "状态栏 / 系统设置写入",
-            when {
-                !SystemPolicy.canWrite(context) -> "未授权（需 system 包）"
-                prefs.hideStatus -> "已授权 · 隐藏状态栏已开启"
-                else -> "已授权 · 隐藏状态栏已关闭"
-            },
-            listOf("立即应用" to {
-                val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
-                toast(if (ok) "系统栏策略已应用" else "写入失败：需 system 包（WRITE_SECURE_SETTINGS）")
-                invalidate()
-            }),
-        )
-        line(c, 564f)
-        actionRow(
-            c,
-            586f,
-            "定位（天气）",
-            if (checkPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)) "已授权" else "未授权",
-            listOf("去授权" to { openAppDetails() }),
-        )
-        val ignoringBattery = runCatching {
-            (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
-                ?.isIgnoringBatteryOptimizations(context.packageName) == true
-        }.getOrDefault(false)
-        line(c, 610f)
-        actionRow(
-            c,
-            632f,
-            "电池优化",
-            if (ignoringBattery) "已忽略（后台更稳）" else "未忽略（后台可能被清）",
-            listOf("申请忽略" to { requestIgnoreBattery() }),
-        )
-        val storageLabel = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
-            if (checkPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) "已授权" else "未授权（Android 9 需要）"
-        } else {
-            "Android 10+ 免存储权限"
+        val guideLabel = when {
+            permFlowActive -> "申请中 ${permFlowIndex.coerceAtLeast(1)}/${permFlowSteps.size.coerceAtLeast(1)}"
+            pending > 0 -> "一键申请（$pending）"
+            else -> "全部已授权"
         }
-        line(c, 656f)
-        actionRow(c, 678f, "存储", storageLabel, listOf("应用详情" to { openAppDetails() }))
-        line(c, 702f)
-        actionRow(
+        Ui.text(
             c,
-            724f,
-            "系统身份",
-            "平台签名 ${if (info.platformSigned) "是" else "否"} · 系统 UID ${if (info.systemUid) "是（1000）" else "否"}",
-            emptyList(),
+            guideLabel,
+            guideRect.centerX(),
+            guideRect.centerY(),
+            20f,
+            if (pending > 0 || permFlowActive) p.accentInk else p.textDim,
+            bold = true,
+            align = Ui.Align.CENTER,
         )
-        Ui.text(c, "权限缺失时点对应按钮申请；system 包（平台签名 + uid 1000）安装后签名级权限自动授予。", 460f, 812f, 18f, p.textFaint)
+        hit(guideRect) { startPermGuide() }
+
+        val userTop = 402f
+        val userStep = 42f
+        val userBottom = userTop + 10f + userRows.size * userStep + 8f
+        group(c, userTop, userBottom)
+        userRows.forEachIndexed { i, row ->
+            val y = userTop + 10f + userStep / 2f + i * userStep
+            drawPermRow(c, y, row, 20f)
+            if (i < userRows.lastIndex) line(c, y + userStep / 2f)
+        }
+        val hintY = userBottom + 26f
+        Ui.text(
+            c,
+            Ui.fitText("一键申请：先合并弹出定位/存储授权，再依次打开默认桌面、通知使用权、电池优化、悬浮窗。", 17f, 1390f),
+            460f,
+            hintY,
+            17f,
+            p.textFaint,
+        )
+        val sigSectionY = hintY + 32f
+        section(c, "系统签名权限（安装 system 包后自动授予）", sigSectionY)
+        val sigRows = signatureRows()
+        val sigTop = sigSectionY + 18f
+        val sigStep = 40f
+        val sigBottom = sigTop + 12f + sigRows.size * sigStep + 6f
+        group(c, sigTop, sigBottom)
+        sigRows.forEachIndexed { i, row ->
+            val y = sigTop + 12f + sigStep / 2f + i * sigStep
+            drawPermRow(c, y, row, 18f)
+            if (i < sigRows.lastIndex) line(c, y + sigStep / 2f)
+        }
+    }
+
+    private fun drawPermRow(c: Canvas, y: Float, row: PermRow, titleSize: Float) {
+        val p = Skin.pal
+        var rightX = 1856f
+        val action = row.action
+        val actionLabel = row.actionLabel
+        if (action != null && actionLabel != null) {
+            val w = Ui.textWidth(actionLabel, 18f, bold = true) + 30f
+            val rect = Ui.rect(rightX - w, y - 17f, rightX, y + 17f)
+            Ui.fillRound(c, rect, 12f, p.accentSoft)
+            Ui.text(c, actionLabel, rect.centerX(), rect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            hit(rect, action)
+            rightX = rect.left - 14f
+        }
+        val status = Ui.fitText(row.status, 18f, 520f)
+        val statusW = Ui.textWidth(status, 18f)
+        val titleMax = (rightX - statusW - 24f - 464f).coerceAtLeast(180f)
+        Ui.text(c, Ui.fitText(row.title, titleSize, titleMax), 464f, y, titleSize, p.text)
+        Ui.text(c, status, rightX, y, 18f, if (row.ok) p.accentLight else p.textDim, align = Ui.Align.RIGHT)
+    }
+
+    private fun batteryIgnored(): Boolean = runCatching {
+        (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+            ?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }.getOrDefault(false)
+
+    private fun storagePermissionsNeeded(): List<String> {
+        val needed = ArrayList<String>()
+        if (Build.VERSION.SDK_INT <= 28 && !checkPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+            needed.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        if (Build.VERSION.SDK_INT <= 32 && !checkPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)) {
+            needed.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        return needed
+    }
+
+    private fun userPermRows(): List<PermRow> {
+        val mediaControl = checkPermission("android.permission.MEDIA_CONTENT_CONTROL")
+        val notifyAccess = MediaBridge.get().notificationAccessGranted(context)
+        val mediaOk = mediaControl || notifyAccess
+        val mediaStatus = when {
+            mediaControl -> "系统已授权"
+            notifyAccess -> "通知使用权已授权"
+            else -> "未授权（音乐/歌词读不到）"
+        }
+        val defaultHome = HomeGuard.isDefault(context)
+        val locGranted = checkPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        val batteryOk = batteryIgnored()
+        val overlayDraw = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        val overlayOk = overlayDraw || checkPermission("android.permission.INTERNAL_SYSTEM_WINDOW")
+        val overlayStatus = when {
+            overlayDraw -> "已允许"
+            checkPermission("android.permission.INTERNAL_SYSTEM_WINDOW") -> "系统包免申请"
+            else -> "未允许（常驻 Dock 需要）"
+        }
+        val storageOk = storagePermissionsNeeded().isEmpty()
+        val storageStatus = when {
+            Build.VERSION.SDK_INT >= 33 -> "免申请（Android 13+）"
+            storageOk -> "已授权"
+            Build.VERSION.SDK_INT <= 28 -> "未授权（Android 9 需要）"
+            else -> "未授权（文件读取需要）"
+        }
+        return listOf(
+            PermRow(
+                "默认桌面", if (defaultHome) "已是默认桌面" else "未设为默认桌面", defaultHome,
+                if (!defaultHome) "去申请" else null,
+                {
+                    HomeGuard.request(context)
+                    onReprobe()
+                    invalidate()
+                },
+                PermStep.HOME,
+            ),
+            PermRow(
+                "媒体会话读取（通知使用权）", mediaStatus, mediaOk,
+                if (!mediaOk) "去申请" else null,
+                { MediaBridge.get().openNotificationAccess(context) },
+                PermStep.NOTIFY,
+            ),
+            PermRow(
+                "定位（天气）", if (locGranted) "已授权" else "未授权（天气不可用）", locGranted,
+                if (!locGranted) "去申请" else null,
+                { requestRuntimePermissions() },
+                PermStep.RUNTIME,
+            ),
+            PermRow(
+                "电池优化", if (batteryOk) "已忽略（后台更稳）" else "未忽略（后台可能被清）", batteryOk,
+                if (!batteryOk) "去申请" else null,
+                {
+                    requestIgnoreBattery()
+                    invalidate()
+                },
+                PermStep.BATTERY,
+            ),
+            PermRow(
+                "悬浮窗（常驻 Dock）", overlayStatus, overlayOk,
+                if (!overlayOk) "去申请" else null,
+                {
+                    openOverlaySettings()
+                    invalidate()
+                },
+                PermStep.OVERLAY,
+            ),
+            PermRow(
+                "存储（壁纸/文件）", storageStatus, storageOk,
+                if (!storageOk) "去申请" else null,
+                { requestRuntimePermissions() },
+                PermStep.RUNTIME,
+            ),
+        )
+    }
+
+    private fun signatureRows(): List<PermRow> {
+        val splitOk = MapEmbed.canSplit(context)
+        val trustedOk = Build.VERSION.SDK_INT < 31 || checkPermission("android.permission.ADD_TRUSTED_DISPLAY")
+        val recentOk = checkPermission("android.permission.REMOVE_TASKS") &&
+            checkPermission("android.permission.REAL_GET_TASKS")
+        val writeOk = SystemPolicy.canWrite(context)
+        val mediaOk = checkPermission("android.permission.MEDIA_CONTENT_CONTROL")
+        val miscOk = listOf(
+            "android.permission.REBOOT",
+            "android.permission.TETHER_PRIVILEGED",
+            "android.permission.NETWORK_SETTINGS",
+            "android.permission.MANAGE_USB",
+            "android.permission.READ_LOGS",
+        ).all { checkPermission(it) }
+        fun status(ok: Boolean) = if (ok) "已授权" else "未授权（需 system 包）"
+        return listOf(
+            PermRow("分屏 / 触摸注入（INTERNAL_SYSTEM_WINDOW、INJECT_EVENTS）", status(splitOk), splitOk),
+            PermRow(
+                "可信虚拟屏（ADD_TRUSTED_DISPLAY）",
+                if (Build.VERSION.SDK_INT < 31) "系统无需" else status(trustedOk),
+                trustedOk,
+            ),
+            PermRow("最近任务（REMOVE_TASKS、REAL_GET_TASKS）", status(recentOk), recentOk),
+            PermRow(
+                "状态栏 / 系统写入（WRITE_SECURE_SETTINGS）", status(writeOk), writeOk,
+                actionLabel = "立即应用",
+                action = {
+                    val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+                    toast(if (ok) "系统栏策略已应用" else "写入失败：需 system 包（WRITE_SECURE_SETTINGS）")
+                    invalidate()
+                },
+            ),
+            PermRow(
+                "媒体会话控制（MEDIA_CONTENT_CONTROL）",
+                if (mediaOk) "已授权" else "未授权（通知使用权可替代）",
+                mediaOk,
+            ),
+            PermRow(
+                "重启 / 热点 / ADB（REBOOT、TETHER_PRIVILEGED、NETWORK_SETTINGS、MANAGE_USB、READ_LOGS）",
+                status(miscOk),
+                miscOk,
+            ),
+            PermRow(
+                "系统身份（平台签名 / 系统 UID）",
+                "平台签名 ${if (profile.platformSigned) "是" else "否"} · 系统 UID ${if (profile.systemUid) "是（1000）" else "否"}",
+                profile.platformSigned && profile.systemUid,
+            ),
+        )
+    }
+
+    private fun pendingGuideSteps(): List<PermStep> {
+        val rows = userPermRows()
+        val steps = ArrayList<PermStep>()
+        if (rows.any { it.step == PermStep.RUNTIME && !it.ok }) steps.add(PermStep.RUNTIME)
+        for (step in listOf(PermStep.HOME, PermStep.NOTIFY, PermStep.BATTERY, PermStep.OVERLAY)) {
+            if (rows.any { it.step == step && !it.ok }) steps.add(step)
+        }
+        return steps
+    }
+
+    private fun startPermGuide() {
+        if (permFlowActive) return
+        val steps = pendingGuideSteps()
+        if (steps.isEmpty()) {
+            toast("所有可申请权限已授权")
+            return
+        }
+        permFlowSteps = steps
+        permFlowIndex = 0
+        permPendingStep = null
+        permHostLeft = false
+        permFlowActive = true
+        Logx.i(LogTags.SETTING, "一键申请权限开始", "steps" to steps.joinToString(","))
+        invalidate()
+        runNextPermStep()
+    }
+
+    private fun runNextPermStep() {
+        if (!permFlowActive) return
+        if (permFlowIndex >= permFlowSteps.size) {
+            finishPermGuide()
+            return
+        }
+        val step = permFlowSteps[permFlowIndex++]
+        permPendingStep = step
+        permHostLeft = false
+        Logx.i(
+            LogTags.SETTING, "一键申请权限步骤",
+            "step" to step.name, "index" to permFlowIndex, "total" to permFlowSteps.size,
+        )
+        val launched = when (step) {
+            PermStep.RUNTIME -> requestRuntimePermissions()
+            PermStep.HOME -> {
+                val opened = HomeGuard.request(context)
+                onReprobe()
+                if (HomeGuard.isDefault(context)) false else opened
+            }
+            PermStep.NOTIFY -> MediaBridge.get().openNotificationAccess(context)
+            PermStep.BATTERY -> requestIgnoreBattery()
+            PermStep.OVERLAY -> openOverlaySettings()
+        }
+        if (!launched) completePermStepAndContinue() else invalidate()
+    }
+
+    private fun completePermStepAndContinue() {
+        if (!permFlowActive || permPendingStep == null) return
+        permPendingStep = null
+        permHostLeft = false
+        removeCallbacks(permRuntimeFallback)
+        runNextPermStep()
+    }
+
+    private fun finishPermGuide() {
+        permFlowActive = false
+        permPendingStep = null
+        permHostLeft = false
+        permFlowSteps = emptyList()
+        permFlowIndex = 0
+        removeCallbacks(permRuntimeFallback)
+        val remaining = userPermRows().count { !it.ok }
+        toast(if (remaining == 0) "权限申请已完成" else "权限申请流程结束，仍有 $remaining 项未授权")
+        Logx.i(LogTags.SETTING, "一键申请权限结束", "remaining" to remaining)
+        invalidate()
+    }
+
+    /** 桌面回到前台（LauncherView.onResume）：权限引导步骤返回后检测并继续下一项。 */
+    fun onHostResume() {
+        if (!permFlowActive || permPendingStep == null) {
+            invalidate()
+            return
+        }
+        if (!permHostLeft) {
+            invalidate()
+            return
+        }
+        permHostLeft = false
+        if (permPendingStep == PermStep.RUNTIME) {
+            removeCallbacks(permRuntimeFallback)
+            postDelayed(permRuntimeFallback, 600L)
+            invalidate()
+            return
+        }
+        completePermStepAndContinue()
+    }
+
+    /** 桌面进入后台（LauncherView.onLauncherPaused）：记录权限引导已跳离桌面。 */
+    fun onHostPaused() {
+        if (permFlowActive && permPendingStep != null) permHostLeft = true
+    }
+
+    /** 运行时权限结果回调（MainActivity.onRequestPermissionsResult）。 */
+    fun onRuntimePermissionResult() {
+        if (permFlowActive && permPendingStep == PermStep.RUNTIME) {
+            permHostLeft = false
+            completePermStepAndContinue()
+        } else {
+            invalidate()
+        }
     }
 
     private fun checkPermission(name: String): Boolean =
         runCatching { context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
 
-    private fun openSystemSettings() {
+    private fun openSystemSettings(): Boolean {
         val intent = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(intent) }.isFailure) toast("本机没有可打开的系统设置页")
+        val ok = runCatching { context.startActivity(intent) }.isSuccess
+        if (!ok) toast("本机没有可打开的系统设置页")
+        return ok
     }
 
-    private fun openAppDetails() {
+    private fun openAppDetails(): Boolean {
         val intent = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.fromParts("package", context.packageName, null),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(intent) }.isFailure) toast("本机没有应用详情页")
+        val ok = runCatching { context.startActivity(intent) }.isSuccess
+        if (!ok) toast("本机没有应用详情页")
+        return ok
     }
 
-    private fun requestIgnoreBattery() {
+    private fun requestIgnoreBattery(): Boolean {
         val intent = Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
             Uri.parse("package:${context.packageName}"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(intent) }.isFailure) openAppDetails()
+        if (runCatching { context.startActivity(intent) }.isSuccess) return true
+        return openAppDetails()
+    }
+
+    private fun openOverlaySettings(): Boolean {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isSuccess) return true
+        return openAppDetails()
+    }
+
+    private fun requestRuntimePermissions(): Boolean {
+        val activity = context as? MainActivity ?: return openAppDetails()
+        val launched = activity.requestRuntimePermissionsForGuide()
+        if (!launched) invalidate()
+        return launched
     }
 
     // ---------------------------------------------------------------- 日夜 / 关于
@@ -2426,6 +2723,11 @@ class SettingsCenter(
 
     private fun toast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        removeCallbacks(permRuntimeFallback)
     }
 
     override fun computeScroll() {

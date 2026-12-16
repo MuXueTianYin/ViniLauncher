@@ -1,0 +1,67 @@
+e03-launcher v0.20.0 验收记录 2026-12-17
+
+== 需求与人工确认 ==
+需求：默认设置 →「权限自检」把需要申请的权限都列出来，并提供一键申请。
+人工确认：
+1) 交互 =「顺序引导全部申请（推荐）」：新增「一键申请」按钮；先合并弹出定位/存储运行时授权弹窗；随后自动按未授权清单依次打开系统页（默认桌面→通知使用权→电池优化→悬浮窗），返回桌面后自动检测并继续下一项；全部完成后提示仍有多少项未授权。
+2) 清单范围 =「可授权项 + 系统签名项（推荐）」：上方列用户可操作权限（默认桌面、媒体会话读取/通知使用权、定位（天气）、电池优化、悬浮窗（常驻 Dock）、存储（壁纸/文件））；下方只读分区展示 system 包自动授予的签名权限（分屏/触摸注入、可信虚拟屏、最近任务、状态栏/系统写入、媒体会话控制、重启/热点/ADB、系统身份）。
+
+== 代码变更（精准、最小改动） ==
+- MainActivity.kt：
+  * 抽出 neededRuntimePermissions()（定位、Android 9 WRITE_EXTERNAL_STORAGE、Android 10–12 READ_EXTERNAL_STORAGE），启动时沿用 REQ_LOCATION 请求。
+  * 新增 requestRuntimePermissionsForGuide(): Boolean（合并请求缺失运行时权限，REQ_PERMISSION_GUIDE=1002；无事可做返回 false）。
+  * onRequestPermissionsResult 兼容 REQ_LOCATION/REQ_PERMISSION_GUIDE：定位授予刷新天气；引导请求回调 launcher.onPermissionGuideResult()。
+  * 新增 onPause() → launcher.onLauncherPaused()，供权限引导识别“已离开桌面去系统授权页”。
+- HomeGuard.request(context): 返回 Boolean（已强制生效或已打开申请页 true，全部失败 false）；原有调用点忽略返回值，行为不变。
+- MediaBridge.openNotificationAccess(context): 返回 Boolean（打开通知使用权系统页是否成功）。
+- LauncherView.kt：
+  * onResume 末尾 (overlay as? SettingsCenter)?.onHostResume()；新增 onLauncherPaused() → SettingsCenter.onHostPaused()；新增 onPermissionGuideResult() → SettingsCenter.onRuntimePermissionResult()。
+- SettingsCenter.kt：
+  * 权限自检页重排（右栏 440..1876，面板底 1056）：
+    - 「权限自检」标题 366；右上「一键申请（N）」/「申请中 i/N」/「全部已授权」胶囊 1636..1856×342..390。
+    - 用户可授权清单卡 402..672：6 行（行高 42、标题 20、状态 18、仅未授权项显示「去申请」胶囊），行间细分隔线。
+    - 一键申请说明 698；「系统签名权限（安装 system 包后自动授予）」标题 730；签名清单卡 748..1046：7 行（行高 40、标题 18、状态右对齐；含系统身份「平台签名 / 系统 UID」）；保留状态栏行「立即应用」。
+  * 状态口径：默认桌面 HomeGuard.isDefault；媒体会话 MEDIA_CONTENT_CONTROL || 通知使用权（系统已授权时无需再申请通知使用权）；定位 checkSelfPermission(ACCESS_COARSE_LOCATION)；电池优化 PowerManager.isIgnoringBatteryOptimizations；悬浮窗 Settings.canDrawOverlays || INTERNAL_SYSTEM_WINDOW（system 包显示“系统包免申请”）；存储 SDK<=28 需 WRITE+READ、SDK 29..32 需 READ、SDK>=33 免申请；签名项分别校 INTERNAL_SYSTEM_WINDOW+INJECT_EVENTS、ADD_TRUSTED_DISPLAY（<31 系统无需）、REMOVE_TASKS+REAL_GET_TASKS、WRITE_SECURE_SETTINGS、MEDIA_CONTENT_CONTROL、REBOOT/TETHER_PRIVILEGED/NETWORK_SETTINGS/MANAGE_USB/READ_LOGS。
+  * 一键申请状态机（PermStep：RUNTIME/HOME/NOTIFY/BATTERY/OVERLAY）：
+    - pendingGuideSteps() 顺序：RUNTIME（定位或存储未授权时合并一次）→ HOME → NOTIFY → BATTERY → OVERLAY；button 上的 N 为用户可授权未完成行数。
+    - startPermGuide() → runNextPermStep()：发起对应请求/系统页；无法打开或已生效则 completePermStepAndContinue() 立即进入下一项；打开成功则等待返回。
+    - onHostPaused() 置 permHostLeft=true；onHostResume() 仅在 permHostLeft 为 true 时完成当前外部页步骤并自动进入下一项（避免运行时权限回调与 onResume 顺序差异造成误跳过下一步）；RUNTIME 步骤以 onRuntimePermissionResult() 推进，另设 600ms 兜底 Runnable。
+    - finishPermGuide()：汇总剩余未授权项数 toast「权限申请已完成」/「权限申请流程结束，仍有 N 项未授权」，日志记录 remaining。
+    - 每步日志：E03/Setting「一键申请权限开始/步骤/结束」；onDetachedFromWindow 移除兜底回调。
+- 版本：0.19.0(19) → 0.20.0(20)。
+
+== 自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 62 条 / 10 个测试类，failures=0 errors=0
+产物：
+- app-debug.apk    4735616 B  sha256=a6e37e0bb89b9e4356eb3e47825258f01c7274ed88e645aefba3e9a3b6468eff
+- app-release.apk  4065873 B  sha256=b4e1a289aa31229e3a4bb0bd92119405a91705ee7e78ab4d5ab4ee511b680f37
+- app-system.apk   4066321 B  sha256=17e7e6c4c12de55b352bfdb004d6c17bff2c519a1357cf768df7f721e20bc09a
+设备安装：versionName=0.20.0-system、versionCode=20、userId=1000。
+
+== MuMu 实测（emulator-5560，Android 12 API 32，1600×900@240dpi） ==
+1) 最终页面布局（system 0.20.0-system，截图 01）：
+   - 按钮「一键申请（1）」（仅电池优化未忽略）；用户清单 6 行：默认桌面=已是默认桌面、媒体会话读取（通知使用权）=系统已授权、定位（天气）=已授权、电池优化=未忽略（后台可能被清）+去申请、悬浮窗（常驻 Dock）=系统包免申请、存储（壁纸/文件）=已授权。
+   - 签名清单 7 行全部「已授权」：分屏/触摸注入、可信虚拟屏、最近任务、状态栏/系统写入（含「立即应用」）、媒体会话控制、重启/热点/ADB、系统身份（平台签名是 · 系统 UID 是（1000））；全部在面板高度内无截断。
+2) system 包一键申请（电池优化）：
+   - 点击后日志「一键申请权限开始 steps=BATTERY」「一键申请权限步骤 step=BATTERY index=1 total=1」；按钮变「申请中 1/1」；系统弹出「要允许应用始终在后台运行吗？」（截图 02）。
+   - 允许路径（功能实现阶段同 system 包实测）：点击允许 → `dumpsys deviceidle whitelist` 出现 `user,com.e03.launcher,1000`；日志「一键申请权限结束 remaining=0」；页面电池优化变「已忽略（后台更稳）」、按钮「全部已授权」、toast「权限申请已完成」。
+   - 拒绝路径（最终 0.20.0-system，截图 03）：点拒绝 → onPause/onResume 后自动结束 → 日志「一键申请权限结束 remaining=1」，toast「权限申请流程结束，仍有 1 项未授权」，页面恢复「未忽略（后台可能被清）」与「一键申请（1）」，无卡死/无循环。
+3) debug 包完整顺序引导（临时安装 app-debug.apk 验证，验证后已卸载并恢复 system 包）：
+   - 初始待申请 4 项（默认桌面、通知使用权、电池优化、悬浮窗）；点击一键申请：
+     `一键申请权限开始 steps=HOME,NOTIFY,BATTERY,OVERLAY`
+     自动依次打开「通知使用权」详情（开启开关并允许 → 返回两次）→ 自动打开电池优化弹窗（允许）→ 自动打开「显示在其他应用的上层」并进入 E03桌面 详情（开启开关 → 返回两次）→ `一键申请权限结束 remaining=1`；页面状态实时变为：通知使用权已授权、电池优化已忽略、悬浮窗已允许，默认桌面未设为默认桌面（MuMu 上 debug 包无法静默强制桌面，RoleManager 请求页一闪即回；system 包启动 `HomeGuard.enforce` 静默生效为默认桌面，既有行为）。
+   - 运行时权限步骤：卸载前以 `pm revoke` 重置定位/存储 + 移除电池白名单后再次一键申请：
+     `一键申请权限开始 steps=RUNTIME,HOME,BATTERY`
+     `步骤 step=RUNTIME index=1 total=3` → 请求合并的定位+存储权限（MuMu 对该 adb 安装的 debug 包直接回调授予，`dumpsys package` 两项 granted=true；真机/普通环境会显示系统权限弹窗，回调走 onRequestPermissionsResult→onRuntimePermissionResult 同一路径）→ 自动 `step=HOME`（快速跳过）→ `step=BATTERY` 并打开电池优化弹窗 → 允许后 `一键申请权限结束 remaining=1`。证明运行时回调、外部页返回、无页可开跳过均能正确推进。
+4) 保留功能：点击签名区状态栏行「立即应用」→ toast「系统栏策略已应用」，原立即应用能力保留。
+5) 环境恢复：卸载 debug 包 → 重新安装 0.20.0-system（uid 1000）→ 恢复原 launcher_prefs.xml（classic 五卡、右侧音乐卡、左侧自动高德）→ 启动日志 `已强制设为默认桌面 ... ok=true`、`启动默认播放器 from=netease ok=true`；电池白名单已移除（与测试前一致：未忽略）；5560 最终保留 0.20.0-system 与默认设置页打开状态。
+
+== 备注 ==
+- 无法由应用直接授予的系统权限：运行时权限走系统弹窗；默认桌面/通知使用权/电池优化/悬浮窗走系统页顺序引导，返回后自动续接；签名级权限仅 system 包（平台签名 + uid 1000）安装后自动授予，页内只读展示状态及权限名。
+- 真机 Android 9/10 差异：定位/存储按 SDK 版本筛选（Android 9 同时请求读写存储）；悬浮窗/通知使用权/默认桌面/电池优化系统页由系统提供，Intent 失败时回退应用详情页并跳过该步。
+
+== 证据截图 ==
+01-settings-permission-guide.png   默认设置·权限自检：一键申请（1）+ 用户可授权 6 项 + 系统签名权限 7 项（含系统身份）
+02-battery-permission-dialog.png   点击一键申请：按钮显示「申请中 1/1」并弹出电池优化系统弹窗
+03-flow-finished-toast.png         拒绝后一键申请正常结束：toast「权限申请流程结束，仍有 1 项未授权」

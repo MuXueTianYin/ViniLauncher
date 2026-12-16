@@ -30,6 +30,7 @@ import com.e03.launcher.ui.pages.WallpaperPickerPage
 class MainActivity : Activity() {
     private companion object {
         const val REQ_LOCATION = 1001
+        const val REQ_PERMISSION_GUIDE = 1002
         const val REQ_WALLPAPER = 0x5101
         const val REQ_WALLPAPER_NIGHT = 0x5104
     }
@@ -45,6 +46,11 @@ class MainActivity : Activity() {
         launcher = view
         setContentView(view)
         if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT) view.openSplit()
+        val needed = neededRuntimePermissions()
+        if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), REQ_LOCATION)
+    }
+
+    private fun neededRuntimePermissions(): List<String> {
         val needed = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -59,7 +65,15 @@ class MainActivity : Activity() {
         ) {
             needed.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), REQ_LOCATION)
+        return needed
+    }
+
+    /** 权限自检「一键申请/去申请」调用：合并弹出定位/存储运行时权限；无事可做返回 false。 */
+    fun requestRuntimePermissionsForGuide(): Boolean {
+        val needed = neededRuntimePermissions()
+        if (needed.isEmpty()) return false
+        requestPermissions(needed.toTypedArray(), REQ_PERMISSION_GUIDE)
+        return true
     }
 
     override fun onResume() {
@@ -70,6 +84,11 @@ class MainActivity : Activity() {
             serviceStarted = true
             runCatching { startForegroundService(Intent(this, LauncherBackendService::class.java)) }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        launcher?.onLauncherPaused()
     }
 
     override fun onStop() {
@@ -84,10 +103,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_LOCATION) {
+        if (requestCode == REQ_LOCATION || requestCode == REQ_PERMISSION_GUIDE) {
             val locGranted = permissions.indexOf(Manifest.permission.ACCESS_COARSE_LOCATION)
                 .let { it >= 0 && grantResults.getOrNull(it) == PackageManager.PERMISSION_GRANTED }
             if (locGranted) WeatherBridge.refresh(this)
+            if (requestCode == REQ_PERMISSION_GUIDE) launcher?.onPermissionGuideResult()
         }
     }
 

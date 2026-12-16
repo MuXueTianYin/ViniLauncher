@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.20.0] - 2026-12-17
+
+默认设置 →「权限自检」重排为「用户可授权清单 + 系统签名权限只读清单」，并新增顺序引导的「一键申请」。
+
+### 新增/变更
+
+- **权限自检清单（`SettingsCenter.drawNative`）**：
+  - 上方 6 项用户可授权：默认桌面、媒体会话读取（通知使用权）、定位（天气）、电池优化、悬浮窗（常驻 Dock）、存储（壁纸/文件）；未授权项显示状态说明与「去申请」胶囊，已授权显示绿色状态；各行状态按真实系统接口判定（`HomeGuard.isDefault`、`MEDIA_CONTENT_CONTROL || notificationAccessGranted`、`checkSelfPermission`、`isIgnoringBatteryOptimizations`、`canDrawOverlays || INTERNAL_SYSTEM_WINDOW`、按 SDK 版本判定存储权限）。
+  - 下方 7 项 system 签名权限只读清单：分屏/触摸注入（INTERNAL_SYSTEM_WINDOW、INJECT_EVENTS）、可信虚拟屏（ADD_TRUSTED_DISPLAY）、最近任务（REMOVE_TASKS、REAL_GET_TASKS）、状态栏/系统写入（WRITE_SECURE_SETTINGS，保留「立即应用」）、媒体会话控制（MEDIA_CONTENT_CONTROL）、重启/热点/ADB（REBOOT、TETHER_PRIVILEGED、NETWORK_SETTINGS、MANAGE_USB、READ_LOGS）、系统身份（平台签名/系统 UID）。
+  - 右上角「一键申请（N）」/「申请中 i/n」/「全部已授权」胶囊（1636..1856×342..390），下方说明文案；用户卡 402..672、签名卡 748..1046，全部在面板高度内。
+- **一键申请顺序引导（`SettingsCenter` 状态机 + `MainActivity`/`LauncherView`/`HomeGuard`/`MediaBridge` 回调）**：
+  - 步骤顺序：`RUNTIME`（定位/存储缺失时合并一次 `requestPermissions`）→ `HOME` → `NOTIFY` → `BATTERY` → `OVERLAY`；日志 `一键申请权限开始/步骤/结束`。
+  - `MainActivity.requestRuntimePermissionsForGuide()`（REQ_PERMISSION_GUIDE=1002）合并请求缺失运行时权限，`onRequestPermissionsResult` 回调 `LauncherView.onPermissionGuideResult()` → `SettingsCenter.onRuntimePermissionResult()`；`MainActivity.onPause()` → `LauncherView.onLauncherPaused()` → `SettingsCenter.onHostPaused()`，返回时 `LauncherView.onResume()` → `SettingsCenter.onHostResume()`，通过 `permHostLeft` 守卫避免回调与 onResume 顺序差异误跳过下一步；`RUNTIME` 另设 600ms 兜底。
+  - `HomeGuard.request(context): Boolean` 与 `MediaBridge.openNotificationAccess(context): Boolean` 返回是否已生效/已打开，无法打开/已满足时自动跳过并继续下一项；结束 toast「权限申请已完成」或「权限申请流程结束，仍有 N 项未授权」并记录 remaining。
+- 版本：`0.19.0`（19）→ `0.20.0`（20）。
+
+### 验证
+
+- 62 条 JVM 单测（10 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 成功；system 包 4,066,321 B、SHA-256 `17e7e6c4…bc09a`，`0.20.0-system` / `userId=1000`。
+- MuMu 5560：权限页最终布局截图；system 包一键申请电池优化（弹窗「申请中 1/1」→ 允许后白名单生效 remaining=0/按钮「全部已授权」；最终包点击拒绝 → remaining=1 正常结束不卡死）；临时 debug 包验证 `HOME,NOTIFY,BATTERY,OVERLAY` 与 `RUNTIME,HOME,BATTERY` 顺序自动续接（通知使用权/悬浮窗/电池优化状态实时更新）；恢复 system 包、默认桌面与原偏好。证据：`docs/evidence/v0.20.0/00-verify-v0200.txt` + 3 张截图。
+
 ## [0.19.0] - 2026-12-16
 
 重新实现第二页右侧「可切换内嵌应用」并改为**隔离设计**（左侧高德零改动、开机/首页绝不启动右侧虚拟屏）；桌面卡片方案 2/3 替换为「右侧竖排」「双卡大组件」；诊断日志页 UI 按规范重排。
