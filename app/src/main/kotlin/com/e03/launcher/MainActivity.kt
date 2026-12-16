@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import com.e03.launcher.core.ImagePicker
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.TaskScheduler
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.key.HomeKeyRuntime
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
         val view = LauncherView(this)
         launcher = view
         setContentView(view)
+        if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT) view.openSplit()
         val needed = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -156,12 +158,14 @@ class MainActivity : Activity() {
         )
         // 屏幕尺寸 / 密度变化（如 wm density）后立即重新采集平台信息
         hideSystemUi()
-        launcher?.onResume()
+        launcher?.refreshPlatform()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+        if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT) {
+            launcher?.openSplit()
+        } else if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             when (HomeKeyRuntime.onHomeIntent(Prefs(this))) {
                 HomeKeyRuntime.Action.SHOW_RECENTS -> launcher?.showRecentsFromHome()
                 else -> launcher?.onHomeIntent()

@@ -45,6 +45,8 @@ object MediaBridge {
     private var controller: MediaController? = null
     private var qqPayload: QqBridge.Payload? = null
     private var lastPkg: String = ""
+    private var lastLrc: String? = null
+    private var lastTimeline: LyricTimeline? = null
     private val main = Handler(Looper.getMainLooper())
 
     fun get(): MediaBridge = this
@@ -113,7 +115,7 @@ object MediaBridge {
         } else 0L
         val position = if (duration > 0L) (base + elapsed).coerceAtMost(duration) else base + elapsed
         val embedded = embeddedLyric(meta)
-        val lyrics = LrcParser.parse(embedded) ?: OnlineLyrics.cached(title, artist)
+        val lyrics = parsedLyrics(embedded) ?: OnlineLyrics.cached(title, artist)
         val onlineAllowed = prefs?.onlineLyricEnabled != false
         if (lyrics == null && onlineAllowed && title.isNotBlank()) {
             OnlineLyrics.request(title, artist) { invalidate() }
@@ -137,7 +139,7 @@ object MediaBridge {
     }
 
     private fun qqSnapshot(qq: QqBridge.Payload, selectedId: String): MediaSnapshot {
-        val lyrics = LrcParser.parse(qq.lyric) ?: OnlineLyrics.cached(qq.title, qq.artist)
+        val lyrics = parsedLyrics(qq.lyric) ?: OnlineLyrics.cached(qq.title, qq.artist)
         val onlineAllowed = prefs?.onlineLyricEnabled != false
         if (lyrics == null && onlineAllowed && qq.title.isNotBlank()) {
             OnlineLyrics.request(qq.title, qq.artist) { invalidate() }
@@ -158,6 +160,14 @@ object MediaBridge {
             lyricWipe = if (lyrics != null && index >= 0) lyrics.wipeFraction(qq.positionMs, index, qq.durationMs) else 0f,
             lyricPending = lyrics == null && onlineAllowed && OnlineLyrics.isPending(qq.title, qq.artist),
         )
+    }
+
+    private fun parsedLyrics(raw: String?): LyricTimeline? {
+        if (raw != lastLrc) {
+            lastTimeline = LrcParser.parse(raw)
+            lastLrc = raw
+        }
+        return lastTimeline
     }
 
     private fun embeddedLyric(meta: MediaMetadata): String? {

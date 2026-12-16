@@ -44,12 +44,12 @@ import kotlin.math.roundToInt
  * [failed] / [available] 通知宿主显示占位，绝不留下黑屏。
  * 不依赖 `android.app.ActivityView`（Android 12 上该类不存在）。
  *
- * v0.13.0 任务隔离：
+ * 任务隔离：
  * - 绝不自动把其它屏任务迁移进虚拟屏（高德 MainMapActivity 是 singleTask，跨屏搬运会触发
  *   配置重建/焦点错乱导致桌面冻结）；
- * - 其它屏已有 singleTask 应用任务时改为占位提示，只有用户显式点「重试」才回收其它屏任务后在
+ * - 其它屏已有 singleTask 应用任务时改为占位提示，只有用户显式点「重启到分屏」才回收主屏任务后在
  *   虚拟屏新开；支持多实例的应用用 FLAG_ACTIVITY_MULTIPLE_TASK 在虚拟屏开独立任务；
- * - 支持桌面就绪 10 秒后后台预热（离屏 ImageReader Surface 建虚拟屏并启动应用），切到分屏页时
+ * - 高德按需启动。其它应用支持桌面就绪 10 秒后后台预热（离屏 ImageReader Surface），切到分屏页时
  *   直接重绑 TextureView Surface。
  */
 class MapEmbed(context: Context) : FrameLayout(context) {
@@ -78,6 +78,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     /** 建屏失败 / 启动失败 / 超时无画面 / 应用拒绝多屏：宿主据此隐藏嵌入、露出占位。 */
     var failed: Boolean = false
         private set
+    var occupied: Boolean = false
+        private set
     var failReason: String = ""
         private set
     var onFailed: ((String) -> Unit)? = null
@@ -92,10 +94,12 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var surfaceTexture: SurfaceTexture? = null
     private var framesSeen = false
     private var readyNotified = false
+    private var hostForeground = false
+
+    private fun showingMap() = hostForeground && isShown
 
     private val texture: TextureView = TextureView(context).apply {
         isOpaque = true
-        isClickable = true
         background = null
     }
 
@@ -103,6 +107,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var textureSurface: Surface? = null
     private var displayId: Int = -1
     private var inputForwarder: Any? = null
+    private var forwardMethod: Method? = null
+    private var properties = emptyArray<MotionEvent.PointerProperties>()
+    private var coords = emptyArray<MotionEvent.PointerCoords>()
     private var inputManager: Any? = null
     private var injectMethod: Method? = null
     private var setDisplayIdMethod: Method? = null
@@ -128,6 +135,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var surfaceAttachAt = 0L
     private var lockPending = false
     private var lockWaits = 0
+    private var rotationRetried = false
 
     // 后台预热（离屏 ImageReader Surface）
     private var prewarmMode = false
@@ -139,8 +147,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var singleTaskCached: Boolean? = null
     private var mainDisplayListener: DisplayManager.DisplayListener? = null
     private val prewarmCheck = Runnable { checkPrewarm() }
-    private val focusTouch40 = Runnable { restoreLauncherFocus("touch") }
-    private val focusTouch180 = Runnable { restoreLauncherFocus("touch") }
+    private val restoreFocus = Runnable { restoreLauncherFocus() }
 
     /** 设计坐标 → 实际屏幕像素的缩放（与 LauncherView 的 content 缩放一致）。 */
     private fun screenScale(): Float {
@@ -168,8 +175,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val dm = android.util.DisplayMetrics()
         @Suppress("DEPRECATION")
         runCatching { display.getRealMetrics(dm) }
-        val cfg = resources.configuration
-        return "rot=${display.rotation},real=${dm.widthPixels}x${dm.heightPixels},density=${dm.densityDpi},orient=${cfg.orientation},cfg=${cfg.screenWidthDp}x${cfg.screenHeightDp}"
+        return "rot=${display.rotation},real=${dm.widthPixels}x${dm.heightPixels},density=${dm.densityDpi}"
     }
 
     private fun mainDisplaySnapshot(): String = runCatching {
@@ -203,10 +209,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     "pkg" to appPkg, "view" to "${w}x$h", "available" to available,
                     "failed" to failed, "embed" to diagnosticSummary(),
                 )
-                if (available && !failed) {
-                    if (virtualDisplay != null) needsWake = true
-                    ensureDisplay(st, w, h)
-                }
+                ensureAlive()
             }
 
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
@@ -221,16 +224,22 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     "pkg" to appPkg, "display" to displayId, "view" to "${texture.width}x${texture.height}",
                     "embed" to diagnosticSummary(),
                 )
-                runCatching { virtualDisplay?.surface = null }
-                textureSurface?.let { runCatching { it.release() } }
-                textureSurface = null
+                if (surfaceTexture !== st) return true
+                detachOutput()
                 surfaceTexture = null
-                needsWake = true
                 return true
             }
 
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
-                if (!launched || displayId <= 0 || failed || framesSeen) return
+                if (framesSeen || !launched || displayId <= 0 || failed || !showingMap() ||
+                    st !== surfaceTexture || textureSurface == null || prewarmMode) return
+                val tasks = runningAppTasks()
+                if (tasks.none { isOnOurDisplay(it) == true }) {
+                    if (tasks.isNotEmpty() && isSingleTaskApp() && tasks.all { isOnOurDisplay(it) == false }) {
+                        occupiedElsewhere(tasks, "firstFrame")
+                    }
+                    return
+                }
                 framesSeen = true
                 healthMisses = 0
                 healthRelaunchStreak = 0
@@ -246,11 +255,12 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                         LogTags.NAV_UI, "分屏嵌入已出画面",
                         "pkg" to appPkg, "display" to displayId, "elapsedMs" to elapsed, "attachMs" to attachMs,
                         "view" to "${texture.width}x${texture.height}", "vd" to virtualDisplaySnapshot(),
-                        "mainDisplay" to mainDisplaySnapshot(), "tasks" to taskSnapshot(runningAppTasks()),
+                        "mainDisplay" to mainDisplaySnapshot(), "tasks" to taskSnapshot(tasks),
                     )
-                    post { onReady?.invoke() }
+                    val output = textureSurface
+                    post { if (output === textureSurface && framesSeen && showingMap()) onReady?.invoke() }
                     // 出画面后系统输入焦点可能切到虚拟屏，拉回主屏桌面
-                    handler.postDelayed({ restoreLauncherFocus("firstFrame") }, 200L)
+                    handler.postDelayed(restoreFocus, 200L)
                 }
             }
         }
@@ -264,8 +274,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             LogTags.NAV_UI, "分屏嵌入视图挂载",
             "mainDisplay" to mainDisplaySnapshot(), "embed" to diagnosticSummary(),
         )
-        // 清掉上次进程/虚拟屏残留的焦点显示，保证 HOME/返回键先落在主屏桌面
-        handler.postDelayed({ restoreLauncherFocus("attach") }, 300L)
     }
 
     override fun onDetachedFromWindow() {
@@ -315,10 +323,15 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         mainDisplayListener = null
     }
 
-    /** 设置要内嵌的分屏应用包名（空串 = 不启用）；[restart] 为 true 时同包名也重建重试（允许显式回收其它屏任务）。 */
-    fun setTarget(pkg: String?, restart: Boolean = false) {
+    /** [restart] 优先重接已有画面，只有明确同意 [reclaim] 才可回收主屏任务。 */
+    fun setTarget(pkg: String?, restart: Boolean = false, reclaim: Boolean = false) {
         val target = pkg?.trim().orEmpty()
         if (!restart && configured && target == appPkg) return
+        if (restart && !reclaim && isEmbeddedRunning(target)) {
+            detachOutput()
+            ensureAlive()
+            return
+        }
         configured = true
         releaseDisplay()
         framesSeen = false
@@ -334,8 +347,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         appPkg = target
         appLabel = if (target.isEmpty()) "" else SplitScreen.label(context, target)
         failed = false
+        occupied = false
         failReason = ""
-        allowReclaim = restart && target.isNotEmpty()
+        allowReclaim = restart && reclaim && target.isNotEmpty()
         available = target.isNotEmpty() && runCatching {
             val pm = context.packageManager
             pm.getLaunchIntentForPackage(target) != null || SplitScreen.isAmap(target)
@@ -351,7 +365,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             "singleTask" to (if (available) isSingleTaskApp() else false),
             "mainDisplay" to mainDisplaySnapshot(),
         )
-        if (available && isShown && texture.isAvailable) {
+        if (available && showingMap() && texture.isAvailable) {
             surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
         }
     }
@@ -365,9 +379,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             "pkg" to appPkg, "reason" to reason, "display" to displayId, "prewarm" to prewarmMode,
             "tasks" to taskSnapshot(runningAppTasks()), "mainDisplay" to mainDisplaySnapshot(),
         )
-        removeStrayTask()
         releaseDisplay()
-        post { onFailed?.invoke(reason) }
+        post { if (failed && failReason == reason) onFailed?.invoke(reason) }
     }
 
     /** 预热失败静默回退：不改 [failed]、不回调宿主，仅日志并释放预热资源。 */
@@ -402,15 +415,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         return res
     }
 
-    /** 某应用拒绝虚拟屏（任务落到主屏）且失败时，仅清理本次启动产生的新任务，避免抢占桌面。 */
-    private fun removeStrayTask() {
-        val id = strayTaskId
-        strayTaskId = -1
-        if (id <= 0 || id in baselineTaskIds) return
-        val ok = removeTaskById(id, "清理误落主屏任务")
-        Logx.i(LogTags.NAV_UI, "分屏嵌入清理误落主屏任务", "taskId" to id, "ok" to ok)
-    }
-
     private data class AppTask(
         val taskId: Int,
         val stackId: Int,
@@ -419,8 +423,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val heightDp: Int,
     )
 
-    private fun runningAppTasks(): List<AppTask> = runCatching {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
+    private fun runningAppTasks(): List<AppTask> = queryAppTasks().orEmpty()
+
+    private fun queryAppTasks(): List<AppTask>? = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
         @Suppress("DEPRECATION")
         val raw = am.getRunningTasks(80)
         raw.mapNotNull { t ->
@@ -432,13 +438,23 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 ?: PipApi.taskPublicId?.let { runCatching { it.getInt(t) }.getOrNull() }
                 ?: return@mapNotNull null
             val stack = PipApi.taskStack?.let { runCatching { it.getInt(t) }.getOrNull() } ?: -1
-            val disp = PipApi.taskDisplay?.let { runCatching { it.getInt(t) }.getOrNull() } ?: -1
+            val disp = PipApi.taskDisplay?.let { runCatching { it.getInt(t) }.getOrNull() }?.takeIf { it >= 0 }
+                ?: stackDisplayFor(id)
             val num = PipApi.taskNumActivities?.let { runCatching { it.getInt(t) }.getOrNull() } ?: -1
             if (num == 0) return@mapNotNull null
             val cfg = PipApi.taskConfig?.let { runCatching { it.get(t) as? Configuration }.getOrNull() }
             AppTask(id, stack, disp, cfg?.screenWidthDp ?: 0, cfg?.screenHeightDp ?: 0)
         }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
+
+    // API 28 的 RunningTaskInfo 缺 displayId。按 taskId 找所在栈，不凭近似尺寸回收任务。
+    private fun stackDisplayFor(id: Int): Int = runCatching {
+        val stacks = PipApi.allStackInfos?.invoke(PipApi.ams) as? List<*> ?: return -1
+        val stack = stacks.firstOrNull {
+            (PipApi.stackTasks?.get(it) as? IntArray)?.contains(id) == true
+        } ?: return -1
+        PipApi.stackDisplay?.getInt(stack) ?: -1
+    }.getOrDefault(-1)
 
     private fun ourWidthDp(): Int = if (vdW > 0) vdW * 160 / densityForScreen().coerceAtLeast(1) else 0
     private fun ourHeightDp(): Int = if (vdH > 0) vdH * 160 / densityForScreen().coerceAtLeast(1) else 0
@@ -473,7 +489,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     /** 虚拟屏上是否已有本应用存活任务（供桌面判断抽屉点击应用时是否直接切分屏页）。 */
     fun isEmbeddedRunning(pkg: String): Boolean {
         if (failed || !available || displayId <= 0 || !launched || appPkg != pkg) return false
-        return runningAppTasks().any { isOnOurDisplay(it) != false }
+        return runningAppTasks().any { isOnOurDisplay(it) == true }
     }
 
     private fun isSingleTaskApp(): Boolean {
@@ -487,7 +503,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }
         val info = comp?.let { runCatching { pm.getActivityInfo(it, 0) }.getOrNull() }
         val single = info?.launchMode == ActivityInfo.LAUNCH_SINGLE_TASK ||
-            info?.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE
+            info?.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE || (info == null && SplitScreen.isAmap(appPkg))
         singleTaskCached = single
         return single
     }
@@ -502,6 +518,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
      * @param viewH 设计坐标下的分屏视图高
      */
     fun prewarm(viewW: Int, viewH: Int) {
+        if (!hostForeground || isShown) return
         if (!configured || !available || failed || appPkg.isEmpty()) {
             Logx.i(LogTags.NAV_UI, "分屏预热跳过", "reason" to "未配置/不可用/已失败", "embed" to diagnosticSummary())
             return
@@ -526,7 +543,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         reader.setOnImageAvailableListener({ r ->
             runCatching { r.acquireLatestImage()?.close() }
             // 虚拟屏刚建好时会先输出空白帧，只有启动应用后的帧才算预热首帧
-            if (prewarmMode && launched) {
+            if (prewarmReader === r && prewarmMode && launched) {
                 if (prewarmFrames == 0) {
                     val now = SystemClock.uptimeMillis()
                     Logx.i(
@@ -577,8 +594,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private fun checkPrewarm() {
         if (!prewarmMode || displayId <= 0 || failed) return
         val tasks = runningAppTasks()
-        val onOurs = tasks.any { isOnOurDisplay(it) != false }
-        if (onOurs || prewarmFrames > 0) {
+        val onOurs = tasks.any { isOnOurDisplay(it) == true }
+        if (onOurs && prewarmFrames > 0) {
             Logx.i(
                 LogTags.NAV_UI, "分屏预热就绪",
                 "pkg" to appPkg, "display" to displayId, "prewarmFrames" to prewarmFrames,
@@ -587,8 +604,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             )
             return
         }
-        if (tasks.isNotEmpty()) {
-            markStray(tasks)
+        if (tasks.isNotEmpty() && !onOurs) {
             quietPrewarmFail("预热后任务未落到虚拟屏")
             return
         }
@@ -603,8 +619,27 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     // ------------------------------------------------------------------ 虚拟屏与输出面
 
+    /** 离开分屏时暂停输出。保留虚拟屏上的任务，重新接入后必须等新首帧。 */
+    private fun detachOutput() {
+        handler.removeCallbacks(restoreFocus)
+        handler.removeCallbacks(watchdog)
+        if (prewarmMode) return
+        if (launchPendingId > 0) {
+            releaseDisplay()
+            return
+        }
+        val surface = textureSurface ?: return
+        runCatching { virtualDisplay?.surface = null }
+        surface.release()
+        textureSurface = null
+        framesSeen = false
+        readyNotified = false
+        needsWake = true
+        onLoading?.invoke()
+    }
+
     private fun ensureDisplay(st: SurfaceTexture, w: Int, h: Int) {
-        if (w <= 0 || h <= 0 || appPkg.isEmpty() || failed) return
+        if (w <= 0 || h <= 0 || appPkg.isEmpty() || failed || !showingMap()) return
         val surface = Surface(st)
         textureSurface?.let { old -> if (old !== surface) runCatching { old.release() } }
         textureSurface = surface
@@ -620,6 +655,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             vdW = pw
             vdH = ph
             surfaceAttachAt = SystemClock.uptimeMillis()
+            framesSeen = false
+            readyNotified = false
+            needsWake = true
+            onLoading?.invoke()
             runCatching {
                 existing.surface = surface
                 if (wasPrewarm || changedSize) existing.resize(pw, ph, densityForScreen())
@@ -629,6 +668,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     "display" to displayId, "view" to "${w}x$h",
                     "reason" to "${it.javaClass.simpleName}: ${it.message}",
                 )
+                fail("分屏画面重连失败，请重试")
+                return
             }
             applyTextureTransform()
             if (wasPrewarm) {
@@ -640,9 +681,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 )
                 prewarmFrames = 0
                 releasePrewarmSurface()
-                framesSeen = false
-                readyNotified = false
-                needsWake = true
             } else {
                 Logx.i(
                     LogTags.NAV_UI, "分屏嵌入重新接上 Surface",
@@ -650,7 +688,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     "vd" to virtualDisplaySnapshot(), "tasks" to taskSnapshot(runningAppTasks()),
                 )
             }
-            ensureAlive()
+            if (launched) scheduleWatchdog()
             return
         }
         createVirtualDisplay(surface, w, h, offscreen = false)
@@ -711,8 +749,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             "view" to "${viewW}x$viewH", "createMs" to createMs, "offscreen" to offscreen,
             "vd" to virtualDisplaySnapshot(), "mainDisplay" to mainDisplaySnapshot(),
         )
-        // 先把虚拟屏锁成忽略方向请求（高德声明 screenOrientation=user，启动瞬间会把整块屏转成竖屏，
-        // MuMu 会跟着把窗口转 90°）；再告诉 WM 不要覆盖虚拟屏显示信息。
+        // 高德声明 screenOrientation=user，先锁定虚拟屏方向，避免启动时转为竖屏。
+        // 保留 WM 的显示信息更新，否则旋转监听仍读到建屏时的横屏尺寸。
         val id = displayId
         lockPending = true
         Thread({
@@ -721,8 +759,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 lockDisplayOrientation(id)
                 if (this@MapEmbed.displayId != id) return@runCatching
                 lockDisplayRotation(id)
-                if (this@MapEmbed.displayId != id) return@runCatching
-                dontOverrideDisplayInfo(id)
             }
             handler.post {
                 if (this@MapEmbed.displayId == id) {
@@ -739,8 +775,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         Logx.d(LogTags.NAV_UI, "分屏嵌入建屏准备完成", "setupMs" to (SystemClock.uptimeMillis() - setupStart), "offscreen" to offscreen)
     }
 
-    private var baselineTaskIds: Set<Int> = emptySet()
-    private var strayTaskId: Int = -1
     private var launchPendingId = -1
     private var launchWaits = 0
     private var lastLaunchAt = 0L
@@ -758,21 +792,26 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private fun pollLaunch() {
         val id = launchPendingId
         if (id <= 0 || id != displayId || virtualDisplay == null) return
+        if (!hostForeground || (!prewarmMode && (!showingMap() || textureSurface == null))) {
+            releaseDisplay()
+            return
+        }
         if (lockPending) {
             // 等后台的锁方向/冻结旋转完成（与 180ms 横屏等待重叠，通常此时已完成）
             if (lockWaits++ < 250) {
                 handler.postDelayed(launchPoll, 20L)
                 return
             }
-            lockPending = false
+            failCreate("分屏方向锁定超时，请重试", prewarmMode)
+            return
         }
         val dm = android.util.DisplayMetrics()
-        val rotation = runCatching { virtualDisplay!!.display.rotation }.getOrDefault(android.view.Surface.ROTATION_0)
+        val rotation = runCatching { virtualDisplay!!.display.rotation }.getOrDefault(-1)
         val landscape = runCatching {
             val d = virtualDisplay!!.display
             @Suppress("DEPRECATION")
             d.getRealMetrics(dm)
-            dm.widthPixels >= dm.heightPixels && rotation == android.view.Surface.ROTATION_0
+            d.isValid && SplitLaunchPolicy.landscapeReady(dm.widthPixels, dm.heightPixels, rotation)
         }.getOrDefault(false)
         // 方向没归零时持续补救（忽略方向请求 + 冻结虚拟屏旋转到 0°），最多多等约 1.2s
         if (!landscape && launchWaits == 5) {
@@ -793,7 +832,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 "mainDisplay" to mainDisplaySnapshot(),
                 "offscreen" to prewarmMode,
             )
-            launch(id)
+            if (landscape) launch(id) else failCreate("分屏未能切换到横屏，请重试", prewarmMode)
             return
         }
         launchWaits++
@@ -803,13 +842,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     /** 虚拟屏忽略 Activity 方向请求：避免高德启动瞬间把虚拟屏转成竖屏/触发外层窗口旋转。 */
     private fun lockDisplayOrientation(id: Int) {
         for ((svc, m) in PipApi.ignoreOrientation) {
+            if (m.parameterTypes.size != 2) continue
             val ok = runCatching {
                 m.isAccessible = true
-                when (m.parameterTypes.size) {
-                    2 -> if (m.parameterTypes[0] == Int::class.javaPrimitiveType) m.invoke(svc, id, true) else m.invoke(svc, true, id)
-                    1 -> m.invoke(svc, true)
-                    else -> false
-                }
+                if (m.parameterTypes[0] == Int::class.javaPrimitiveType) m.invoke(svc, id, true) else m.invoke(svc, true, id)
                 true
             }.getOrDefault(false)
             if (ok) {
@@ -850,7 +886,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val dm = runCatching { context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager }.getOrNull() ?: return
         val listener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) = Unit
-            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) {
+                if (displayId == this@MapEmbed.displayId && !failed) {
+                    failCreate("分屏显示已断开，请重试", prewarmMode)
+                }
+            }
             override fun onDisplayChanged(displayId: Int) {
                 if (displayId != this@MapEmbed.displayId || failed) return
                 val rot = runCatching { virtualDisplay?.display?.rotation }.getOrDefault(Surface.ROTATION_0)
@@ -901,12 +941,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
      */
     private val watchdog: Runnable = object : Runnable {
         override fun run() {
-            if (displayId <= 0 || !launched || framesSeen || failed || prewarmMode) return
+            if (!showingMap() || displayId <= 0 || !launched || framesSeen || failed || prewarmMode) return
             val tasks = runningAppTasks()
             val states = tasks.map { isOnOurDisplay(it) }
-            if (states.none { it != false } && tasks.isNotEmpty()) markStray(tasks)
             val hasOrUnknown = states.any { it != false }
-            if (watchdogExtends < WATCHDOG_MAX_EXTENDS && (hasOrUnknown || states.isEmpty())) {
+            if (surfaceAttachAt <= lastLaunchAt && watchdogExtends < WATCHDOG_MAX_EXTENDS && (hasOrUnknown || states.isEmpty())) {
                 watchdogExtends++
                 Logx.i(
                     LogTags.NAV_UI, "分屏嵌入等待首帧延长",
@@ -919,11 +958,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
             fail("「${appLabel.ifEmpty { "分屏应用" }}」未能在分屏中显示，可能不支持多屏")
         }
-    }
-
-    private fun markStray(tasks: List<AppTask>) {
-        val stray = tasks.firstOrNull { it.taskId !in baselineTaskIds && isOnOurDisplay(it) == false }
-        if (stray != null) strayTaskId = stray.taskId
     }
 
     private fun scheduleWatchdog() {
@@ -1014,17 +1048,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     }.getOrDefault(false)
 
     private fun reclaimOtherTasks(tasks: List<AppTask>): Boolean {
-        var allOk = true
-        for (t in tasks) {
-            val ok = removeTaskById(t.taskId, "重试回收其它屏任务")
-            Logx.i(
-                LogTags.NAV_UI, "分屏嵌入重试回收其它屏任务",
-                "pkg" to appPkg, "taskId" to t.taskId, "display" to t.displayId, "ok" to ok,
-            )
-            if (!ok) allOk = false
-        }
-        if (!allOk) return false
-        val remain = runningAppTasks().filter { isOnOurDisplay(it) == false }
+        if (!canReclaim(tasks)) return false
+        val task = tasks.single()
+        if (!removeTaskById(task.taskId, "重启到分屏")) return false
+        Logx.i(LogTags.NAV_UI, "分屏嵌入回收主屏任务", "pkg" to appPkg, "taskId" to task.taskId)
+        val remain = queryAppTasks() ?: return false
         if (remain.isNotEmpty()) {
             Logx.w(LogTags.NAV_UI, "分屏嵌入重试回收后任务仍在其它屏", "pkg" to appPkg, "remain" to taskSnapshot(remain))
             return false
@@ -1032,26 +1060,22 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         return true
     }
 
+    private fun canReclaim(tasks: List<AppTask>) =
+        tasks.singleOrNull()?.let { SplitLaunchPolicy.canReclaim(it.taskId, it.displayId) } == true
+
     private fun occupiedElsewhere(tasks: List<AppTask>, trigger: String) {
         if (prewarmMode) {
             quietPrewarmFail("任务隔离：应用已在其它屏运行($trigger)")
             return
         }
-        val reason = "「${appLabel.ifEmpty { appPkg }}」正在主屏运行"
-        launched = false
-        handler.removeCallbacks(watchdog)
-        handler.removeCallbacks(prewarmCheck)
-        handler.removeCallbacks(launchPoll)
-        strayTaskId = -1
-        failed = true
-        failReason = reason
+        occupied = canReclaim(tasks)
+        val reason = if (occupied) "「${appLabel.ifEmpty { appPkg }}」正在主屏运行" else "无法确认分屏任务所在屏幕，请重试"
         Logx.w(
             LogTags.NAV_UI, "分屏嵌入任务在其它屏，保持任务隔离不自动迁移",
             "pkg" to appPkg, "display" to displayId, "trigger" to trigger,
             "others" to taskSnapshot(tasks), "mainDisplay" to mainDisplaySnapshot(),
         )
-        releaseDisplay()
-        post { onFailed?.invoke(reason) }
+        fail(reason)
     }
 
     private fun launch(displayId: Int) {
@@ -1060,9 +1084,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         framesSeen = false
         watchdogExtends = 0
         if (Build.VERSION.SDK_INT <= 28) needsWake = true
-        val existing = runningAppTasks()
-        baselineTaskIds = existing.map { it.taskId }.toSet()
-        strayTaskId = -1
+        val existing = queryAppTasks() ?: return failCreate("无法确认分屏任务所在屏幕，请重试", prewarmMode)
+        val reclaim = allowReclaim
+        allowReclaim = false
         val pairs = existing.map { it to isOnOurDisplay(it) }
         val ours = pairs.filter { it.second == true }.map { it.first }
         val others = pairs.filter { it.second != true }.map { it.first }
@@ -1074,7 +1098,6 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 "tasks" to taskSnapshot(existing),
             )
             if (prewarmMode) schedulePrewarmCheck() else scheduleWatchdog()
-            handler.postDelayed({ restoreLauncherFocus("launchReuse") }, 300L)
             return
         }
         val singleTask = isSingleTaskApp()
@@ -1082,14 +1105,14 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             hasOwnTask = false,
             otherTaskCount = others.size,
             singleTaskApp = singleTask,
-            explicitReclaim = allowReclaim,
+            explicitReclaim = reclaim,
             offscreenPrewarm = prewarmMode,
         )
         Logx.i(
             LogTags.NAV_UI, "分屏嵌入启动决策",
             "pkg" to appPkg, "display" to displayId, "action" to action.name,
             "singleTask" to singleTask, "otherTasks" to others.size,
-            "reclaim" to allowReclaim, "prewarm" to prewarmMode,
+            "reclaim" to reclaim, "prewarm" to prewarmMode,
             "tasks" to taskSnapshot(existing), "mainDisplay" to mainDisplaySnapshot(),
         )
         when (action) {
@@ -1110,8 +1133,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
             SplitLaunchPolicy.Action.START_NEW -> Unit
         }
-        allowReclaim = false
-        val intent = buildLaunchIntent(multipleTask = true) ?: run {
+        val intent = buildLaunchIntent(multipleTask = !singleTask) ?: run {
             if (prewarmMode) quietPrewarmFail("无法构建启动 Intent") else fail("无法启动「${appLabel.ifEmpty { appPkg }}」")
             return
         }
@@ -1120,12 +1142,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         if (ok) {
             Logx.i(
                 LogTags.NAV_UI, "分屏嵌入已启动",
-                "pkg" to appPkg, "display" to displayId, "multipleTask" to true,
+                "pkg" to appPkg, "display" to displayId, "multipleTask" to !singleTask,
                 "mode" to if (prewarmMode) "prewarm" else "normal",
                 "tasksBefore" to taskSnapshot(existing), "mainDisplay" to mainDisplaySnapshot(),
             )
             if (prewarmMode) schedulePrewarmCheck() else scheduleWatchdog()
-            handler.postDelayed({ restoreLauncherFocus("launch") }, 300L)
         } else {
             if (prewarmMode) quietPrewarmFail("startOnDisplay 返回失败") else fail("启动「${appLabel.ifEmpty { appPkg }}」失败")
         }
@@ -1133,156 +1154,77 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     private fun createInputForwarder(id: Int) {
         val im = PipApi.inputManager
-        val forwarder = if (im == null) null else runCatching {
-            im.javaClass.getMethod("createInputForwarder", Int::class.javaPrimitiveType).invoke(im, id)
-        }.onFailure {
-            // Android 10+ 已无 createInputForwarder，改走 injectInputEvent；真失败在触摸时再记日志
-            Logx.d(LogTags.NAV_UI, "高德嵌入无 inputForwarder，改走 injectInputEvent", "reason" to it.javaClass.simpleName)
-        }.getOrNull()
-        inputForwarder = forwarder
         inputManager = im
-        // 反射方法只解析一次：之前每个 MOVE 事件都会 getMethods() 分配整个方法表，是拖动卡顿的来源之一
+        inputForwarder = runCatching {
+            im?.javaClass?.getMethod("createInputForwarder", Int::class.javaPrimitiveType)?.invoke(im, id)
+        }.getOrNull()
+        forwardMethod = inputForwarder?.javaClass?.methods?.firstOrNull {
+            it.name == "forwardEvent" && it.parameterTypes.size == 1 &&
+                it.parameterTypes[0].isAssignableFrom(MotionEvent::class.java)
+        }?.apply { isAccessible = true }
         injectMethod = PipApi.injectInputEvent?.also { it.isAccessible = true }
         setDisplayIdMethod = PipApi.setDisplayId?.also { it.isAccessible = true }
         Logx.i(
-            LogTags.NAV_UI,
-            "高德嵌入触摸通道",
-            "display" to id,
-            "forwarder" to (forwarder != null),
-            "inject" to (injectMethod != null),
+            LogTags.NAV_UI, "高德嵌入触摸通道", "display" to id,
+            "forwarder" to (forwardMethod != null), "inject" to (injectMethod != null && setDisplayIdMethod != null),
             "vd" to "${vdW}x$vdH",
         )
     }
 
     private fun forwardTouch(event: MotionEvent): Boolean {
-        if (displayId <= 0) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                Logx.w(
-                    LogTags.NAV_UI, "高德嵌入触摸丢弃：无虚拟屏",
-                    "action" to event.actionMasked, "x" to event.x, "y" to event.y,
-                    "view" to "${texture.width}x${texture.height}", "state" to debugState(),
-                )
-            }
-            return false
+        if (!framesSeen || alpha <= 0f || !showingMap() || displayId <= 0 || texture.width <= 0 || texture.height <= 0) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            handler.removeCallbacks(restoreFocus)
+            (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
         }
-        (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
-        val forwarder = inputForwarder
-        if (forwarder != null) {
-            val method: Method? = forwarder.javaClass.methods.firstOrNull {
-                it.name == "forwardEvent" && it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0].isAssignableFrom(MotionEvent::class.java)
+        val copy = scaledTouch(event)
+        val forward = forwardMethod
+        val result = runCatching {
+            if (forward != null) {
+                forward.invoke(inputForwarder, copy) == true
+            } else {
+                val setId = setDisplayIdMethod ?: return@runCatching false
+                setId.invoke(copy, displayId)
+                injectMethod?.invoke(inputManager, copy, 0) == true
             }
-            if (method == null) {
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    Logx.w(
-                        LogTags.NAV_UI, "高德嵌入触摸失败：forwarder 无 forwardEvent",
-                        "display" to displayId, "x" to event.x, "y" to event.y,
-                        "view" to "${texture.width}x${texture.height}", "vd" to "${vdW}x$vdH",
-                    )
-                }
-                return false
-            }
-            val result = runCatching {
-                method.isAccessible = true
-                method.invoke(forwarder, event)
-                true
-            }
-            val ok = result.getOrDefault(false)
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && !ok) {
-                Logx.w(
-                    LogTags.NAV_UI, "高德嵌入触摸转发失败",
-                    "channel" to "forwarder", "display" to displayId, "action" to event.actionMasked,
-                    "x" to event.x, "y" to event.y, "view" to "${texture.width}x${texture.height}",
-                    "vd" to "${vdW}x$vdH",
-                    "reason" to (result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "returns false"),
-                )
-            }
-            return true
         }
-        // Android 10+ 没有 createInputForwarder：按虚拟屏/视图尺寸比例换算事件 → setDisplayId → injectInputEvent
-        val im = inputManager
-        val inject = injectMethod
-        if (im == null || inject == null) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                Logx.w(
-                    LogTags.NAV_UI, "高德嵌入触摸失败：无注入通道",
-                    "display" to displayId, "inputManager" to (im != null), "inject" to (inject != null),
-                    "x" to event.x, "y" to event.y, "view" to "${texture.width}x${texture.height}",
-                    "vd" to "${vdW}x$vdH",
-                )
-            }
-            return false
-        }
-        val copy = scaledCopy(event)
-        val displayResult = runCatching {
-            setDisplayIdMethod?.invoke(copy, displayId) ?: runCatching {
-                val m = MotionEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType)
-                m.isAccessible = true
-                m.invoke(copy, displayId)
-            }.getOrThrow()
-            true
-        }
-        if (displayResult.isFailure) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                Logx.w(
-                    LogTags.NAV_UI, "高德嵌入触摸失败：setDisplayId",
-                    "display" to displayId, "action" to event.actionMasked,
-                    "x" to event.x, "y" to event.y, "scaledX" to copy.x, "scaledY" to copy.y,
-                    "view" to "${texture.width}x${texture.height}", "vd" to "${vdW}x$vdH",
-                    "reason" to (displayResult.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "unknown"),
-                )
-            }
-            copy.recycle()
-            return true
-        }
-        val scaledX = copy.x
-        val scaledY = copy.y
-        val injectResult = runCatching {
-            inject.invoke(im, copy, 0)
-            true
-        }
-        val ok = injectResult.getOrDefault(false)
-        copy.recycle()
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && !ok) {
+        val ok = result.getOrDefault(false)
+        if (!ok && event.actionMasked == MotionEvent.ACTION_DOWN) {
             Logx.w(
-                LogTags.NAV_UI, "高德嵌入触摸失败：injectInputEvent",
-                "display" to displayId, "action" to event.actionMasked,
-                "x" to event.x, "y" to event.y, "scaledX" to scaledX, "scaledY" to scaledY,
+                LogTags.NAV_UI, "高德嵌入触摸失败",
+                "channel" to (forward?.name ?: "injectInputEvent"), "display" to displayId,
+                "x" to event.x, "y" to event.y, "scaledX" to copy.x, "scaledY" to copy.y,
                 "view" to "${texture.width}x${texture.height}", "vd" to "${vdW}x$vdH",
-                "reason" to (injectResult.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "returns false"),
+                "reason" to (result.exceptionOrNull()?.toString() ?: "无可用通道或系统拒绝转发"),
             )
+            fail("无法转发分屏触摸，请检查系统权限后重试")
         }
-        // 注入到虚拟屏后系统焦点可能切到虚拟屏上的应用：按下/抬起后抢回主屏桌面焦点
-        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
-            handler.removeCallbacks(focusTouch40)
-            handler.removeCallbacks(focusTouch180)
-            handler.postDelayed(focusTouch40, 40L)
-            handler.postDelayed(focusTouch180, 180L)
+        copy.recycle()
+        // 手势结束前不抢焦点，避免拖动或缩放途中被切走。
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            handler.postDelayed(restoreFocus, 180L)
         }
         return true
     }
 
-    /** 视图坐标（设计像素）→ 虚拟屏物理像素的 MotionEvent 副本（支持多指缩放地图）。 */
-    private fun scaledCopy(event: MotionEvent): MotionEvent {
-        val vw = texture.width
-        val vh = texture.height
-        if (vw <= 0 || vh <= 0 || vdW <= 0 || vdH <= 0) return MotionEvent.obtain(event)
-        val sx = vdW.toFloat() / vw
-        val sy = vdH.toFloat() / vh
-        if (sx == 1f && sy == 1f) return MotionEvent.obtain(event)
-        val n = event.pointerCount
-        val props = Array(n) { MotionEvent.PointerProperties() }
-        val coords = Array(n) { MotionEvent.PointerCoords() }
-        for (i in 0 until n) {
-            event.getPointerProperties(i, props[i])
+    private fun scaledTouch(event: MotionEvent): MotionEvent {
+        val sx = vdW.toFloat() / texture.width
+        val sy = vdH.toFloat() / texture.height
+        val count = event.pointerCount
+        if (count > coords.size) {
+            properties = Array(count) { MotionEvent.PointerProperties() }
+            coords = Array(count) { MotionEvent.PointerCoords() }
+        }
+        for (i in 0 until count) {
+            event.getPointerProperties(i, properties[i])
             event.getPointerCoords(i, coords[i])
             coords[i].x *= sx
             coords[i].y *= sy
         }
         return MotionEvent.obtain(
-            event.downTime, event.eventTime, event.action, n, props, coords,
+            event.downTime, event.eventTime, event.action, count, properties, coords,
             event.metaState, event.buttonState, event.xPrecision * sx, event.yPrecision * sy,
-            event.deviceId, event.edgeFlags, event.source, event.flags,
+            event.deviceId, event.edgeFlags, event.source, SplitLaunchPolicy.touchFlags(Build.VERSION.SDK_INT, event.flags),
         )
     }
 
@@ -1291,11 +1233,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
      * 仅 Android 10+ 多屏多 resume 可用：Android 9 全局同时只有一个 Activity 能 RESUMED，
      * 把焦点抢回主屏会暂停虚拟屏里的承载应用（高德停画/销毁渲染面 → 分屏冻结）。
      */
-    private fun restoreLauncherFocus(trigger: String) {
-        if (Build.VERSION.SDK_INT < 29) {
-            Logx.d(LogTags.NAV_UI, "焦点回收跳过", "trigger" to trigger, "reason" to "api<29")
-            return
-        }
+    private fun restoreLauncherFocus() {
+        if (Build.VERSION.SDK_INT < 29 || !showingMap() || !framesSeen || displayId <= 0 || hasWindowFocus()) return
+        if (runningAppTasks().none { isOnOurDisplay(it) == true }) return
+        val trigger = "分屏交互结束"
         val methods = PipApi.focus
         if (methods.isEmpty()) {
             Logx.w(LogTags.NAV_UI, "焦点回收跳过", "trigger" to trigger, "reason" to "无焦点方法", "display" to displayId)
@@ -1346,7 +1287,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
             if (result.getOrDefault(false)) {
                 Logx.i(
-                    LogTags.NAV_UI, "焦点回收成功",
+                    LogTags.NAV_UI, "已请求恢复桌面焦点",
                     "trigger" to trigger, "method" to m.name, "taskId" to taskId, "rootId" to rootId,
                     "display" to displayId, "targetDisplay" to Display.DEFAULT_DISPLAY,
                 )
@@ -1366,21 +1307,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         )
     }
 
-    private fun dontOverrideDisplayInfo(id: Int) {
-        val pair = PipApi.dontOverride ?: return
-        val ok = runCatching {
-            pair.second.isAccessible = true
-            pair.second.invoke(pair.first, id)
-            true
-        }.getOrDefault(false)
-        Logx.d(LogTags.NAV_UI, "高德嵌入 dontOverrideDisplayInfo", "ok" to ok)
-    }
-
     private fun releaseDisplay() {
         if (displayId > 0 || prewarmMode) {
             Logx.d(LogTags.NAV_UI, "分屏嵌入释放虚拟屏", "pkg" to appPkg, "display" to displayId, "prewarm" to prewarmMode)
         }
-        removeStrayTask()
+        handler.removeCallbacks(restoreFocus)
         stopRotationWatcher()
         if (displayId > 0) unfreezeDisplayRotation(displayId)
         handler.removeCallbacks(launchPoll)
@@ -1389,10 +1320,12 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         launchPendingId = -1
         lockPending = false
         lockWaits = 0
-        baselineTaskIds = emptySet()
+        rotationRetried = false
         inputForwarder = null
+        forwardMethod = null
         inputManager = null
         injectMethod = null
+        setDisplayIdMethod = null
         runCatching { virtualDisplay?.surface = null }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -1401,6 +1334,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         textureSurface = null
         displayId = -1
         launched = false
+        framesSeen = false
+        readyNotified = false
         vdW = 0
         vdH = 0
         lastVW = 0
@@ -1436,45 +1371,38 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                 "textureAvail" to texture.isAvailable, "embed" to diagnosticSummary(),
             )
         }
-        if (isShown) {
+        if (showingMap()) {
             post {
+                if (!showingMap()) return@post
                 updateTapExcludeRegion()
-                if (prewarmMode && texture.isAvailable) {
-                    surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
-                } else if (virtualDisplay == null && available && !failed && texture.isAvailable) {
-                    surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
-                } else {
-                    ensureAlive()
-                }
+                ensureAlive()
             }
-            handler.postDelayed({ restoreLauncherFocus("visibility") }, 120L)
+        } else {
+            detachOutput()
         }
     }
 
     /** 桌面退到后台（Activity onStop）：Android 9 单 resumed 下回桌面需要补一次唤醒。 */
     fun onHostStopped() {
+        hostForeground = false
         Logx.i(
             LogTags.NAV_UI, "分屏宿主退到后台",
             "embed" to diagnosticSummary(), "tasks" to taskSnapshot(runningAppTasks()),
         )
-        if (Build.VERSION.SDK_INT <= 28) needsWake = true
+        if (prewarmMode && !launched) releaseDisplay() else detachOutput()
     }
 
     /** 桌面回到前台（Activity onResume 且当前在分屏页）：立即体检输出面 / 任务归属，避免停在旧帧。 */
     fun onHostResumed() {
+        hostForeground = true
+        if (!isShown) return
         Logx.i(
             LogTags.NAV_UI, "分屏宿主回到前台",
             "embed" to diagnosticSummary(), "textureAvail" to texture.isAvailable,
             "view" to "${texture.width}x${texture.height}",
             "tasks" to taskSnapshot(runningAppTasks()),
         )
-        if (!available || failed || appPkg.isEmpty()) return
-        if (displayId <= 0) {
-            if (isShown && texture.isAvailable) surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
-            return
-        }
         if (Build.VERSION.SDK_INT <= 28) needsWake = true
-        healSurfaceIfNeeded()
         ensureAlive()
     }
 
@@ -1485,36 +1413,14 @@ class MapEmbed(context: Context) : FrameLayout(context) {
      * 同时承担 Android 9 的补唤醒（不抢主屏焦点）。
      */
     fun ensureAlive() {
-        if (!available || failed || appPkg.isEmpty()) return
-        if (displayId <= 0) {
-            if (isShown && texture.isAvailable) {
-                surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
-            }
-            return
+        if (!showingMap() || !available || failed || appPkg.isEmpty() || !texture.isAvailable) return
+        if (displayId <= 0 || prewarmMode || textureSurface?.isValid != true) {
+            surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
+        } else {
+            healSurfaceIfNeeded()
         }
-        if (prewarmMode) return
-        val tasks = runningAppTasks()
-        val states = tasks.map { isOnOurDisplay(it) }
-        if (states.any { it != false }) {
-            wakeEmbeddedTaskIfNeeded()
-            return
-        }
-        // 首次建屏后还没到延迟启动时机 / 刚发起启动任务尚未出现：不要在这里抢先拉起（会绕过横屏等待）
-        if (launchPendingId > 0 || SystemClock.uptimeMillis() - lastLaunchAt < 2500L) return
-        if (tasks.isNotEmpty()) {
-            Logx.i(
-                LogTags.NAV_UI, "分屏嵌入体检：任务不在虚拟屏",
-                "pkg" to appPkg, "display" to displayId, "tasks" to taskSnapshot(tasks),
-                "mainDisplay" to mainDisplaySnapshot(),
-            )
-            occupiedElsewhere(tasks, "ensureAlive")
-            return
-        }
-        if (healthRelaunchStreak >= MAX_RELAUNCH) {
-            fail("分屏应用多次恢复失败，请点击重试")
-            return
-        }
-        relaunchForMissing("任务已消失")
+        if (prewarmMode || displayId <= 0 || launchPendingId > 0) return
+        checkRunningTask(periodic = false)
     }
 
     /**
@@ -1524,36 +1430,46 @@ class MapEmbed(context: Context) : FrameLayout(context) {
      * 3) 连续失败达到上限则回退失败占位，交给用户重试，避免无限重启。
      */
     fun healthTick() {
-        if (!available || failed || appPkg.isEmpty() || displayId <= 0 || prewarmMode) return
+        if (!showingMap() || !available || failed || appPkg.isEmpty()) return
         val now = SystemClock.uptimeMillis()
         if (now - lastHealthTickAt < HEALTH_INTERVAL_MS) return
         lastHealthTickAt = now
+        if (displayId <= 0 || prewarmMode || textureSurface?.isValid != true) {
+            ensureAlive()
+            return
+        }
+        if (launchPendingId > 0) return
+        if (virtualDisplay?.display?.rotation != Surface.ROTATION_0) {
+            // 体检可能早于旋转回调，给 WM 一轮时间完成回正。
+            if (rotationRetried) fail("分屏方向异常，请重试") else {
+                rotationRetried = true
+                lockDisplayRotation(displayId)
+            }
+            return
+        }
+        rotationRetried = false
         healSurfaceIfNeeded()
-        val tasks = runningAppTasks()
-        val states = tasks.map { isOnOurDisplay(it) }
-        if (states.any { it != false }) {
+        if (!failed) checkRunningTask(periodic = true)
+    }
+
+    private fun checkRunningTask(periodic: Boolean) {
+        val tasks = queryAppTasks() ?: return
+        if (tasks.any { isOnOurDisplay(it) == true }) {
             healthMisses = 0
             wakeEmbeddedTaskIfNeeded()
             return
         }
-        healthMisses++
-        if (healthMisses < 2) return
+        // 刚启动时任务列表可能滞后；体检连续两次未命中再处理。
+        if (periodic && ++healthMisses < 2) return
         healthMisses = 0
-        if (launchPendingId > 0 || now - lastLaunchAt < 3000L) return
-        Logx.i(
-            LogTags.NAV_UI, "分屏嵌入周期体检任务缺失",
-            "pkg" to appPkg, "display" to displayId, "tasks" to taskSnapshot(tasks),
-            "mainDisplay" to mainDisplaySnapshot(),
-        )
+        if (SystemClock.uptimeMillis() - lastLaunchAt < 3000L) return
         if (tasks.isNotEmpty()) {
-            occupiedElsewhere(tasks, "healthTick")
-            return
-        }
-        if (healthRelaunchStreak >= MAX_RELAUNCH) {
+            occupiedElsewhere(tasks, if (periodic) "healthTick" else "ensureAlive")
+        } else if (healthRelaunchStreak >= MAX_RELAUNCH) {
             fail("分屏应用多次恢复失败，请点击重试")
-            return
+        } else {
+            relaunchForMissing("任务已消失")
         }
-        relaunchForMissing("任务已消失")
     }
 
     private fun relaunchForMissing(reason: String) {
@@ -1575,7 +1491,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             "tasks" to taskSnapshot(runningAppTasks()), "mainDisplay" to mainDisplaySnapshot(),
         )
         onLoading?.invoke()
-        launch(displayId)
+        waitLandscapeThenLaunch(displayId)
     }
 
     /** VirtualDisplay 输出面丢失/绑的是旧 Surface → 重新绑定（不重启应用）。 */
@@ -1583,14 +1499,15 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val vd = virtualDisplay ?: return
         val live = textureSurface ?: return
         if (!live.isValid) return
-        val current = PipApi.vdSurface?.let { runCatching { it.invoke(vd) as? Surface }.getOrNull() } ?: return
-        if (current !== live || !current.isValid) {
+        val getter = PipApi.vdSurface ?: return
+        val current = runCatching { getter.invoke(vd) as? Surface }.getOrElse { return }
+        if (current !== live) {
             Logx.w(
                 LogTags.NAV_UI, "分屏嵌入输出面丢失，重新绑定",
                 "display" to displayId, "wasNull" to (current == null || !current.isValid),
                 "tasks" to taskSnapshot(runningAppTasks()), "vd" to virtualDisplaySnapshot(),
             )
-            runCatching { vd.surface = live }
+            surfaceTexture?.let { ensureDisplay(it, texture.width, texture.height) }
         }
     }
 
@@ -1737,12 +1654,6 @@ private object PipApi {
                 .getOrNull()?.let { svc to it }
         }
     }
-    val dontOverride: Pair<Any, Method>? by lazy {
-        wms?.let { svc ->
-            runCatching { svc.javaClass.methods.firstOrNull { it.name == "dontOverrideDisplayInfo" && it.parameterTypes.size == 1 } }
-                .getOrNull()?.let { svc to it }
-        }
-    }
     val focus: List<Pair<Any, Method>> by lazy {
         services.flatMap { svc ->
             runCatching {
@@ -1829,7 +1740,7 @@ private object PipApi {
     fun warmup() {
         // 强制 Binder 代理方法表生成与字段解析一次（调用线程：桌面启动空档的后台线程）
         atms; ams; wms; inputManager; windowSession
-        ignoreOrientation; freezeRotation; thawRotation; dontOverride
+        ignoreOrientation; freezeRotation; thawRotation
         focus; removeTask; allStackInfos; amsFocusedStack; amsFocusedTask
         injectInputEvent; setDisplayId; tapExcludeMethod; vdSurface
         taskBase; taskTop; taskId; taskPublicId; taskStack; taskDisplay; taskParent; taskConfig; taskNumActivities

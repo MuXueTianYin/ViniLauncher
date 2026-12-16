@@ -101,6 +101,9 @@ class SettingsCenter(
     private data class SliderHit(val rect: RectF, val min: Int, val max: Int, val onChange: (Int) -> Unit)
 
     private val leftPanel = Ui.rect(24f, 64f, 396f, 1056f)
+    private val leftOutline = Path().apply { addRoundRect(leftPanel, 28f, 28f, Path.Direction.CW) }
+    private val previewClip = Path()
+    private val scrimPaint = android.graphics.Paint()
     private val rightPanel = Ui.rect(420f, 64f, 1896f, 1056f)
     private val closeRect = Ui.rect(1816f, 86f, 1868f, 138f)
     private val hits = ArrayList<Hit>()
@@ -204,6 +207,7 @@ class SettingsCenter(
         ),
     )
 
+    private val navItems = navGroups.flatMap { it.second }
     private val navHits = ArrayList<Pair<RectF, String>>()
 
     override fun onDraw(canvas: Canvas) {
@@ -217,7 +221,8 @@ class SettingsCenter(
         editorHits.clear()
         sliders.clear()
         navHits.clear()
-        canvas.drawRect(0f, 64f, 1920f, 1080f, bgPaint(p.scrim))
+        scrimPaint.color = p.scrim
+        canvas.drawRect(0f, 64f, 1920f, 1080f, scrimPaint)
         Ui.card(canvas, leftPanel, 28f, strong = true)
         Ui.card(canvas, rightPanel, 28f, strong = true)
 
@@ -226,11 +231,6 @@ class SettingsCenter(
         drawClose(canvas)
         if (pickerOpen) drawSourcePicker(canvas)
         if (taskEditorOpen) drawTaskEditor(canvas)
-    }
-
-    private fun bgPaint(color: Int) = android.graphics.Paint().apply {
-        this.color = color
-        style = android.graphics.Paint.Style.FILL
     }
 
     private fun drawNav(c: Canvas) {
@@ -259,7 +259,7 @@ class SettingsCenter(
         }
         navScroll = navScroll.coerceIn(0f, navMaxScroll)
         c.save()
-        c.clipPath(Path().apply { addRoundRect(leftPanel, 28f, 28f, Path.Direction.CW) })
+        c.clipPath(leftOutline)
         var y = leftPanel.top + startCenter - navScroll
         for ((group, items) in navGroups) {
             Ui.text(c, group, 54f, y, 17f, p.textFaint, bold = true)
@@ -338,7 +338,7 @@ class SettingsCenter(
     }
 
     private fun drawPage(c: Canvas) {
-        val item = navGroups.flatMap { it.second }.firstOrNull { it.key == selectedKey }
+        val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
         Ui.text(c, title, 460f, 116f, 44f, Skin.pal.text, bold = true)
         when (selectedKey) {
@@ -997,49 +997,41 @@ class SettingsCenter(
             missing -> "未安装：${SplitScreen.label(context, pref).ifEmpty { pref }}"
             else -> "未检测到可用应用（自动）"
         }
-        section(c, "分屏应用", 166f)
-        group(c, 186f, 382f)
-        valueRow(c, 218f, "当前分屏应用", current)
-        line(c, 244f)
+        section(c, "桌面分屏", 166f)
+        group(c, 186f, 402f)
+        actionRow(c, 222f, "分屏应用", current, listOf("选择应用" to onPickSplitApp))
+        line(c, 258f)
+        actionRow(c, 294f, "自动选择", "优先使用高德地图", listOf("恢复自动" to {
+            prefs.splitAppPkg = SplitScreen.AUTO
+            onSplitAppChanged()
+            toast("分屏应用：自动（优先高德）")
+            invalidate()
+        }))
+        line(c, 330f)
         actionRow(
             c,
-            276f,
-            "选择分屏应用",
-            "默认优先高德，可改为任意已安装应用",
-            listOf("选择应用" to { onPickSplitApp() }),
-        )
-        line(c, 302f)
-        buttonRow(
-            c,
-            332f,
-            listOf(
-                "恢复自动（高德）" to {
-                    prefs.splitAppPkg = SplitScreen.AUTO
-                    onSplitAppChanged()
-                    toast("分屏应用：自动（优先高德）")
-                    invalidate()
-                },
-                "关闭分屏" to {
+            366f,
+            "分屏控制",
+            if (off) "已关闭，选择应用或恢复自动即可开启" else "",
+            buildList {
+                if (pkg != null) add("重新加载" to {
+                    onReloadSplit()
+                    toast("正在重新加载分屏应用…")
+                })
+                if (!off) add("关闭分屏" to {
                     prefs.splitAppPkg = SplitScreen.OFF
                     onSplitAppChanged()
                     toast("已关闭分屏")
                     invalidate()
-                },
-                "重新加载" to {
-                    onReloadSplit()
-                    toast("正在重新加载分屏应用…")
-                },
-            ),
+                })
+            },
         )
-        Ui.text(c, "第二页分屏卡内嵌显示所选应用并支持触摸；未选应用、应用不支持多屏或超时无画面时自动回退占位，不会黑屏。", 460f, 426f, 18f, p.textFaint)
-        Ui.text(c, "也可以直接点击第二页分屏占位上的「选择分屏应用」添加。", 460f, 458f, 18f, p.textFaint)
+        Ui.text(c, "在桌面第二页使用分屏，需安装 system 版。部分应用仅支持主屏，可在分屏页重试或更换应用。", 460f, 436f, 18f, p.textDim)
 
-        section(c, "系统画中画", 508f)
-        group(c, 528f, 704f)
-        valueRow(c, 560f, "系统画中画设置", "用于在系统层二次更改画中画 / 分屏软件与权限")
-        button(c, 460f, 592f, "打开系统画中画设置", 280f) { openPiPSettings() }
-        Ui.text(c, "若车机没有系统画中画设置页，会自动回退到所选应用详情 / 系统设置。", 460f, 674f, 18f, p.textFaint)
-        Ui.text(c, "内嵌依赖 VirtualDisplay（需 system 包）；部分应用仅允许主屏显示，会在约 6 秒内提示无法显示并提供重试 / 更换应用。", 460f, 742f, 18f, p.textFaint)
+        section(c, "系统画中画", 494f)
+        group(c, 514f, 586f)
+        actionRow(c, 550f, "画中画权限", "由 Android 管理，与桌面分屏相互独立", listOf("打开设置" to { openPiPSettings() }))
+        Ui.text(c, "若车机没有画中画设置页，将尝试打开应用详情或系统设置。", 460f, 620f, 18f, p.textDim)
     }
 
     private fun openPiPSettings() {
@@ -1100,7 +1092,7 @@ class SettingsCenter(
             usingDefault -> "默认日夜壁纸 · ${spec.name}"
             else -> "${spec.name} · ${spec.desc}"
         })
-        switchRow(c, 242f, "默认日夜壁纸（随日夜模式自动切换）", prefs.wallpaperDefaultDayNight) { on ->
+        switchRow(c, 242f, "使用默认壁纸（夜间自动调暗）", prefs.wallpaperDefaultDayNight) { on ->
             prefs.wallpaperDefaultDayNight = on
             if (on) usePresetWallpaper(keepDefaultDayNight = true)
             onWallpaperChanged()
@@ -1454,7 +1446,7 @@ class SettingsCenter(
     }
 
     private fun canvasScrim(c: Canvas) {
-        c.drawRect(rightPanel.left, rightPanel.top, rightPanel.right, rightPanel.bottom, android.graphics.Paint().apply { color = Skin.pal.scrim })
+        c.drawRect(rightPanel, scrimPaint)
     }
 
     // ---------------------------------------------------------------- 桌面卡片（4 套固定布局 + 卡片风格）
@@ -1477,8 +1469,9 @@ class SettingsCenter(
             Ui.strokeRound(c, card, 18f, if (selected) p.accent else p.stroke, if (selected) 2.4f else 1.1f)
             val preview = Ui.rect(card.left + 10f, card.top + 10f, card.right - 10f, card.top + 120f)
             c.save()
-            val clip = Path().apply { addRoundRect(preview, 12f, 12f, Path.Direction.CW) }
-            c.clipPath(clip)
+            previewClip.rewind()
+            previewClip.addRoundRect(preview, 12f, 12f, Path.Direction.CW)
+            c.clipPath(previewClip)
             drawPresetPreview(c, preview, preset)
             c.restore()
             Ui.strokeRound(c, preview, 12f, Ui.withAlpha(p.text, if (p.dark) 0x24 else 0x18), 1f)
@@ -1923,7 +1916,7 @@ class SettingsCenter(
         val p = Skin.pal
         val info = profile
         section(c, "设备与平台", 166f)
-        group(c, 186f, 478f)
+        group(c, 186f, 488f)
         valueRow(c, 220f, "系统", "Android ${PlatformRules.androidName(info.sdkInt)}（API ${info.sdkInt}） · ${info.abi.ifEmpty { "—" }}")
         line(c, 246f)
         valueRow(c, 266f, "屏幕", "${info.screenWidth}×${info.screenHeight} · ${info.densityDpi}dpi · 缩放 ${String.format(Locale.US, "%.3f", info.designScale)}")
@@ -2317,8 +2310,9 @@ class SettingsCenter(
             val rect = Ui.rect(x, top, x + cardW, top + cardH)
             val selected = i == selectedIndex
             c.save()
-            val clip = Path().apply { addRoundRect(rect, 14f, 14f, Path.Direction.CW) }
-            c.clipPath(clip)
+            previewClip.rewind()
+            previewClip.addRoundRect(rect, 14f, 14f, Path.Direction.CW)
+            c.clipPath(previewClip)
             c.translate(rect.left, rect.top)
             WallpaperRenderer.draw(c, Wallpapers.SPECS[i], cardW, cardH, night, resources)
             c.restore()

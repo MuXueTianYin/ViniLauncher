@@ -1,0 +1,195 @@
+E03 桌面 v0.14.0  |  2026-12-16  |  本地验证
+
+[构建与签名]
+.\gradlew.bat :app:testDebugUnitTest :app:testReleaseUnitTest :app:testSystemUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline --console=plain
+BUILD SUCCESSFUL in 11s
+122 actionable tasks: 26 executed, 96 up-to-date
+统计来自 app/build/test-results/test*UnitTest 的 XML。每种变体执行同一组测试。
+aapt dump badging / xmltree 及 apksigner verify --print-certs 摘录
+debug suites=10
+tests=61
+failures=0
+errors=0
+skipped=0
+app/build/outputs/apk/debug/app-debug.apk 5349836 B AA77C6AD28003548E4C732C91F4054AF2C7F48EFC6FB7F886BFDBAEEC35034A5
+
+package: name='com.e03.launcher' versionCode='14' versionName='0.14.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+sdkVersion:'28'
+targetSdkVersion:'29'
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+release suites=10
+tests=61
+failures=0
+errors=0
+skipped=0
+app/build/outputs/apk/release/app-release.apk 4019021 B 52CBCE5D524265027136C3E4994FB971FC4DFF48C0AB1A10E891BE5AEBF4DABA
+package: name='com.e03.launcher' versionCode='14' versionName='0.14.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+sdkVersion:'28'
+targetSdkVersion:'29'
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system suites=10
+tests=61
+failures=0
+errors=0
+skipped=0
+app/build/outputs/apk/system/app-system.apk 4019429 B D51567837FB185286CEE4741E120A023CFFE2DD8EF5B8E3625DDF2C8B0C53E06
+package: name='com.e03.launcher' versionCode='14' versionName='0.14.0-system' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+sdkVersion:'28'
+targetSdkVersion:'29'
+    A: android:sharedUserId(0x0101000b)="android.uid.system" (Raw: "android.uid.system")
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+
+[故障对照]
+MuMu Android 12 API 32，1600×900 @240dpi，platform testkey，uid=1000，高德车机版 9.5.0.600013。
+旧触摸路径，16:40:55 宿主选中 task 395，虚拟屏 4 尺寸 1118×670，主屏 1600×900。
+16:40:57.241 InputDispatcher: Dropping event because there is no touchable window or gesture monitor at (248, 719) in display 4.
+17:06:36 隐藏最近任务后仍出现 task 401 / display 4 标签。
+17:07:50 私有屏仍出现 task 403 / display 6 标签。两处实验改动均已移除。
+旧旋转路径，在测试虚拟屏 9 上强制 90° 后 1 秒，WM 返回 cur=670x1118，mRotation=1，应用未收到正确旋转变化。手动恢复该测试屏后移除 dontOverrideDisplayInfo。
+
+[最终 system 包，MuMu 重启后]
+启动 E03 17:21:26，首屏无高德预热。17:21:49 在抽屉选择高德。以下为日志摘录，标签行仅保留 task 和 displayId。
+12-16 17:21:26.175  RecentTaskMonitor notifyOpenTab "id":"task:158","displayId":0
+12-16 17:21:27.228  1456  1456 D TabManager: setFocusTaskProp 158
+12-16 17:21:49.080  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=-1 launched=false failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=none main=rot=1,real=1600x900,density=240
+12-16 17:21:49.235  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=2 rotation=1 vd=id=2,rot=1,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:21:49.330  2180  2180 I E03/NavUI: 分屏嵌入启动时机 waits=0 landscape=true rotation=0 real=1118x670 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 offscreen=false
+12-16 17:21:49.410  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=315 attachMs=315 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:11.225  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=2 rotation=1 vd=id=2,rot=1,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:22:12.735  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=2 rotation=3 vd=id=2,rot=3,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:22:21.524  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:21.592  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=32497 attachMs=52 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:24.285  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:24.325  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=35230 attachMs=35 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:26.639  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=37545 attachMs=33 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:29.323  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:29.375  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=40280 attachMs=34 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:32.138  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:32.191  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=43096 attachMs=34 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:34.491  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=45396 attachMs=33 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:37.178  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:37.223  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=48129 attachMs=33 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:39.918  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:39.957  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=50862 attachMs=33 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:42.290  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=53195 attachMs=33 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:44.983  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:45.023  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=55929 attachMs=33 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:47.711  2180  2180 I E03/NavUI: 桌面入口打开分屏 pkg=com.autonavi.amapauto embed=pkg=com.autonavi.amapauto display=2 launched=true failed=false prewarm=false prewarmFrames=0 framesShown=false ready=false vd=id=2,rot=0,real=1118x670,density=200 main=rot=1,real=1600x9
+12-16 17:22:47.756  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=58662 attachMs=32 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+12-16 17:22:50.057  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=60962 attachMs=31 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=416,d=2,s=-1,894x536
+
+[仅对 E03 创建的虚拟屏 2 施加旋转，均自动回正]
+wm user-rotation -d 2 lock 1
+    init=1118x670 200dpi cur=1118x670 app=1118x670 rng=670x670-1118x1118
+    mRotation=0 mDeferredRotationPauseCount=0
+    init=900x1600 240dpi cur=1600x900 app=1600x900 rng=900x864-1600x1564
+    mRotation=1 mDeferredRotationPauseCount=0
+lock 0
+12-16 17:22:11.225  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=2 rotation=1 vd=id=2,rot=1,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+wm user-rotation -d 2 lock 3
+    init=1118x670 200dpi cur=1118x670 app=1118x670 rng=670x670-1118x1118
+    mRotation=0 mDeferredRotationPauseCount=0
+    init=900x1600 240dpi cur=1600x900 app=1600x900 rng=900x864-1600x1564
+    mRotation=1 mDeferredRotationPauseCount=0
+lock 0
+12-16 17:22:12.735  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=2 rotation=3 vd=id=2,rot=3,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+
+[触摸与切页]
+使用临时 Instrumentation 及 UiAutomation 向主屏发送 36 个双指手势事件，比例尺 500 米变为 50 米。
+每轮点主页，再从抽屉点高德 / 最近任务点高德 / Dock 分屏，三种入口按顺序重复四组。每轮交替缩放及左右拖动后读取 dumpsys input 和 dumpsys activity activities。
+cycle-1
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-2
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-3
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-4
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-5
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-6
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-7
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-8
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-9
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-10
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-11
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+cycle-12
+  FocusedDisplayId: 0
+      topResumedActivity=com.e03.launcher/.MainActivity t158
+    topResumedActivity=com.autonavi.amapauto/.MainMapActivity t416
+地图采样区 x=[128,1000)，y=[300,677)，间隔 6px。下列数字为与前一张比 RGB 绝对差之和超过 30 的像素数。第一张为双指缩放前，随后为缩放后与 12 次切页。此检查用于排除定帧。
+v14-pinched 4253/9198
+reg014-0 5062/9198
+reg014-1 4448/9198
+reg014-2 4764/9198
+reg014-3 5398/9198
+reg014-4 6454/9198
+reg014-5 7219/9198
+reg014-6 7226/9198
+reg014-7 4959/9198
+reg014-8 6958/9198
+reg014-9 4965/9198
+reg014-10 5517/9198
+reg014-11 6644/9198
+
+[回收与外部打开]
+测试机无导航路线时 force-stop 高德，记录自动重建。随后点击设置「重新加载」，外部启动 UsbFillActivity，在主屏缩放，由 MuMuManager 再次打开高德，返回分屏，最后显式点「重启到分屏」。
+12-16 17:23:24.622  2180  2180 I E03/NavUI: 分屏嵌入任务不在虚拟屏，重新拉起 pkg=com.autonavi.amapauto display=2 reason=任务已消失 attempt=1 tasks=none mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:23:24.805  2180  2180 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=2 action=START_NEW singleTask=true otherTasks=0 reclaim=false prewarm=false tasks=none mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:23:24.876  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=253 attachMs=253 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=417,d=2,s=-1,894x536
+12-16 17:23:35.066  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=2 elapsedMs=10444 attachMs=45 view=1342x804 vd=id=2,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=417,d=2,s=-1,894x536
+12-16 17:23:38.934  RecentTaskMonitor notifyOpenTab "id":"task:417","displayId":0
+12-16 17:23:40.053  1456  1456 D TabManager: setFocusTaskProp 417
+12-16 17:23:43.578  RecentTaskMonitor notifyOpenTab "id":"task:158","displayId":0
+12-16 17:23:57.314  RecentTaskMonitor notifyOpenTab "id":"task:417","displayId":0
+12-16 17:24:07.662  RecentTaskMonitor notifyOpenTab "id":"task:158","displayId":0
+12-16 17:24:07.791  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=3 rotation=1 vd=id=3,rot=1,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:24:07.901  2180  2180 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=3 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=417,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:24:10.359  2180  2180 W E03/NavUI: 分屏嵌入检测到虚拟屏旋转异常 display=4 rotation=1 vd=id=4,rot=1,real=670x1118,density=200 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:24:10.517  2180  2180 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=4 action=RECLAIM_AND_START singleTask=true otherTasks=1 reclaim=true prewarm=false tasks=id=417,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x900,density=240
+12-16 17:24:10.518  2180  2180 I E03/NavUI: 分屏嵌入回收主屏任务 pkg=com.autonavi.amapauto taskId=417
+12-16 17:24:10.610  2180  2180 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=4 elapsedMs=284 attachMs=284 view=1342x804 vd=id=4,rot=0,real=1118x670,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=418,d=4,s=-1,894x536
+  FocusedDisplayId: 0
+本轮应用及高德 am_crash / am_anr 均为 0。未对 Windows 顶栏做鼠标自动化，不能据此推断历史标签的处理结果。
+
+[兼容与界面]
+e03_api28、e03_api29，Google Play x86 1920×1080，普通 debug 包 uid 10087 / 10135。均检查启动、无高德占位、壁纸和设置，未见 com.e03.launcher 的 am_crash 或 am_anr。未验证这两个镜像的特权分屏。
+独立测试 APK 在目标进程使用 ScenePage 实际绘制经典卡和音乐大卡，传入测试长歌名与多歌手，模拟先点收藏再点播放。两个布局合计仅触发两次播放回调。测试 APK 已卸载。
+INSTRUMENTATION_RESULT: result=PASS title=我听人说思念像… 178.0 artist=Starling8 / DRODUMA… 175.0 controls=2
+INSTRUMENTATION_RESULT: result=PASS title=我听人说思念像… 178.0 artist=Starling8 / DRODUMA… 175.0 controls=2
+
+[性能采样]
+MuMu 首页第 3 张预设，gfxinfo reset 后左右滑动 4 组，每次 270ms，间隔 400ms，收集 gfxinfo 和 meminfo。优化前与本轮绘制改动后各采一组，壁纸内容与媒体会话不同。
+版本            帧数   p50/p90/p95/p99(ms)   janky/legacy    TOTAL PSS/RSS(KB)
+0.13.0           24    6/13/29/36             0/2             85144/192096
+0.14.0 绘制改动  24    5/16/20/23             0/2             81480/182260
+p90 增加 3ms，不能推断所有场景加速。该组记录在最后一次旋转监听调整前采集。
+旧预设 1,977,714 B。新预设 940,016 B，1672×941，WebP 质量 86，按索引 0..8 解码后与 PNG 的 RGB PSNR (dB) 为 36.892, 41.867, 38.959, 41.181, 36.447, 44.000, 39.626, 39.599, 42.345。

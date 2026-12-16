@@ -7,6 +7,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
 import com.e03.launcher.core.Shape
 import com.e03.launcher.core.Skin
 import kotlin.math.cos
@@ -21,7 +23,8 @@ object Ui {
         strokeJoin = Paint.Join.ROUND
     }
     private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val fontMetrics = Paint.FontMetrics()
     private val boldFont = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val normalFont = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
     private val path = Path()
@@ -102,8 +105,8 @@ object Ui {
             Align.CENTER -> Paint.Align.CENTER
             Align.RIGHT -> Paint.Align.RIGHT
         }
-        val fm = textPaint.fontMetrics
-        c.drawText(s, x, y - (fm.ascent + fm.descent) / 2f, textPaint)
+        textPaint.getFontMetrics(fontMetrics)
+        c.drawText(s, x, y - (fontMetrics.ascent + fontMetrics.descent) / 2f, textPaint)
         return textPaint.measureText(s)
     }
 
@@ -115,9 +118,7 @@ object Ui {
 
     fun fitText(s: String, size: Float, maxWidth: Float, bold: Boolean = false): String {
         if (textWidth(s, size, bold) <= maxWidth) return s
-        var end = s.length
-        while (end > 1 && textWidth(s.substring(0, end) + "…", size, bold) > maxWidth) end--
-        return s.substring(0, end) + "…"
+        return TextUtils.ellipsize(s, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
     }
 
     fun circle(c: Canvas, cx: Float, cy: Float, r: Float, color: Int) {

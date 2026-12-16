@@ -87,7 +87,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         const val PAGE_COUNT = 2
         private const val SWIPE_INTERCEPT_DESIGN = 24f
         private const val SWIPE_COMMIT_DESIGN = 80f
-        /** 桌面就绪后固定 10 秒后台预热分屏应用（不做设置项）。 */
+        /** 非高德分屏应用的后台预热延迟。 */
         private const val PREWARM_DELAY_MS = 10_000L
     }
 
@@ -143,11 +143,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
             syncLiveState()
             checkAutoTheme()
             checkWallpaperCarousel()
-            status.invalidate()
-            // 只刷新当前可见页，避免第二页内嵌高德时还每秒重绘首页/隐藏页
-            if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
-            if (page == PAGE_NAV && hostForeground) mapEmbed.healthTick()
-            dock.invalidate()
+            if (hostForeground) {
+                status.invalidate()
+                if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
+                if (page == PAGE_NAV && overlay == null) mapEmbed.healthTick()
+                dock.invalidate()
+            }
             overlayDock?.invalidate()
             handler.postDelayed(this, 1000L)
         }
@@ -185,7 +186,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
             onQuickApp = { app ->
-                if (!openInEmbeddedSplitIfRunning(app.pkg) && !InstalledApps.launch(context, app)) {
+                if (!openInSplit(app.pkg) && !InstalledApps.launch(context, app)) {
                     toast("无法打开「${app.label}」")
                 }
             }
@@ -209,7 +210,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
             onPickSplitApp = { openSplitAppPicker(fromSettings = false) }
-            onRetrySplit = { reloadSplitApp() }
+            onRetrySplit = { refreshSplitTarget(restart = true, reclaim = splitOccupied) }
             onSeek = { ms -> seekMedia(ms) }
             onSplitChange = { ratio, final -> onNavSplitChanged(ratio, final) }
         }
@@ -238,6 +239,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             embed.onFailed = { reason ->
                 nav.mapEmbedded = false
                 nav.splitFailed = true
+                nav.splitOccupied = embed.occupied
                 nav.splitFailReason = reason
                 if (page == PAGE_NAV) embed.visibility = View.GONE
                 embed.alpha = 1f
@@ -394,13 +396,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val pending = pendingAfterLauncherFront
         pendingAfterLauncherFront = null
         pending?.invoke()
-        if (page == PAGE_NAV) mapEmbed.onHostResumed()
+        mapEmbed.onHostResumed()
         schedulePrewarm()
     }
 
-    /** 桌面就绪后固定 10 秒排程一次后台预热；不做设置项。 */
+    /** 高德仅进入分屏时启动，其它分屏应用保留延时预热。 */
     private fun schedulePrewarm() {
         if (prewarmScheduled || prewarmDone) return
+        val pkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg) ?: return
+        if (SplitScreen.onDemand(pkg)) return
         prewarmScheduled = true
         Logx.i(LogTags.NAV_UI, "分屏预热已排程（桌面就绪后 10 秒）", "delayMs" to PREWARM_DELAY_MS)
         handler.postDelayed(prewarmRunnable, PREWARM_DELAY_MS)
@@ -419,10 +423,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
             return
         }
         val pkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
-        if (pkg == null || !mapEmbed.available || mapEmbed.failed) {
+        if (pkg == null || SplitScreen.onDemand(pkg) || !mapEmbed.available || mapEmbed.failed) {
             prewarmDone = true
             val reason = when {
                 pkg == null -> "无分屏应用"
+                SplitScreen.onDemand(pkg) -> "高德按需启动"
                 !mapEmbed.available -> "分屏应用不可用"
                 else -> "分屏已失败"
             }
@@ -888,7 +893,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     // ---------------------------------------------------------------- 分屏应用 & 音乐来源选择
 
     /** 按偏好解析分屏应用并配置内嵌视图；失败/未选应用时由 NavPage 显示占位，不黑屏。 */
-    private fun refreshSplitTarget(restart: Boolean = false) {
+    private fun refreshSplitTarget(restart: Boolean = false, reclaim: Boolean = false) {
         val pref = prefs.splitAppPkg
         val pkg = SplitScreen.resolvePackage(context, pref)
         val explicitMissing = pref.isNotBlank() && !SplitScreen.isOff(pref) && pkg == null
@@ -901,11 +906,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         nav.splitAppLabel = label
         nav.mapEmbedded = false
         nav.splitFailed = explicitMissing
+        nav.splitOccupied = false
         nav.splitFailReason = if (explicitMissing) "未找到所选分屏应用：$label" else ""
         nav.invalidate()
         mapEmbed.alpha = 0f
         if (pkg != null) {
-            mapEmbed.setTarget(pkg, restart)
+            mapEmbed.setTarget(pkg, restart, reclaim)
             if (mapEmbed.failed) {
                 nav.splitFailed = true
                 nav.splitFailReason = mapEmbed.failReason
@@ -992,23 +998,25 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
-    /**
-     * 任务隔离：若点击的应用正是分屏卡内嵌应用且虚拟屏已有存活任务，切到分屏页展示内嵌实例，
-     * 不在主屏重复拉起（高德是 singleTask，主屏拉起会把内嵌任务抢走并触发跨屏迁移冻结）。
-     */
-    private fun openInEmbeddedSplitIfRunning(pkg: String): Boolean {
+    /** 高德冷启动、建屏中和已有任务都走同一入口，避免主屏与分屏争用。 */
+    private fun openInSplit(pkg: String): Boolean {
         val splitPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg) ?: return false
-        if (pkg != splitPkg) return false
-        if (!mapEmbed.isEmbeddedRunning(pkg)) return false
+        val running = pkg == splitPkg && !SplitScreen.onDemand(pkg) && mapEmbed.isEmbeddedRunning(pkg)
+        if (!SplitScreen.openInSplit(pkg, splitPkg, running)) return false
         Logx.i(
             LogTags.NAV_UI,
-            "任务隔离：应用已在分屏虚拟屏运行，切到分屏页",
+            "桌面入口打开分屏",
             "pkg" to pkg,
             "embed" to mapEmbed.diagnosticSummary(),
         )
-        closeOverlay(immediate = true)
-        showPage(PAGE_NAV)
+        openSplit()
         return true
+    }
+
+    fun openSplit() {
+        closeOverlay(immediate = true)
+        if (mapEmbed.failed || !mapEmbed.available) refreshSplitTarget(restart = true)
+        showPage(PAGE_NAV)
     }
 
     private fun openDrawer() {
@@ -1019,7 +1027,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 context,
                 apps,
                 onOpenApp = { app ->
-                    if (!openInEmbeddedSplitIfRunning(app.pkg)) {
+                    if (!openInSplit(app.pkg)) {
                         closeOverlay(immediate = true)
                         if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
                     }
@@ -1104,7 +1112,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 context = context,
                 tasks = recentTasks,
                 onOpenApp = { app ->
-                    if (!openInEmbeddedSplitIfRunning(app.pkg)) {
+                    if (!openInSplit(app.pkg)) {
                         closeOverlay(immediate = true)
                         if (!recentTasks.open(app)) toast("无法打开「${app.label}」")
                     }
@@ -1318,7 +1326,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }.start()
     }
 
-    private fun refreshPlatform() {
+    fun refreshPlatform() {
         val info = Platforms.probe(context, prefs.platformOverride)
         profile = info
         (overlay as? SettingsCenter)?.profile = info

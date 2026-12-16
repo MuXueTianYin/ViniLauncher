@@ -1,8 +1,7 @@
 package com.e03.launcher.core
 
 /**
- * 预设壁纸目录（v0.13.0）：9 张用户提供的 1920×1080 实景/插画壁纸，
- * 压缩为 JPEG（q82~85）放在 `res/drawable-nodpi/preset_wallpaper_*.jpg`。
+ * 9 张原创风景，按生成尺寸 1672×941 压缩为 WebP，保留原下标与资源名。
  *
  * 渲染由 [com.e03.launcher.ui.widget.WallpaperRenderer] 按 Bitmap 缓存绘制，
  * 夜间叠加统一暗部罩层；纯 Kotlin 元数据可直接 JVM 单测。
@@ -17,19 +16,19 @@ object Wallpapers {
         val resName: String,
     )
 
-    /** 默认壁纸下标（绯刃余晖）。 */
+    /** 默认壁纸下标（晴湾灯塔）。 */
     const val DEFAULT_INDEX = 0
 
     private val SPEC_LIST = listOf(
-        WallpaperSpec(0, "绯刃余晖", "废墟之上的金发剑士", "preset_wallpaper_0"),
-        WallpaperSpec(1, "暮蓝海线", "电线与海面的蓝调剪影", "preset_wallpaper_1"),
-        WallpaperSpec(2, "碧海红帽", "浪花与红帽少女", "preset_wallpaper_2"),
-        WallpaperSpec(3, "雪夜列车", "雪原上的红色列车", "preset_wallpaper_3"),
-        WallpaperSpec(4, "窗畔果香", "暖光室内的红果时刻", "preset_wallpaper_4"),
-        WallpaperSpec(5, "夕照单车", "海滨夕阳下的单车", "preset_wallpaper_5"),
-        WallpaperSpec(6, "雾原星尘", "薄雾荒原上的宇航员", "preset_wallpaper_6"),
-        WallpaperSpec(7, "白墙笑颜", "六人并肩的明亮合影", "preset_wallpaper_7"),
-        WallpaperSpec(8, "流星之夜", "星空下并肩看流星", "preset_wallpaper_8"),
+        WallpaperSpec(0, "晴湾灯塔", "松岬与白帆", "preset_wallpaper_0"),
+        WallpaperSpec(1, "云岫初阳", "云海上的双鹤", "preset_wallpaper_1"),
+        WallpaperSpec(2, "晚霞列车", "驶过海岸的电车", "preset_wallpaper_2"),
+        WallpaperSpec(3, "雪湖灯火", "松林中的小屋", "preset_wallpaper_3"),
+        WallpaperSpec(4, "茶山晴风", "起伏的绿茶梯田", "preset_wallpaper_4"),
+        WallpaperSpec(5, "玫瑰沙丘", "新月下的暖色沙海", "preset_wallpaper_5"),
+        WallpaperSpec(6, "江城微光", "雨后江畔的天际线", "preset_wallpaper_6"),
+        WallpaperSpec(7, "樱落浅湾", "春日花枝与远岛", "preset_wallpaper_7"),
+        WallpaperSpec(8, "极光峡湾", "星光映照的北境湖面", "preset_wallpaper_8"),
     )
 
     /** 全部 9 张壁纸（顺序固定）。 */

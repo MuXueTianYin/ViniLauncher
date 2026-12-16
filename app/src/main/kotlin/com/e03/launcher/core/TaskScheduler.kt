@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.e03.launcher.MainActivity
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import java.util.LinkedHashMap
@@ -15,6 +16,7 @@ import java.util.LinkedHashMap
 object TaskScheduler {
     const val EXTRA_TASK_ID = "scheduled_task_id"
     const val ACTION_RUN_TASK = "com.e03.launcher.action.RUN_TASK"
+    const val ACTION_OPEN_SPLIT = "com.e03.launcher.action.OPEN_SPLIT"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingLaunch = LinkedHashMap<String, Runnable>()
@@ -61,6 +63,11 @@ object TaskScheduler {
         when (task.action) {
             ScheduledTasks.ACTION_APP -> {
                 if (task.target.isBlank()) return
+                if (SplitScreen.onDemand(task.target) && task.target == SplitScreen.resolvePackage(app, Prefs(app).splitAppPkg)) {
+                    val split = Intent(app, MainActivity::class.java).setAction(ACTION_OPEN_SPLIT)
+                    runCatching { app.startActivity(split.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    return
+                }
                 val intent = runCatching { app.packageManager.getLaunchIntentForPackage(task.target) }.getOrNull() ?: run {
                     Logx.w(LogTags.TASK, "自动任务目标应用未安装", "target" to task.target)
                     return

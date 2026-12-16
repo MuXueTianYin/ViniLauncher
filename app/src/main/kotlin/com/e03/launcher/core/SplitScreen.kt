@@ -20,6 +20,12 @@ object SplitScreen {
 
     fun isAmap(pkg: String): Boolean = AMAP_PACKAGES.any { it == pkg }
 
+    // 自动解析也可能选到其它高德渠道包，均按需启动，避免离屏预热抢占唯一任务。
+    fun onDemand(pkg: String): Boolean = pkg.startsWith("com.autonavi.")
+
+    fun openInSplit(pkg: String, target: String?, running: Boolean): Boolean =
+        pkg == target && (onDemand(pkg) || running)
+
     /** 解析实际要内嵌的包名；未安装/关闭返回 null。 */
     fun resolvePackage(context: Context, pref: String): String? {
         if (isOff(pref)) return null
@@ -51,15 +57,24 @@ object SplitScreen {
  *
  * 背景：高德车机版 MainMapActivity 是 singleTask，Android 跨屏启动会直接搬走已有任务
  * （v0.12 在返回桌面时自动 moveTaskToDisplay 把主屏任务搬回虚拟屏 → 跨屏配置重建/焦点错乱冻结）。
- * v0.13.0 的硬约束：
+ * 任务隔离规则：
  * - 虚拟屏已有承载任务 → 复用；
  * - 其它屏有任务 + 应用支持多实例 → 用 MULTIPLE_TASK 在虚拟屏开独立实例；
  * - 其它屏有任务 + singleTask/singleInstance → 绝不自动迁移：前台显示占位提示；
- *   只有用户显式点「重试」才先回收其它屏任务再在虚拟屏新开；
+ *   只有用户显式点「重启到分屏」才可回收唯一且确认在主屏的任务；
  * - 开机后台预热命中其它屏任务 → 静默放弃，不影响后续手动打开。
  */
 object SplitLaunchPolicy {
     enum class Action { REUSE_OWN, START_NEW, OCCUPIED, RECLAIM_AND_START, ABORT_PREWARM }
+
+    fun landscapeReady(width: Int, height: Int, rotation: Int) =
+        height > 0 && width > height && rotation == 0
+
+    fun canReclaim(taskId: Int, displayId: Int) = taskId > 0 && displayId == 0
+
+    // Android 12 起 InputDispatcher 可将触摸交给未聚焦窗口，保持主屏焦点。
+    private const val FLAG_NO_FOCUS_CHANGE = 0x40
+    fun touchFlags(sdk: Int, flags: Int) = if (sdk >= 31) flags or FLAG_NO_FOCUS_CHANGE else flags
 
     fun decide(
         hasOwnTask: Boolean,

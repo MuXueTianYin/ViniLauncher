@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Path
-import android.graphics.Rect
+import android.graphics.PointF
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
@@ -44,7 +44,9 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     /** 首页左下快捷应用卡 4 格（null = 空槽，显示「添加」）。 */
     var quickApps: List<InstalledApp?> = emptyList()
         set(value) {
-            field = value
+            field = value.map { app ->
+                app?.copy(icon = app.icon?.constantState?.newDrawable()?.mutate() ?: app.icon)
+            }
             invalidate()
         }
 
@@ -56,13 +58,16 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             invalidate()
         }
 
-    private var cardPreset: CardLayout.Preset = CardLayout.DEFAULT
-
     private val rowLeft = 48f
     private val rowRight = 1872f
     private val rowGap = CardLayout.ROW_GAP
     private val cardTop = 804f
     private val cardBottom = 948f
+    private var cardRects = layoutRects(CardLayout.DEFAULT)
+    private val sourcePill = RectF()
+    private val heart = PointF()
+    private val play = PointF()
+    private val albumClip = Path()
 
     private var favorite = false
     private var downX = 0f
@@ -77,15 +82,15 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     /** 快捷应用卡矩形（设计坐标），供 LauncherView 在编辑/拖拽时屏蔽翻页手势。 */
-    fun quickCardRect(): RectF? = layoutRects()[CardLayout.QUICK]
+    fun quickCardRect(): RectF? = cardRects[CardLayout.QUICK]
 
     fun setCardLayout(preset: CardLayout.Preset) {
-        cardPreset = preset
+        cardRects = layoutRects(preset)
         invalidate()
     }
 
-    private fun layoutRects(): Map<String, RectF> {
-        val row = CardLayout.widths(cardPreset)
+    private fun layoutRects(preset: CardLayout.Preset): Map<String, RectF> {
+        val row = CardLayout.widths(preset)
         val map = LinkedHashMap<String, RectF>()
         var x = rowLeft
         for ((id, w) in row) {
@@ -98,8 +103,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     override fun onDraw(canvas: Canvas) {
         drawClockBlock(canvas)
         drawWeatherBlock(canvas)
-        val rects = layoutRects()
-        for ((id, r) in rects) {
+        for ((id, r) in cardRects) {
             when (id) {
                 CardLayout.QUICK -> drawQuickCard(canvas, r)
                 CardLayout.MUSIC -> drawMusicCard(canvas, r)
@@ -181,9 +185,9 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     }
 
     private fun drawQuickIcon(c: Canvas, tile: RectF, app: InstalledApp, index: Int) {
-        val drawable = app.icon?.constantState?.newDrawable()?.mutate() ?: app.icon
+        val drawable = app.icon
         if (drawable != null) {
-            drawable.bounds = Rect(tile.left.toInt(), tile.top.toInt(), tile.right.toInt(), tile.bottom.toInt())
+            drawable.setBounds(tile.left.toInt(), tile.top.toInt(), tile.right.toInt(), tile.bottom.toInt())
             drawable.draw(c)
         } else {
             AppIcons.draw(c, tile, AppItem(app.label, app.pkg.hashCode()), index)
@@ -236,22 +240,6 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     private fun musicWide(r: RectF): Boolean = r.width() > 700f
 
-    private fun musicSourceText(r: RectF): String = Ui.fitText(
-        state.media.source,
-        16f,
-        if (musicWide(r)) 360f else (r.width() - 124f).coerceAtLeast(50f),
-    )
-
-    private fun musicSourceX(r: RectF): Float = r.left + if (musicWide(r)) 154f else 20f
-
-    private fun musicSourceY(r: RectF): Float = r.top + if (musicWide(r)) 34f else 25f
-
-    private fun musicSourceRect(r: RectF): RectF {
-        val srcX = musicSourceX(r)
-        val srcY = musicSourceY(r)
-        return Ui.rect(srcX - 8f, srcY - 16f, srcX + 24f + Ui.textWidth(musicSourceText(r), 16f, bold = true) + 28f, srcY + 16f)
-    }
-
     private fun drawMusicCard(c: Canvas, r: RectF) {
         val p = Skin.pal
         val m = state.media
@@ -260,12 +248,12 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         Ui.card(c, r)
 
         // 顶部来源胶囊（可点击切源）
-        val srcX = musicSourceX(r)
-        val srcY = musicSourceY(r)
-        val sourceText = musicSourceText(r)
+        val srcX = r.left + if (wide) 154f else 20f
+        val srcY = r.top + if (wide) 34f else 26f
+        val sourceText = Ui.fitText(m.source, 16f, if (wide) 360f else r.width() - 150f, bold = true)
         val srcW = Ui.textWidth(sourceText, 16f, bold = true)
-        val sourcePill = Ui.rect(srcX - 8f, srcY - 15f, srcX + 24f + srcW + 26f, srcY + 15f)
-        Ui.fillRound(c, sourcePill, 15f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
+        sourcePill.set(srcX - 8f, srcY - 16f, srcX + 24f + srcW + 28f, srcY + 16f)
+        Ui.fillRound(c, sourcePill, 16f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
         Ui.fillRound(c, Ui.rect(srcX, srcY - 8f, srcX + 16f, srcY + 8f), 4.5f, 0xFFE5352B.toInt())
         Ui.circle(c, srcX + 5.4f, srcY + 6.2f, 2.2f, 0xFFFFFFFF.toInt())
         Ui.line(c, srcX + 7f, srcY + 5.5f, srcX + 7f, srcY - 4.5f, 0xFFFFFFFF.toInt(), 1.6f)
@@ -280,20 +268,21 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         }
         drawAlbumArt(c, cover, t.title)
 
-        val heartCx = r.right - if (wide) 160f else 118f
-        val playCx = r.right - if (wide) 76f else 58f
-        val cy = r.top + if (wide) 72f else 84f
+        // 经典卡右侧竖排，宽卡横排。点击沿用实际绘制的中心点。
+        heart.set(r.right - (if (wide) 160f else 44f), r.top + (if (wide) 72f else 26f))
+        play.set(r.right - (if (wide) 76f else 44f), r.top + (if (wide) 72f else 94f))
         val heartR = if (wide) 24f else 18f
         val playR = if (wide) 32f else 24f
         val textX = cover.right + if (wide) 26f else 14f
-        val maxW = (heartCx - if (wide) 36f else 30f - textX).coerceAtLeast(40f)
+        val textRight = if (wide) heart.x - 36f else play.x - 44f
+        val maxW = textRight - textX
         val title = if (m.hasTrack) t.title else "暂无播放"
         val subtitle = if (m.hasTrack) t.artist else "点击打开"
         val titleSize = if (wide) 30f else 23f
         val subSize = if (wide) 18f else 17f
-        val titleY = r.top + if (wide) 84f else 66f
-        val subY = r.top + if (wide) 112f else 96f
-        Ui.text(c, Ui.fitText(title, titleSize, maxW, bold = true), textX, titleY, titleSize, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
+        val titleY = r.top + if (wide) 84f else 70f
+        val subY = r.top + if (wide) 112f else 102f
+        Ui.text(c, Ui.fitText(title, titleSize, maxW, bold = m.hasTrack), textX, titleY, titleSize, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
         Ui.text(c, Ui.fitText(subtitle, subSize, maxW), textX, subY, subSize, p.textDim)
         if (wide) {
             // 大卡补一条播放进度（仅展示，不拦截触摸）
@@ -308,12 +297,12 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             }
         }
 
-        Ui.circle(c, heartCx, cy, heartR, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x12))
-        Ui.ring(c, heartCx, cy, heartR, p.stroke, 1f)
-        Icons.draw(c, Icons.Kind.HEART, heartCx, cy, if (wide) 28f else 22f, if (favorite) p.danger else p.text, filled = favorite)
-        Ui.circle(c, playCx, cy, playR, p.accent)
-        Ui.ring(c, playCx, cy, playR, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
-        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 2f), cy, if (wide) 26f else 20f, p.accentInk)
+        Ui.circle(c, heart.x, heart.y, heartR, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x12))
+        Ui.ring(c, heart.x, heart.y, heartR, p.stroke, 1f)
+        Icons.draw(c, Icons.Kind.HEART, heart.x, heart.y, if (wide) 28f else 22f, if (favorite) p.danger else p.text, filled = favorite)
+        Ui.circle(c, play.x, play.y, playR, p.accent)
+        Ui.ring(c, play.x, play.y, playR, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
+        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, play.x + (if (m.playing) 0f else 2f), play.y, if (wide) 26f else 20f, p.accentInk)
     }
 
     private fun chevron(c: Canvas, cx: Float, cy: Float, color: Int) {
@@ -326,8 +315,9 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     private fun drawAlbumArt(c: Canvas, r: RectF, title: String) {
         c.save()
-        val clip = Path().apply { addRoundRect(r, 18f, 18f, Path.Direction.CW) }
-        c.clipPath(clip)
+        albumClip.rewind()
+        albumClip.addRoundRect(r, 18f, 18f, Path.Direction.CW)
+        c.clipPath(albumClip)
         val artwork = state.media.artwork as? Bitmap
         if (artwork != null) {
             c.drawBitmap(artwork, null, r, null)
@@ -490,7 +480,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     // ---------------------------------------------------------------- 交互
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val quick = layoutRects()[CardLayout.QUICK]
+        val quick = quickCardRect()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -570,36 +560,32 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     }
 
     private fun handleTap(x: Float, y: Float) {
-        val rects = layoutRects()
-        rects[CardLayout.MUSIC]?.let { r ->
-            if (musicSourceRect(r).contains(x, y)) {
+        cardRects[CardLayout.MUSIC]?.takeIf { it.contains(x, y) }?.let { r ->
+            if (sourcePill.contains(x, y)) {
                 onPickSource?.invoke()
                 return
             }
             val wide = musicWide(r)
-            val heartX = r.right - if (wide) 160f else 118f
-            val playX = r.right - if (wide) 76f else 58f
-            val cy = r.top + if (wide) 72f else 84f
             val playHit = if (wide) 44f else 34f
             val heartHit = if (wide) 30f else 24f
-            val pdx = x - playX
-            val pdy = y - cy
+            val pdx = x - play.x
+            val pdy = y - play.y
             if (pdx * pdx + pdy * pdy <= playHit * playHit) {
                 onPlayPause?.invoke()
                 return
             }
-            if (abs(x - heartX) <= heartHit && abs(y - cy) <= heartHit) {
+            if (abs(x - heart.x) <= heartHit && abs(y - heart.y) <= heartHit) {
                 favorite = !favorite
                 invalidate()
                 return
             }
             // 空态：点卡片任意位置拉起播放器
-            if (!state.media.hasTrack && r.contains(x, y)) {
+            if (!state.media.hasTrack) {
                 onOpenPlayer?.invoke()
                 return
             }
         }
-        rects[CardLayout.CLIMATE]?.let { r ->
+        cardRects[CardLayout.CLIMATE]?.let { r ->
             if (r.contains(x, y)) {
                 val pad = if (climateWide(r)) 40f else 16f
                 val colW = (r.width() - pad * 2f) / 3f

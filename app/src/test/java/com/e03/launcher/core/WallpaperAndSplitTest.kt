@@ -61,6 +61,47 @@ class WallpaperAndSplitTest {
     }
 
     @Test
+    fun amap_usesSplitEvenBeforeTaskAppears() {
+        for (pkg in SplitScreen.AMAP_PACKAGES + "com.autonavi.channel") {
+            assertTrue(SplitScreen.onDemand(pkg))
+            assertTrue(SplitScreen.openInSplit(pkg, pkg, running = false))
+            assertTrue(SplitScreen.openInSplit(pkg, pkg, running = true))
+            assertFalse(SplitScreen.openInSplit(pkg, null, running = false))
+            assertFalse(SplitScreen.openInSplit(pkg, "other.app", running = true))
+        }
+    }
+
+    @Test
+    fun otherApps_onlyReuseAnExistingSplitTask() {
+        val pkg = "com.android.gallery3d"
+        assertFalse(SplitScreen.onDemand(pkg))
+        assertFalse(SplitScreen.openInSplit(pkg, pkg, running = false))
+        assertTrue(SplitScreen.openInSplit(pkg, pkg, running = true))
+    }
+
+    @Test
+    fun forwardedTouch_preservesFlagsAndKeepsFocusFromAndroid12() {
+        for (sdk in 28..30) assertEquals(0x02, SplitLaunchPolicy.touchFlags(sdk, 0x02))
+        for (sdk in 31..32) assertEquals(0x42, SplitLaunchPolicy.touchFlags(sdk, 0x02))
+    }
+
+    @Test
+    fun splitLaunch_requiresLandscapeAndZeroRotation() {
+        assertTrue(SplitLaunchPolicy.landscapeReady(1118, 670, 0))
+        assertFalse(SplitLaunchPolicy.landscapeReady(670, 1118, 0))
+        assertFalse(SplitLaunchPolicy.landscapeReady(1118, 0, 0))
+        for (rotation in 1..3) assertFalse(SplitLaunchPolicy.landscapeReady(1118, 670, rotation))
+    }
+
+    @Test
+    fun explicitRestart_requiresKnownMainDisplayTask() {
+        assertTrue(SplitLaunchPolicy.canReclaim(405, 0))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, 7))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, -1))
+        assertFalse(SplitLaunchPolicy.canReclaim(-1, 0))
+    }
+
+    @Test
     fun cardLayout_fourFixedPresetsAndWidths() {
         val presets = CardLayout.Preset.values()
         assertEquals(4, presets.size)
