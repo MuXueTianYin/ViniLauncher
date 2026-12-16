@@ -317,9 +317,15 @@ object MediaBridge {
     }
 
     fun notificationAccessGranted(context: Context): Boolean {
-        val component = ComponentName(context.applicationContext, MediaNotificationListener::class.java)
+        val app = context.applicationContext
+        val component = ComponentName(app, MediaNotificationListener::class.java)
+        val checked = runCatching {
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            nm?.isNotificationListenerAccessGranted(component)
+        }.getOrNull()
+        if (checked != null) return checked
         val enabled = runCatching {
-            Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+            Settings.Secure.getString(app.contentResolver, "enabled_notification_listeners")
         }.getOrNull().orEmpty()
         return enabled.contains(component.flattenToString()) || enabled.contains(component.packageName)
     }
@@ -328,6 +334,71 @@ object MediaBridge {
         val intent = Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    /**
+     * 参考公签版自动开启通知使用权（媒体授权）：
+     * 1) system 包（android.uid.system）直接调用 NotificationManagerService 隐藏接口放行本桌面监听服务；
+     * 2) 回退 `cmd notification allow_listener`；
+     * 3) 最后回退写 Settings.Secure（enabled_notification_listeners + notification_enabled）。
+     * 返回是否已真正授权；失败由调用方打开系统通知使用权页兜底。
+     */
+    fun enableNotificationAccess(context: Context): Boolean {
+        val app = context.applicationContext
+        if (notificationAccessGranted(app)) return true
+        val component = ComponentName(app, MediaNotificationListener::class.java)
+        val direct = runCatching {
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java)
+                .invoke(null, "notification") as? android.os.IBinder ?: return@runCatching false
+            val nm = Class.forName("android.app.INotificationManager\$Stub")
+                .getMethod("asInterface", android.os.IBinder::class.java)
+                .invoke(null, binder)
+            val method = nm.javaClass.methods.firstOrNull {
+                it.name == "setNotificationListenerAccessGranted" &&
+                    it.parameterTypes.isNotEmpty() &&
+                    it.parameterTypes[0] == ComponentName::class.java
+            } ?: return@runCatching false
+            val args = Array<Any?>(method.parameterTypes.size) { index ->
+                when {
+                    index == 0 -> component
+                    method.parameterTypes[index] == Boolean::class.javaPrimitiveType -> true
+                    method.parameterTypes[index] == Int::class.javaPrimitiveType -> 0
+                    else -> null
+                }
+            }
+            method.invoke(nm, *args)
+            true
+        }.getOrDefault(false)
+        if (direct) {
+            Logx.i(LogTags.MEDIA, "已自动开启通知使用权（系统接口）", "component" to component.flattenToString())
+            return true
+        }
+        val cmd = runCatching {
+            val p = Runtime.getRuntime().exec(arrayOf("cmd", "notification", "allow_listener", component.flattenToString()))
+            p.waitFor() == 0
+        }.getOrDefault(false)
+        if (cmd && notificationAccessGranted(app)) {
+            Logx.i(LogTags.MEDIA, "已自动开启通知使用权（cmd）", "component" to component.flattenToString())
+            return true
+        }
+        val secureOk = runCatching {
+            val cr = app.contentResolver
+            val flat = component.flattenToString()
+            val cur = Settings.Secure.getString(cr, "enabled_notification_listeners")
+                .orEmpty().let { if (it == "null") "" else it }
+            if (!cur.contains(flat)) {
+                Settings.Secure.putString(cr, "enabled_notification_listeners", if (cur.isBlank()) flat else "$cur:$flat")
+            }
+            Settings.Secure.putInt(cr, "notification_enabled", 1)
+            notificationAccessGranted(app)
+        }.getOrDefault(false)
+        Logx.i(
+            LogTags.MEDIA,
+            if (secureOk) "已自动开启通知使用权（安全设置）" else "自动开启通知使用权失败，需打开系统设置页",
+            "component" to component.flattenToString(),
+        )
+        return secureOk
     }
 
     /** 当前绑定的播放器包名（没有会话时为空串）。 */

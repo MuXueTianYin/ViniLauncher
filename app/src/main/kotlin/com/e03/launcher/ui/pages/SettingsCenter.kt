@@ -20,6 +20,7 @@ import com.e03.launcher.core.AdbDiagnostics
 import com.e03.launcher.core.AdbOutcome
 import com.e03.launcher.core.AdbState
 import com.e03.launcher.core.AdbSupport
+import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
@@ -95,6 +96,8 @@ class SettingsCenter(
     private val onCardLayoutChanged: () -> Unit = {},
     private val onCardStyleChanged: () -> Unit = {},
     private val onOpenQuickEdit: () -> Unit = {},
+    private val onOpenAppManager: () -> Unit = {},
+    private val onOpenAutoStart: () -> Unit = {},
     initialKey: String = "boot",
 ) : View(context) {
     var profile: PlatformInfo = initialProfile
@@ -207,6 +210,10 @@ class SettingsCenter(
             NavItem("dualpip", "分屏与画中画", "布局与显示"),
             NavItem("dock", "Dock 与导航栏", "布局与显示"),
             NavItem("overlays", "弹窗与浮层", "布局与显示"),
+        ),
+        "应用" to listOf(
+            NavItem("apps", "应用管理", "应用"),
+            NavItem("autostart", "自启动管理", "应用"),
         ),
         "网络与升级" to listOf(
             NavItem("lan", "局域网传输", "网络与升级"),
@@ -337,6 +344,8 @@ class SettingsCenter(
         "dualpip" -> Icons.Kind.SPLIT to 0xFF5E5CE6.toInt()
         "dock" -> Icons.Kind.DOCK to 0xFF0A84FF.toInt()
         "overlays" -> Icons.Kind.LAYERS to 0xFF8E8E93.toInt()
+        "apps" -> Icons.Kind.GRID to 0xFF0A84FF.toInt()
+        "autostart" -> Icons.Kind.ACTIVITY to 0xFF30D158.toInt()
         "lan" -> Icons.Kind.WIFI to 0xFF0A84FF.toInt()
         "apkstore" -> Icons.Kind.CLOUD to 0xFF64D2FF.toInt()
         "update" -> Icons.Kind.UPDATE to 0xFF30D158.toInt()
@@ -380,6 +389,8 @@ class SettingsCenter(
             "wallpaper" -> drawWallpaper(c)
             "cards" -> drawCards(c)
             "dualpip" -> drawSplit(c)
+            "apps" -> drawModuleEntry(c, "apps")
+            "autostart" -> drawModuleEntry(c, "autostart")
             "overlays" -> drawOverlays(c)
             "ambient" -> drawAmbient(c)
             "autostop" -> drawAutostop(c)
@@ -399,6 +410,49 @@ class SettingsCenter(
         val p = Skin.pal
         Ui.text(c, "该功能暂未接入本轮", 460f, 220f, 24f, p.textDim)
         Ui.text(c, "当前版本保留入口占位，后续再逐步完善。", 460f, 262f, 19f, p.textFaint)
+    }
+
+    /** 应用管理 / 自启动管理模块在设置右侧的概览入口（点击左侧导航直接打开对应模块页）。 */
+    private fun drawModuleEntry(c: Canvas, key: String) {
+        val p = Skin.pal
+        if (key == "apps") {
+            val all = runCatching { AppManager.listApps(context) }.getOrDefault(emptyList())
+            val user = all.count { !it.isSystem }
+            val disabled = all.count { !it.enabled }
+            section(c, "应用概览", 166f)
+            group(c, 186f, 330f)
+            valueRow(c, 222f, "已安装应用", "共 ${all.size} 个 · 个人 $user · 系统 ${all.size - user}")
+            line(c, 258f)
+            valueRow(c, 294f, "已禁用应用", "$disabled 个")
+            section(c, "应用管理", 372f)
+            group(c, 392f, 494f)
+            actionRow(
+                c,
+                442f,
+                "操作面板",
+                "启动 / 强制停止 / 禁用启用 / 卸载 / 清数据 / 清缓存 / 提取 APK / 详情",
+                listOf("打开" to onOpenAppManager),
+            )
+            Ui.text(c, "核心应用与当前桌面已保护；危险操作需二次确认；完整操作需要 system 包（平台签名 + uid 1000）。", 460f, 536f, 18f, p.textFaint)
+        } else {
+            val list = runCatching { AppManager.listBootReceivers(context, false) }.getOrDefault(emptyList())
+            val disabled = list.count { !it.enabled }
+            section(c, "自启动概览", 166f)
+            group(c, 186f, 330f)
+            valueRow(c, 222f, "个人应用开机接收器", "共 ${list.size} 个 · 已禁止 $disabled 个")
+            line(c, 258f)
+            valueRow(c, 294f, "管理范围", "BOOT_COMPLETED 开机广播")
+            section(c, "自启动管理", 372f)
+            group(c, 392f, 494f)
+            actionRow(
+                c,
+                442f,
+                "接收器列表",
+                "按接收器禁止 / 允许开机自启，可切换显示系统应用",
+                listOf("打开" to onOpenAutoStart),
+            )
+            Ui.text(c, "核心应用已自动保护；仅切换开机广播接收器组件，不卸载应用本体。", 460f, 536f, 18f, p.textFaint)
+        }
     }
 
     // ---------------------------------------------------------------- 启动与开机
@@ -797,7 +851,7 @@ class SettingsCenter(
         val hintY = userBottom + 26f
         Ui.text(
             c,
-            Ui.fitText("一键申请：先合并弹出定位/存储授权，再依次打开默认桌面、通知使用权、电池优化、悬浮窗。", 17f, 1390f),
+            Ui.fitText("一键申请：自动开启媒体授权（失败转系统页），再按需弹出定位/存储授权与默认桌面、电池优化、悬浮窗等系统页。", 17f, 1390f),
             460f,
             hintY,
             17f,
@@ -856,10 +910,10 @@ class SettingsCenter(
     private fun userPermRows(): List<PermRow> {
         val mediaControl = checkPermission("android.permission.MEDIA_CONTENT_CONTROL")
         val notifyAccess = MediaBridge.get().notificationAccessGranted(context)
-        val mediaOk = mediaControl || notifyAccess
+        val mediaOk = notifyAccess
         val mediaStatus = when {
-            mediaControl -> "系统已授权"
             notifyAccess -> "通知使用权已授权"
+            mediaControl -> "系统已授权 · 通知使用权未授权"
             else -> "未授权（音乐/歌词读不到）"
         }
         val defaultHome = HomeGuard.isDefault(context)
@@ -893,7 +947,7 @@ class SettingsCenter(
             PermRow(
                 "媒体会话读取（通知使用权）", mediaStatus, mediaOk,
                 if (!mediaOk) "去申请" else null,
-                { MediaBridge.get().openNotificationAccess(context) },
+                { requestMediaAccess() },
                 PermStep.NOTIFY,
             ),
             PermRow(
@@ -1026,7 +1080,12 @@ class SettingsCenter(
                 onReprobe()
                 if (HomeGuard.isDefault(context)) false else opened
             }
-            PermStep.NOTIFY -> MediaBridge.get().openNotificationAccess(context)
+            PermStep.NOTIFY -> if (MediaBridge.get().enableNotificationAccess(context)) {
+                Logx.i(LogTags.SETTING, "一键申请权限自动开启媒体授权")
+                false
+            } else {
+                MediaBridge.get().openNotificationAccess(context)
+            }
             PermStep.BATTERY -> requestIgnoreBattery()
             PermStep.OVERLAY -> openOverlaySettings()
         }
@@ -1132,6 +1191,22 @@ class SettingsCenter(
         val launched = activity.requestRuntimePermissionsForGuide()
         if (!launched) invalidate()
         return launched
+    }
+
+    /** 媒体授权：system 包直接自动开启通知使用权（参考公签），失败回退系统通知使用权设置页。 */
+    private fun requestMediaAccess() {
+        val mb = MediaBridge.get()
+        if (mb.notificationAccessGranted(context)) {
+            toast("通知使用权已授权")
+            invalidate()
+            return
+        }
+        if (mb.enableNotificationAccess(context)) {
+            toast("媒体授权已开启")
+            invalidate()
+            return
+        }
+        if (!mb.openNotificationAccess(context)) toast("无法打开通知使用权设置")
     }
 
     // ---------------------------------------------------------------- 日夜 / 关于
@@ -1266,7 +1341,7 @@ class SettingsCenter(
             Ui.text(c, Ui.fitText(v, 19f, 1230f), 590f, y, 19f, p.text)
         }
         group(c, 648f, 736f)
-        button(c, 460f, 668f, "媒体授权", 150f) { MediaBridge.get().openNotificationAccess(context) }
+        button(c, 460f, 668f, "媒体授权", 150f) { requestMediaAccess() }
         val granted = MediaBridge.get().notificationAccessGranted(context)
         Ui.text(c, if (granted) "通知使用权：已授权" else "通知使用权：未授权", 636f, 692f, 19f, p.textDim)
 
@@ -2861,6 +2936,14 @@ class SettingsCenter(
                         issLoading = false
                     }
                     invalidate()
+                    if (key == "apps") {
+                        onOpenAppManager()
+                        return
+                    }
+                    if (key == "autostart") {
+                        onOpenAutoStart()
+                        return
+                    }
                     return
                 }
             }

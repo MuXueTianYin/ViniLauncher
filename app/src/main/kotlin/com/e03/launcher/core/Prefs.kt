@@ -33,6 +33,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("dock_persistent_overlay", true)
         set(value) { sp.edit().putBoolean("dock_persistent_overlay", value).apply() }
 
+    /** 底部状态栏（Dock）收起为右下角小胶囊把手；桌面内与常驻悬浮窗共享并持久化。 */
+    var dockCollapsed: Boolean
+        get() = sp.getBoolean("dock_collapsed", false)
+        set(value) { sp.edit().putBoolean("dock_collapsed", value).apply() }
+
     var platformOverride: Int
         get() = sp.getInt(KEY_OVERRIDE, PlatformRules.OVERRIDE_AUTO).coerceIn(0, 2)
         set(value) { sp.edit().putInt(KEY_OVERRIDE, value.coerceIn(0, 2)).apply() }

@@ -34,9 +34,22 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     var onClimate: (() -> Unit)? = null
     var onDefrost: (() -> Unit)? = null
     var onSplitToggle: (() -> Unit)? = null
+    /** 最右侧「收起」按钮：收起为右下角小胶囊把手 / 再次点击展开完整 Dock。 */
+    var onCollapseToggle: (() -> Unit)? = null
 
     /** 当前是否在第二页分屏（高亮分屏胶囊）。 */
     var splitActive: Boolean = false
+
+    /** 收起状态：只绘制右下角小胶囊把手；点击把手恢复完整 Dock。 */
+    var collapsed: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** 悬浮窗收起时窗口只覆盖最右切片，绘制坐标需减去该偏移；桌面内 Dock 为 0。 */
+    var windowOffsetX: Float = 0f
 
     /** 悬浮窗常驻 Dock 使用：按屏幕宽度等比缩放 1920×96 设计坐标（桌面内 Dock 保持 1f）。 */
     var designScale: Float = 1f
@@ -51,19 +64,27 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     companion object {
         /** Dock 高度（设计像素），与 LauncherView 里的 addChild(dock, 0, 984, …) 对应。 */
         const val HEIGHT = 96f
+        /** 悬浮窗收起时的窗口切片（覆盖设计坐标 1728..1920，含右下角把手）。 */
+        const val COLLAPSED_SLICE_LEFT = 1728f
+        const val COLLAPSED_SLICE_W = 192f
         private const val CY = 48f
         private val PLATE = Ui.rect(32f, 10f, 1888f, 86f)
         private val SPLIT_RECT = Ui.rect(78f, 26f, 206f, 70f)
+        private const val COLLAPSE_CX = 1862f
+        private val HANDLE_RECT = Ui.rect(1748f, 28f, 1872f, 84f)
     }
 
     override fun onDraw(canvas: Canvas) {
         val p = Skin.pal
         val ink = p.text
         val cy = CY
-        val scaled = designScale != 1f
-        if (scaled) {
-            canvas.save()
-            canvas.scale(designScale, designScale)
+        canvas.save()
+        if (designScale != 1f) canvas.scale(designScale, designScale)
+        if (windowOffsetX != 0f) canvas.translate(-windowOffsetX, 0f)
+        if (collapsed) {
+            drawCollapsed(canvas)
+            canvas.restore()
+            return
         }
         // macOS 风格悬浮圆角底板（不再铺满整条 1920 边，左右/上下留出壁纸边缘）
         Ui.fillRound(canvas, PLATE, 38f, p.dock)
@@ -112,7 +133,31 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         // 前除霜
         val defrost = on && state.climate.defrostFront
         Icons.draw(canvas, Icons.Kind.DEFROST, 1808f, cy, 40f, if (defrost) p.warn else ink)
-        if (scaled) canvas.restore()
+        // 最右侧：收起按钮（chevron-down）
+        Ui.circle(canvas, COLLAPSE_CX, cy, 18f, Ui.withAlpha(ink, if (p.dark) 0x1C else 0x12))
+        Ui.strokeRound(canvas, Ui.rect(COLLAPSE_CX - 18f, cy - 18f, COLLAPSE_CX + 18f, cy + 18f), 18f, Ui.withAlpha(ink, 0x22), 1f)
+        Ui.strokePath(canvas, p.textDim, 2.4f) { path ->
+            path.moveTo(COLLAPSE_CX - 6f, cy - 3f)
+            path.lineTo(COLLAPSE_CX, cy + 3f)
+            path.lineTo(COLLAPSE_CX + 6f, cy - 3f)
+        }
+        canvas.restore()
+    }
+
+    /** 收起后的右下角小胶囊把手（iOS/macOS 浮动 Dock 风格）：chevron-up + 展开。 */
+    private fun drawCollapsed(canvas: Canvas) {
+        val p = Skin.pal
+        Ui.fillRound(canvas, Ui.rect(HANDLE_RECT.left + 1f, HANDLE_RECT.top + 4f, HANDLE_RECT.right + 1f, HANDLE_RECT.bottom + 4f), 28f, Ui.withAlpha(0xFF000000.toInt(), 0x33))
+        Ui.fillRound(canvas, HANDLE_RECT, 28f, p.dock)
+        Ui.strokeRound(canvas, HANDLE_RECT, 28f, p.stroke, 1.4f)
+        val cx = HANDLE_RECT.left + 32f
+        val cy = HANDLE_RECT.centerY()
+        Ui.strokePath(canvas, p.accentLight, 2.8f) { path ->
+            path.moveTo(cx - 8f, cy + 4f)
+            path.lineTo(cx, cy - 5f)
+            path.lineTo(cx + 8f, cy + 4f)
+        }
+        Ui.text(canvas, "展开", HANDLE_RECT.left + 52f, cy, 20f, p.text, bold = true)
     }
 
     private fun drawThumb(c: Canvas, r: android.graphics.RectF, title: String) {
@@ -151,8 +196,26 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x / designScale
+        val x = event.x / designScale + windowOffsetX
         val y = event.y / designScale
+        if (collapsed) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!HANDLE_RECT.contains(x, y)) return false
+                    downX = x
+                    downY = y
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (abs(x - downX) < 28f && abs(y - downY) < 28f && HANDLE_RECT.contains(x, y)) {
+                        onCollapseToggle?.invoke()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> return true
+            }
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = x
@@ -175,6 +238,7 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
 
     private fun handleTap(x: Float, y: Float) {
         when {
+            hit(x, y, COLLAPSE_CX, CY, 24f) -> onCollapseToggle?.invoke()
             x in 70f..214f && y in 20f..76f -> onSplitToggle?.invoke()
             hit(x, y, 262f, CY, 30f) -> onBack?.invoke()
             hit(x, y, 354f, CY, 30f) -> onHome?.invoke()
@@ -193,7 +257,7 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
             hit(x, y, 1586f, CY, 24f) -> onTemp?.invoke(false, -ClimateState.TEMP_STEP)
             hit(x, y, 1714f, CY, 24f) -> onTemp?.invoke(false, ClimateState.TEMP_STEP)
             hit(x, y, 1650f, CY, 32f) -> onClimate?.invoke()
-            hit(x, y, 1808f, CY, 31f) -> onDefrost?.invoke()
+            hit(x, y, 1808f, CY, 28f) -> onDefrost?.invoke()
         }
     }
 }

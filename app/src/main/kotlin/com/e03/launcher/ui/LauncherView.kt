@@ -61,6 +61,8 @@ import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
+import com.e03.launcher.ui.pages.AppManagerPage
+import com.e03.launcher.ui.pages.AutoStartPage
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
 import com.e03.launcher.ui.pages.MusicSourcePickerPage
@@ -138,6 +140,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var appliedNight = prefs.nightMode
     private var overlayDock: DockBarView? = null
     private var overlayDockAttached = false
+    private var overlayDockType = 0
     private var overlayDockWarned = false
     private var pendingAfterLauncherFront: (() -> Unit)? = null
     private var hostForeground = false
@@ -324,6 +327,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         addChild(dots, 886, 14, 148, 52)
 
         dock = DockBarView(context, state).apply {
+            collapsed = prefs.dockCollapsed
+            onCollapseToggle = { toggleDockCollapsed() }
             onBack = { handleBack() }
             onHome = {
                 closeOverlay(immediate = true)
@@ -429,6 +434,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun onPackagesChanged() {
         val all = installedApps()
         (overlay as? DrawerPage)?.updateApps(all)
+        (overlay as? AppManagerPage)?.onPackagesChanged()
+        (overlay as? AutoStartPage)?.onPackagesChanged()
         refreshSceneQuickApps(all)
         if (prefs.rightPanelPkg.isNotBlank()) refreshRightPanelTarget()
     }
@@ -593,6 +600,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
     // ---------------------------------------------------------------- 底部 Dock 常驻悬浮窗（参考嘟嘟会员底座）
 
     private fun createOverlayDock(): DockBarView = DockBarView(context, state).apply {
+        collapsed = prefs.dockCollapsed
+        onCollapseToggle = { toggleDockCollapsed() }
         onSplitToggle = { runOnLauncherFront { showPage(PAGE_NAV) } }
         onBack = { injectGlobalBack() }
         onHome = { bringLauncherFront() }
@@ -625,33 +634,29 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val view = overlayDock ?: createOverlayDock().also { overlayDock = it }
         view.designScale = scale
         view.splitActive = page == PAGE_NAV
+        view.collapsed = prefs.dockCollapsed
+        view.windowOffsetX = if (prefs.dockCollapsed) DockBarView.COLLAPSED_SLICE_LEFT else 0f
         val height = (DockBarView.HEIGHT * scale).toInt().coerceAtLeast(1)
         val types = overlayWindowTypes()
         var lastError: Throwable? = null
         for (type in types) {
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                height,
-                type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.BOTTOM or Gravity.START
-                x = 0
-                y = 0
-                title = "E03 底部状态栏"
-            }
+            val lp = overlayDockParams(dm.widthPixels, scale, type, prefs.dockCollapsed)
             val ok = runCatching {
                 if (view.parent != null) windowManager.removeView(view)
                 windowManager.addView(view, lp)
                 overlayDockAttached = true
+                overlayDockType = type
                 true
             }.onFailure { lastError = it }.getOrDefault(false)
             if (ok) {
-                Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已显示", "type" to type, "height" to height, "scale" to scale)
+                Logx.i(
+                    LogTags.SYS,
+                    "底部 Dock 悬浮窗已显示",
+                    "type" to type,
+                    "height" to height,
+                    "scale" to scale,
+                    "collapsed" to prefs.dockCollapsed,
+                )
                 return
             }
         }
@@ -661,11 +666,62 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun overlayDockParams(screenW: Int, scale: Float, type: Int, collapsed: Boolean): WindowManager.LayoutParams {
+        val height = (DockBarView.HEIGHT * scale).toInt().coerceAtLeast(1)
+        val width = if (collapsed) {
+            (DockBarView.COLLAPSED_SLICE_W * scale).toInt().coerceAtLeast(1)
+        } else {
+            WindowManager.LayoutParams.MATCH_PARENT
+        }
+        return WindowManager.LayoutParams(
+            width,
+            height,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            x = if (collapsed) (screenW - width).coerceAtLeast(0) else 0
+            y = 0
+            title = "E03 底部状态栏"
+        }
+    }
+
+    /** 最右侧收起按钮：完整 Dock ↔ 右下角小胶囊把手，桌面内与常驻悬浮窗同步并持久化。 */
+    private fun toggleDockCollapsed() {
+        val next = !prefs.dockCollapsed
+        prefs.dockCollapsed = next
+        dock.collapsed = next
+        dock.invalidate()
+        overlayDock?.let { view ->
+            view.collapsed = next
+            view.windowOffsetX = if (next) DockBarView.COLLAPSED_SLICE_LEFT else 0f
+            view.invalidate()
+        }
+        if (overlayDockAttached && overlayDockType != 0) {
+            val view = overlayDock
+            val dm = context.resources.displayMetrics
+            val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
+            if (view != null && view.parent != null) {
+                runCatching {
+                    windowManager.updateViewLayout(view, overlayDockParams(dm.widthPixels, scale, overlayDockType, next))
+                }.onFailure {
+                    Logx.w(LogTags.SYS, "底部 Dock 悬浮窗布局更新失败", "err" to it)
+                }
+            }
+        }
+        Logx.i(LogTags.SYS, "底部状态栏收起状态切换", "collapsed" to next)
+    }
+
     private fun hidePersistentDock() {
         if (!overlayDockAttached) return
         val view = overlayDock
         runCatching { if (view != null && view.parent != null) windowManager.removeView(view) }
         overlayDockAttached = false
+        overlayDockType = 0
         Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏（回到桌面）")
     }
 
@@ -898,8 +954,19 @@ class LauncherView(context: Context) : FrameLayout(context) {
     fun onBack() = handleBack()
 
     private fun handleBack() {
-        if (overlay != null) {
-            closeOverlay()
+        val current = overlay
+        if (current != null) {
+            when (current) {
+                is AppManagerPage -> {
+                    closeOverlay(immediate = true)
+                    openSettings(initialKey = "apps")
+                }
+                is AutoStartPage -> {
+                    closeOverlay(immediate = true)
+                    openSettings(initialKey = "autostart")
+                }
+                else -> closeOverlay()
+            }
         } else if (page != PAGE_SCENE) {
             showPage(PAGE_SCENE)
         }
@@ -1443,6 +1510,28 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
+    /** 打开应用管理模块页（从设置中心导航进入，返回时回到设置对应项）。 */
+    private fun openAppManager() {
+        closeOverlay(immediate = true)
+        showOverlay(
+            AppManagerPage(context, prefs, onBack = {
+                closeOverlay(immediate = true)
+                openSettings(initialKey = "apps")
+            }),
+        )
+    }
+
+    /** 打开自启动管理模块页（按 BOOT_COMPLETED 接收器禁止/允许开机自启）。 */
+    private fun openAutoStart() {
+        closeOverlay(immediate = true)
+        showOverlay(
+            AutoStartPage(context, prefs, onBack = {
+                closeOverlay(immediate = true)
+                openSettings(initialKey = "autostart")
+            }),
+        )
+    }
+
     private fun openSettings(initialKey: String = "boot") {
         if (overlay != null) return
         val (versionName, versionCode) = packageVersion
@@ -1513,6 +1602,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 scene.quickEditing = true
                 scene.invalidate()
                 toast("拖动图标可交换位置，点格子可更换应用")
+            },
+            onOpenAppManager = {
+                closeOverlay(immediate = true)
+                openAppManager()
+            },
+            onOpenAutoStart = {
+                closeOverlay(immediate = true)
+                openAutoStart()
             },
         )
         showOverlay(panel)

@@ -1,0 +1,101 @@
+e03-launcher v0.21.0 验收记录 2026-12-17
+
+== 一、公签 APK 研究结论（应用管家 1.9.0 公签版） ==
+1) 签名与身份：
+   - apksigner 证书 DN：EMAILADDRESS=android@android.com, CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US
+   - SHA-256：c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8（AOSP 公共平台测试证书）
+   - Manifest 无 sharedUserId；设备实测 com.yunpan.appmanage 为普通应用 uid 10043，但凭平台签名获得 101 项权限（granted=true），含：
+     CHANGE_COMPONENT_ENABLED_STATE、FORCE_STOP_PACKAGES、KILL_UID、CLEAR_APP_USER_DATA、DELETE_PACKAGES、INSTALL_PACKAGES、
+     WRITE_SECURE_SETTINGS、MEDIA_CONTENT_CONTROL、READ_PRIVILEGED_PHONE_STATE、INTERACT_ACROSS_USERS_FULL、SUSPEND_APPS、
+     GRANT_RUNTIME_PERMISSIONS、MANAGE_APP_OPS_MODES、UPDATE_APP_OPS_STATS、PACKAGE_USAGE_STATS 等（Android 中 signature / signature|privileged 权限与平台证书签名一致即授予）。
+2) 关键能力实现（jadx 反编译核对）：
+   - 自启动管理（ActivityStart）：PackageManager.queryBroadcastReceivers(Intent(ACTION_BOOT_COMPLETED), 0x200 MATCH_DISABLED_COMPONENTS) 列出每个接收器；点击用 setComponentEnabledSetting(component, DISABLED/ENABLED, DONT_KILL_APP) 切换；默认过滤 FLAG_SYSTEM 系统应用；
+   - 应用管理（ActivityApps + 操作面板）：启动、强制停止、禁用/启用、卸载、清除缓存、清除数据、提取 APK、权限管理、组件管理、详情；底层 PackageManager/ActivityManager 与系统服务，普通包失败时回退 root/Shizuku/ADB；
+   - 媒体授权（util/e）：写 Settings.Secure enabled_notification_listeners（并置 notification_enabled=1）并调用 `cmd notification allow_listener pkg/component` 自动开启通知监听；系统通知服务 checkNotificationListenerAccess 对 isCallerSystemOrPhone()（system uid 1000）直接放行 setNotificationListenerAccessGranted。
+3) 本桌面（ViniLauncher）最高权限路径：
+   - 本仓库 `platform-key/platform.jks` 与 system 构建产物 `app-system.apk` 的证书 SHA-256 同为 c8a2e9bc…51192ab8，已与公签 APK 完全一致；
+   - 构建口径：release = 平台公签（同证书、无 sharedUserId，类似公签版普通授权）；system = 平台公签 + `sharedUserId="android.uid.system"`（uid 1000，身份高于公签应用，当前已授予 294 项权限）；
+   - 本轮在 `src/system/AndroidManifest.xml` 补齐应用管理/自启动/媒体所需平台权限声明：FORCE_STOP_PACKAGES、KILL_UID、KILL_BACKGROUND_PROCESSES、CLEAR_APP_USER_DATA、CLEAR_APP_CACHE、DELETE_CACHE_FILES、DELETE_PACKAGES、GET_PACKAGE_SIZE、SUSPEND_APPS、INTERACT_ACROSS_USERS_FULL、START_ACTIVITIES_FROM_BACKGROUND、MANAGE_NOTIFICATION_LISTENERS、MANAGE_NOTIFICATIONS、GET_APP_OPS_STATS、UPDATE_APP_OPS_STATS、MANAGE_APP_OPS_MODES、BATTERY_STATS、READ_NETWORK_USAGE_HISTORY、ACCESS_CONTENT_PROVIDERS_EXTERNALLY、CAPTURE_VIDEO_OUTPUT、DUMP、SET_TIME_ZONE、MODIFY_DAY_NIGHT_MODE、READ_PRIVILEGED_PHONE_STATE、MANAGE_USERS、CREATE_USERS、WRITE_SYNC_SETTINGS、MODIFY_AUDIO_SETTINGS、ACCESS_NOTIFICATION_POLICY、BLUETOOTH_PRIVILEGED、NETWORK_STACK。
+   - 安装 0.21.0-system 后查询关键 15 项新权限均为 granted=true（30 项相关关键权限全部授予）。
+
+== 二、本轮实现 ==
+1) 媒体授权自动开启并纳入一键申请（MediaBridge / SettingsCenter）：
+   - `MediaBridge.notificationAccessGranted` 改用 `NotificationManager.isNotificationListenerAccessGranted(component)` 真实状态（失败回退 secure 字符串）；
+   - 新增 `MediaBridge.enableNotificationAccess(context)`：1) system uid 直接调用 INotificationManager.setNotificationListenerAccessGranted(component,true[,fromUser])（反射适配 2/3 参数）；2) `cmd notification allow_listener`；3) 写 Settings.Secure enabled_notification_listeners + notification_enabled 兜底；均失败返回 false；
+   - 权限自检「媒体会话读取（通知使用权）」以通知使用权为完成口径（系统已授权但通知使用权未开时显示“系统已授权 · 通知使用权未授权”）；一键申请 `NOTIFY` 步骤先自动开启（成功直接推进下一步），失败回退打开系统通知使用权页；About「媒体授权」按钮同样先自动开启，失败再打开系统页；
+   - 一键申请提示更新为“自动开启媒体授权（失败转系统页），再按需弹出定位/存储授权与默认桌面、电池优化、悬浮窗等系统页”。
+2) 应用管理模块（core/AppManager.kt + ui/pages/AppManagerPage.kt）：
+   - 核心：listApps（名称/包名/uid/版本/大小/系统或个人/启用状态/图标）、纯逻辑 filterApps（全部/个人/系统/已禁用 + 名称或包名模糊搜索）、isProtected（当前桌面/默认桌面/核心系统包保护）、launch、forceStop（ActivityManager.forceStopPackage 反射 + am 回退）、setEnabled（setApplicationEnabledSetting DISABLED_USER/ENABLED）、clearData（IPackageManager.clearApplicationUserData + IPackageDataObserver 代理，回退 pm clear）、clearCache（deleteApplicationCacheFiles 系列 + 代理）、uninstall（PackageInstaller.uninstall + 动态结果接收器）、extractApk（Android 10+ MediaStore Download/E03Backup，回退外部下载目录）、isProtected 保护；
+   - UI（iOS/macOS 风格）：全高圆角玻璃面板；顶部返回设置/标题/关闭；iOS 分段筛选（全部/个人/系统/已禁用）+ 圆角搜索框（EditText 透明文字 + IME 搜索键）；圆角列表行（54 图标、名称、包名·版本·uid·大小、系统/个人标签、已禁用标签、chevron）；空态与滚动条/惯性滑动；底部提示；
+   - 操作面板：应用图标/名称/包名/版本/uid/大小 + 2×4 操作按钮（启动、强制停止、禁用/启用、卸载、清除数据、清除缓存、提取 APK、应用详情），主操作 accent 高亮、危险操作 warn 色；禁用/卸载/清除数据二次确认卡片（取消/确定），系统应用卸载额外提示；核心/当前桌面阻断并 toast；操作日志 E03/Sys。
+3) 自启动管理模块（core/AppManager.listBootReceivers/setBootReceiverEnabled + ui/pages/AutoStartPage.kt）：
+   - 查询 BOOT_COMPLETED 并带 MATCH_DISABLED_COMPONENTS，按接收器列出（应用名 + flattenToShortString 组件名 + 图标 + 已启用/已禁用 + 禁止/允许按钮）；个人应用/含系统应用分段切换；核心应用显示“已保护”；空态/滚动/惯性/滚动条；底部两行说明；
+   - 点击禁止/允许调用 setComponentEnabledSetting(DISABLED/ENABLED, DONT_KILL_APP)，成功刷新计数与状态并 toast；失败提示需 system 包。
+4) 设置中心与宿主集成：
+   - 左侧导航新增「应用」分组：应用管理、自启动管理（新增 GRID/ACTIVITY 图标）；点击直接打开模块页；返回时回到设置对应概览页（内容含应用总数/个人/系统/已禁用统计与「打开」入口）；
+   - LauncherView：openAppManager/openAutoStart/showOverlay、onPackagesChanged 同步刷新两个页面、返回键统一回到设置对应项；返回设置与关闭按钮闭环。
+5) 底部状态栏（Dock）收起：
+   - DockBarView 最右新增 chevron-down 收起按钮（位于前除霜右侧，不挤压原内容）；`collapsed` 状态绘制右下角小胶囊把手（124×56 设计，chevron-up + 「展开」）；
+   - Prefs 新增 `dockCollapsed`（dock_collapsed）；桌面内 Dock 与常驻悬浮窗同步；悬浮窗收起时窗口收缩为右下角切片（192×96 设计，仅覆盖胶囊区域）并 updateViewLayout 更新，展开恢复 MATCH_PARENT；桌面内收起时仅在把手区域消费触摸，其余区域穿透；
+   - LauncherView.toggleDockCollapsed 负责偏好、两视图与悬浮窗布局同步并写日志。悬浮窗与桌面内状态跨进程重启持久化。
+6) 版本：0.20.0(20) → 0.21.0(21)。
+
+== 三、自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 64 条 / 11 个测试类（新增 AppManagerTest 2 条：分类筛选、搜索名称/包名大小写），failures=0 errors=0
+产物：
+- app-debug.apk    5270784 B  sha256=73961b5f44f28976b991e0c5145a7379c834998986b6492dec6d7fb56f51ff7d
+- app-release.apk  4137433 B  sha256=5d2b847b29c5a15abde6769a08f5bca525aebaace86dd45d4ccb3930cd501280
+- app-system.apk   4138713 B  sha256=6d4908031472c6881f090c682b0e0d7cdcd99992add908776d7584b4fd77277b
+设备安装：versionName=0.21.0-system、versionCode=21、userId=1000。
+
+== 四、MuMu 5560 实测 ==
+A. 媒体授权自动开启（最终包）：
+   - `cmd notification disallow_listener` + 删除 enabled_notification_listeners 后，默认设置页显示「媒体会话读取（通知使用权） 系统已授权 · 通知使用权未授权 + 去申请」，按钮「一键申请（1）」（01 截图）。
+   - 点击「一键申请（N）」→ 日志：
+     `E03/Setting 一键申请权限开始 steps=NOTIFY`
+     `一键申请权限步骤 step=NOTIFY index=1 total=1`
+     `E03/Media 已自动开启通知使用权（系统接口） component=com.e03.launcher/com.e03.launcher.core.media.MediaNotificationListener`
+     `一键申请权限自动开启媒体授权`
+     `一键申请权限结束 remaining=0`
+   - `dumpsys notification --noredact` Live notification listeners(4) 包含 `ComponentInfo{com.e03.launcher/com.e03.launcher.core.media.MediaNotificationListener}`；页面刷新为「通知使用权已授权」、按钮「全部已授权」（02 截图）；关于页显示「通知使用权：已授权」（11 截图）。
+B. 应用管理模块：
+   - 从 设置→应用管理 打开列表页（03 截图）：共 65 个应用，分段筛选（全部/个人/系统/已禁用）、搜索框、圆角分组行、系统/个人标签、滚动条与提示均正常。
+   - 安装临时测试 APK（com.e03.testapp，含 BOOT_COMPLETED 接收器，验证后卸载）搜索 `testapp` 命中；点击行打开操作面板（04 截图：启动/强制停止/禁用/卸载/清除数据/清除缓存/提取 APK/应用详情 8 按钮 2×4 布局）。
+   - 强制停止：E03/Sys `应用管理：强制停止 pkg=com.yunpan.appmanage ok=true`（随后对应用管家实测 pidof 为空，进程结束）；启动：点击启动后 topResumedActivity=com.yunpan.appmanage/.ui.ActivityHome；日志 `应用管理：启动应用 pkg=com.yunpan.appmanage`。
+   - 清除缓存：`应用管理：清除缓存 pkg=com.e03.testapp ok=true`。
+   - 提取 APK：`应用管理：提取 APK pkg=com.e03.testapp path=Download/E03Backup/测试应用__com.e03.testapp.apk`，设备文件 `/sdcard/Download/E03Backup/测试应用__com.e03.testapp.apk` 存在（8601 B，MediaStore 写入成功；最终代码已折叠多余下划线）。
+   - 禁用：点禁用弹出二次确认卡片（05 截图），确认后日志 `应用管理：禁用应用 pkg=com.e03.testapp ok=true`；`dumpsys package com.e03.testapp` User 0 enabled=3（DISABLED_USER）、`pm list packages -d` 命中；列表行变暗并显示「已禁用」标签（06 图见归档 disabled）。
+   - 启用：点击行→「启用」→ 日志 `应用管理：启用应用 ... ok=true`，User 0 enabled=1。
+   - 清除数据：二次确认后日志 `应用管理：清除数据 pkg=com.e03.testapp ok=true`（IPackageManager.clearApplicationUserData 观察者回调成功）。
+   - 卸载：二次确认后日志 `应用管理：卸载结果 pkg=com.e03.testapp status=1`（STATUS_SUCCESS）；`pm list packages` 不再包含；页面自动刷新为空态「没有匹配的应用」。
+   - 保护策略：isProtected 覆盖当前桌面/默认桌面/核心系统包；对自身与核心应用的卸载/禁用/清数据/强制停止会 toast 阻断。
+C. 自启动管理模块：
+   - 设置→自启动管理打开列表（06 截图）：共 8 个个人应用开机广播接收器，含 应用管家 BootReceiver、QQ 音乐、高德、B 站、E03 桌面（已保护）等，显示已启用/已禁用与 禁止/允许 按钮。
+   - 点应用管家「禁止」：日志 `E03/Sys 自启动管理：切换接收器 component=com.yunpan.appmanage/.service.BootReceiver enabled=false ok=true`；`dumpsys package com.yunpan.appmanage` disabledComponents 出现该组件；行变「已禁用」+「允许」，计数刷新为 已启用 5 / 已禁止 3（07 截图）。
+   - 点「允许」恢复：日志 enabled=true ok=true；组件回到 enabledComponents；恢复成功。
+   - 切换「含系统应用」：列表扩展到 21 个接收器，android / E03桌面 等核心包显示「已保护」，其余可操作（08 截图）；切回个人应用恢复 8 个。
+D. 底部状态栏（Dock）收起：
+   - 首页 Dock 最右新增 chevron-down 按钮（09 截图前展开态）；点击日志 `E03/Sys 底部状态栏收起状态切换 collapsed=true`，整条 Dock 缩下，仅右下角显示小胶囊「展开」把手（09 截图）；点击把手日志 collapsed=false 并恢复完整 Dock。
+   - 常驻悬浮窗同步：打开应用管家（常驻 Dock 悬浮）→ 点收起按钮 → 日志 collapsed=true，窗口缩为右下角切片，应用界面仅右下角保留小胶囊把手（10 截图）；点把手日志 collapsed=false 恢复完整悬浮 Dock。
+   - 持久化：收起后 force-stop 并重启桌面，日志 `底部 Dock 悬浮窗已显示 type=2038 height=80 scale=0.8333333 collapsed=true`，首页保持小胶囊把手；再次点击恢复展开（最终 dock_collapsed=false）。
+E. 环境恢复：
+   - 临时测试 APK 已通过应用管理卸载（无 com.e03.testapp 残留）；应用管家 BootReceiver 已恢复启用；Dock 已恢复展开；5560 保留 0.21.0-system，首页正常。
+
+== 五、备注 ==
+- 应用管理/自启动管理对其它应用/system 组件的修改依赖 system 变体（平台签名 + uid 1000）；debug/release 普通安装时列表可看但操作失败会 toast 提示“需 system 包”，不会崩溃。
+- 公签权限清单只补齐 AOSP 平台权限（不含 ecarx/flyme 等车厂专有权限与 Shizuku 依赖）；system 变体权限身份已高于公签版普通应用。
+- 媒体授权自动开启在 Android 12 实测通过系统接口完成；旧版本若接口方法为 2 参数已由反射自动适配，失败时回退 cmd 与安全设置并最终打开系统通知使用权页。
+
+== 证据截图 ==
+01-settings-media-auth-pending.png   默认设置：通知使用权待授权计入一键申请
+02-settings-media-auth-done.png      一键申请后自动开启媒体授权，全部已授权
+03-app-manager-list.png              应用管理列表页（筛选/搜索/圆角列表）
+04-app-manager-actions.png           应用操作面板（2×4 按钮）
+05-app-manager-confirm.png           禁用/卸载/清数据二次确认卡片
+06-autostart-list.png                自启动管理列表（个人应用接收器）
+07-autostart-disabled.png            禁止应用管家开机接收器后的状态
+08-autostart-include-system.png      含系统应用列表与核心保护状态
+09-dock-collapsed-home.png           首页 Dock 收起为右下角小胶囊
+10-dock-collapsed-overlay.png        应用管家上的常驻 Dock 收起效果
+11-about-media-authorized.png        关于页通知使用权已授权

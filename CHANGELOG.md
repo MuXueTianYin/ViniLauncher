@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.21.0] - 2026-12-17
+
+研究「应用管家 1.9.0 公签版」的平台公签机制与权限，补齐本桌面最高权限；新增应用管理、自启动管理模块并接入设置中心；底部 Dock 可收起为右下角小胶囊；媒体授权改为自动开启并纳入一键申请。
+
+### 新增/变更
+
+- **公签研究与最高权限（`app/src/system/AndroidManifest.xml`）**：
+  - 公签 APK `com.yunpan.appmanage` 证书 DN `CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US`，SHA-256 `c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8`（AOSP 公共平台测试证书），Manifest 无 `sharedUserId`，设备上为普通 uid 10043，凭平台签名获授 101 项 signature/privileged 权限。本仓库 `platform-key/platform.jks` 与 `app-system.apk` 为同证书；`release` = 公签证书普通应用（≈公签版），`system` = 公签证书 + `sharedUserId="android.uid.system"`（uid 1000，已授予 294 项权限，最高权限）。
+  - system 清单补齐 33 项平台权限：`FORCE_STOP_PACKAGES`、`KILL_UID`、`KILL_BACKGROUND_PROCESSES`、`CLEAR_APP_USER_DATA`、`CLEAR_APP_CACHE`、`DELETE_CACHE_FILES`、`DELETE_PACKAGES`、`GET_PACKAGE_SIZE`、`SUSPEND_APPS`、`INTERACT_ACROSS_USERS_FULL`、`START_ACTIVITIES_FROM_BACKGROUND`、`MANAGE_NOTIFICATION_LISTENERS`、`MANAGE_NOTIFICATIONS`、`GET_APP_OPS_STATS`、`UPDATE_APP_OPS_STATS`、`MANAGE_APP_OPS_MODES`、`BATTERY_STATS`、`READ_NETWORK_USAGE_HISTORY`、`ACCESS_CONTENT_PROVIDERS_EXTERNALLY`、`CAPTURE_VIDEO_OUTPUT`、`DUMP`、`SET_TIME_ZONE`、`MODIFY_DAY_NIGHT_MODE`、`READ_PRIVILEGED_PHONE_STATE`、`MANAGE_USERS`、`CREATE_USERS`、`WRITE_SYNC_SETTINGS`、`MODIFY_AUDIO_SETTINGS`、`ACCESS_NOTIFICATION_POLICY`、`BLUETOOTH_PRIVILEGED`、`NETWORK_STACK`。
+- **媒体授权自动开启（`core/media/MediaBridge.kt` / `SettingsCenter`）**：
+  - `notificationAccessGranted` 改用 `NotificationManager.isNotificationListenerAccessGranted(component)` 真实状态（异常回退读 `enabled_notification_listeners`）。
+  - 新增 `enableNotificationAccess(context): Boolean`：①反射 `ServiceManager` → `INotificationManager.Stub.asInterface` 调用 `setNotificationListenerAccessGranted(component, true[, fromUser])`（兼容 2/3 参）；②`cmd notification allow_listener pkg/component`；③写 `enabled_notification_listeners` + `notification_enabled=1` 兜底；均失败返回 false。
+  - 权限自检媒体行以通知使用权为完成口径；一键申请 `NOTIFY` 步骤先自动开启（成功直接推进，失败打开系统通知使用权页）；关于页「媒体授权」按钮同口径；一键申请说明文案同步。
+- **应用管理（`core/AppManager.kt` + `ui/pages/AppManagerPage.kt`）**：
+  - 核心：`listApps`、纯逻辑 `filterApps`（全部/个人/系统/已禁用 + 名称/包名模糊搜索）、`isProtected`（本桌面/默认桌面/核心系统包保护）、`launch`、`forceStop`（`ActivityManager.forceStopPackage` 反射 + `am force-stop` 回退）、`setEnabled`（`DISABLED_USER/ENABLED`）、`clearData`（`IPackageManager.clearApplicationUserData` + 观察者代理，回退 `pm clear --user 0`）、`clearCache`（`deleteApplicationCacheFiles` 系列 + 代理）、`uninstall`（`PackageInstaller.uninstall` + 动态结果接收器）、`extractApk`（Android 10+ MediaStore `Download/E03Backup/`，回退外部下载目录）。
+  - UI（iOS/macOS 风格）：圆角分段筛选、圆角搜索框（透明 EditText + 搜索键 + × 清除）、圆角列表行（图标/名称/包名·版本·uid·大小/系统·个人标签/已禁用/chevron）、空态/滚动条/惯性滑动；操作面板 2×4 按钮（启动、强制停止、禁用/启用、卸载、清除数据、清除缓存、提取 APK、应用详情），禁用/卸载/清除数据二次确认，核心应用显示保护阻断；日志 `E03/Sys`。
+- **自启动管理（`AppManager.listBootReceivers/setBootReceiverEnabled` + `ui/pages/AutoStartPage.kt`）**：
+  - 按接收器列出监听 `BOOT_COMPLETED`（`MATCH_DISABLED_COMPONENTS`）的应用（应用名 + 组件名 + 已启用/已禁用），默认个人应用、可切换含系统应用；点「禁止/允许」调用 `setComponentEnabledSetting(DISABLED/ENABLED, DONT_KILL_APP)` 并刷新；核心应用显示「已保护」。
+- **设置中心与宿主集成（`SettingsCenter` / `LauncherView`）**：
+  - 左侧导航新增「应用」分组：应用管理、自启动管理（新增 GRID/ACTIVITY 图标），含统计概览与「打开」入口；点击直接打开模块页，返回键回到设置对应项。
+  - `LauncherView.openAppManager()/openAutoStart()`，`onPackagesChanged` 同步刷新两个模块页。
+- **底部 Dock 收起（`DockBarView` / `LauncherView` / `Prefs`）**：
+  - Dock 最右（前除霜右侧）新增 chevron-down 收起按钮；收起后绘制右下角小胶囊把手（124×56 设计，chevron-up + 「展开」），其余区域触摸穿透；`Prefs.dockCollapsed`（`dock_collapsed`）持久化。
+  - 常驻悬浮窗同步：收起时 `overlayDockParams` 收缩为右下角切片窗口（`COLLAPSED_SLICE_W=192`，`windowOffsetX=COLLAPSED_SLICE_LEFT=1728`）并 `updateViewLayout`；展开恢复原布局。`LauncherView.toggleDockCollapsed()` 统一同步并写日志 `底部状态栏收起状态切换`。
+- **单测**：新增 `AppManagerTest` 2 条（分类筛选、搜索名称/包名忽略大小写）。
+- 版本：`0.20.0`（20）→ `0.21.0`（21）。
+
+### 验证
+
+- 64 条 JVM 单测（11 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 成功；debug 5,270,784 B、release 4,137,433 B、system 4,138,713 B，system SHA-256 `6d490803…dd77277b`，`0.21.0-system` / `versionCode 21` / `userId=1000`；新增 15 项关键权限与 30 项相关关键权限全部 `granted=true`。
+- MuMu 5560：媒体授权一键自动开启（日志 `已自动开启通知使用权（系统接口）`、`remaining=0`、Live listeners 含本桌面服务、关于页已授权）；应用管理 65 应用列表/搜索/强制停止/启动/清缓存/提取 APK/禁用（User 0 enabled=3）/启用/清数据/卸载（STATUS_SUCCESS）/保护阻断；自启动管理 8 个个人接收器、禁止/允许组件状态校验、含系统应用 21 个与核心保护；Dock 收起首页小胶囊、常驻悬浮窗收缩切片、重启持久化 `collapsed=true`。证据：`docs/evidence/v0.21.0/00-verify-v0210.txt` + 11 张截图。
+
 ## [0.20.0] - 2026-12-17
 
 默认设置 →「权限自检」重排为「用户可授权清单 + 系统签名权限只读清单」，并新增顺序引导的「一键申请」。
