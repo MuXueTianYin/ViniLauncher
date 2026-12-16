@@ -153,7 +153,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
 
     fun mapInnerRect(): RectF {
         val m = mapCardRect()
-        return Ui.rect(m.left + INNER_PAD, m.top + INNER_PAD, m.right - INNER_PAD, m.bottom - INNER_PAD)
+        return Ui.rect(m.left + MAP_INNER_PAD, m.top + MAP_INNER_PAD, m.right - MAP_INNER_PAD, m.bottom - MAP_INNER_PAD)
     }
 
     fun mediaCardRect(): RectF {
@@ -335,7 +335,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
     /** 右侧应用失败占位的主按钮（重试 / 全屏打开 / 重启到分屏 / 重新选择）。 */
     private fun rightActionRect(card: RectF): RectF {
         val inner = mediaEmbedRect()
-        val cy = inner.top + 536f
+        val cy = inner.top + 566f
         return Ui.rect(inner.centerX() - 104f, cy - 28f, inner.centerX() + 104f, cy + 28f)
     }
 
@@ -401,13 +401,13 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         val cx = inner.centerX()
         val label = rightAppLabel.ifEmpty { "右侧应用" }
         val maxTextW = (inner.width() - 56f).coerceAtLeast(120f)
-        val iconCy = inner.top + 188f
+        val iconCy = inner.top + 204f
         val tile = Ui.rect(cx - 46f, iconCy - 46f, cx + 46f, iconCy + 46f)
         Ui.fillRound(c, tile, 24f, p.accentSoft)
         Ui.strokeRound(c, tile, 24f, Ui.withAlpha(p.accent, 0x55), 1.4f)
         drawAppIcon(c, Ui.rect(tile.left + 16f, tile.top + 16f, tile.right - 16f, tile.bottom - 16f), 14f)
 
-        val titleY = inner.top + 320f
+        val titleY = inner.top + 338f
         if (rightFailed) {
             Ui.text(c, Ui.fitText("「$label」未能显示", 28f, maxTextW, bold = true), cx, titleY, 28f, p.text, bold = true, align = Ui.Align.CENTER)
             val reason = rightFailReason.ifEmpty { "该应用可能不支持多屏显示" }
@@ -539,19 +539,20 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         val neighborSize = if (compact) 22f else 26f
         val mainSize = if (compact) 32f else 38f
         val lyricMaxW = (card.width() - 44f).coerceAtLeast(120f)
-        Ui.text(c, Ui.fitText(prevText, neighborSize, lyricMaxW), midX, card.top + 332f, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
+        val lyricMainY = card.top + LYRIC_MAIN_OFFSET
+        Ui.text(c, Ui.fitText(prevText, neighborSize, lyricMaxW), midX, card.top + LYRIC_PREV_OFFSET, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
         val shownMain = Ui.fitText(mainText, mainSize, lyricMaxW, bold = true)
         val fullW = Ui.textWidth(shownMain, mainSize, bold = true)
         val mainPlaceholder = mainText == "暂无歌词" || mainText == "歌词加载中…"
-        Ui.text(c, shownMain, midX, card.top + 410f, mainSize, if (mainPlaceholder) p.textDim else p.text, bold = !mainPlaceholder, align = Ui.Align.CENTER)
+        Ui.text(c, shownMain, midX, lyricMainY, mainSize, if (mainPlaceholder) p.textDim else p.text, bold = !mainPlaceholder, align = Ui.Align.CENTER)
         if (wipe > 0f && mainText.isNotEmpty()) {
             c.save()
-            c.clipRect(midX - fullW / 2f, card.top + 380f, midX - fullW / 2f + fullW * wipe, card.top + 442f)
-            Ui.text(c, shownMain, midX, card.top + 410f, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            c.clipRect(midX - fullW / 2f, lyricMainY - 30f, midX - fullW / 2f + fullW * wipe, lyricMainY + 32f)
+            Ui.text(c, shownMain, midX, lyricMainY, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
             c.restore()
         }
         if (nextText.isNotEmpty()) {
-            Ui.text(c, Ui.fitText(nextText, neighborSize, lyricMaxW), midX, card.top + 472f, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
+            Ui.text(c, Ui.fitText(nextText, neighborSize, lyricMaxW), midX, card.top + LYRIC_NEXT_OFFSET, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
         }
 
         // 进度条（可拖动 seek）
@@ -574,8 +575,8 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
             }
         }
         val shownPos = if (scrubbing && duration > 0L) (scrubFraction * duration).toLong() else m.positionMs
-        Ui.text(c, formatTime(shownPos), card.left + pad, card.top + 588f, 18f, if (scrubbing) p.accentLight else p.textDim)
-        Ui.text(c, formatTime(duration), card.right - pad, card.top + 588f, 18f, p.textDim, align = Ui.Align.RIGHT)
+        Ui.text(c, formatTime(shownPos), card.left + pad, card.top + TIME_Y_OFFSET, 18f, if (scrubbing) p.accentLight else p.textDim)
+        Ui.text(c, formatTime(duration), card.right - pad, card.top + TIME_Y_OFFSET, 18f, p.textDim, align = Ui.Align.RIGHT)
 
         // 控制键
         val off = controlOffset(card)
@@ -595,7 +596,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                 18f, card.width() - pad * 2f,
             ),
             midX,
-            card.top + 796f,
+            card.top + HINT_Y_OFFSET,
             18f,
             p.textDim,
             align = Ui.Align.CENTER,
@@ -752,8 +753,9 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         const val WIDTH = 1920f
         const val MARGIN = 20f
         const val GAP = 12f
-        const val CARD_TOP = 104f
-        const val CARD_BOTTOM = 948f
+        const val CARD_TOP = 84f
+        const val CARD_BOTTOM = 976f
+        const val MAP_INNER_PAD = 6f
         const val INNER_PAD = 20f
         const val MEDIA_HEADER_H = 72f
         const val MIN_MAP_W = 1000f
@@ -761,7 +763,12 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         const val DIVIDER_HALF = 34f
         const val DEFAULT_RATIO = 0.74f
         const val COMPACT_WIDTH = 520f
-        const val CONTROL_Y_OFFSET = 680f
-        const val BAR_Y_OFFSET = 556f
+        const val LYRIC_PREV_OFFSET = 340f
+        const val LYRIC_MAIN_OFFSET = 420f
+        const val LYRIC_NEXT_OFFSET = 486f
+        const val BAR_Y_OFFSET = 584f
+        const val TIME_Y_OFFSET = 618f
+        const val CONTROL_Y_OFFSET = 724f
+        const val HINT_Y_OFFSET = 848f
     }
 }

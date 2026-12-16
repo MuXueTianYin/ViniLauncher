@@ -1,30 +1,30 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.16.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.17.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.16.0`（`versionCode 16`，单一来源 `version.properties`）
+- 版本：`0.17.0`（`versionCode 17`，单一来源 `version.properties`）
 - 更新：2026-12-16
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## v0.16.0 要点
+## v0.17.0 要点
 
-1. **第二页右侧面板可切换应用**：音乐卡右上角「切换应用」胶囊 → 复用全部应用选择器（清空项「音乐卡（默认）」）；选中后在右侧卡内嵌该应用（如哔哩哔哩），与左侧高德复用同一套 `MapEmbed`（VirtualDisplay + TextureView + 触摸注入）。应用模式头栏保留应用图标/名称 +「切换」+「音乐」，加载/失败/占用占位与按钮完整。
-2. **设置中心与交互**：布局与显示 → 分屏与画中画新增「右侧应用」行（恢复音乐卡/选择应用），原「分屏应用」更名「分屏应用（左）」、「自动选择」更名「左侧自动选择」；左右不可选同一应用；水平拖动分隔条双虚拟屏同步缩放并持久化。
-3. **修复与兼容**：释放右虚拟屏前清理其任务（切回音乐卡不再把 B 站弹到主屏全屏）；API 31+ 虚拟屏 trusted 使 B 站应用内页面（首页/视频播放）可正常打开；出画面/触摸后多次回收主屏焦点；MuMu 宿主误开的内嵌标签页自动关闭（真机无该服务自动跳过）。
-4. 调研与验证详见 [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.16.0/00-verify-v0160.txt)。
+1. **第二页卡片拉长**：卡片顶部 104→84（紧贴状态栏下沿）、底部 948→976（距 Dock 保留 8），高度 844→892；红框标出的上下空隙被利用，左右卡片同步变高。
+2. **高德地图去黑边**：`MAP_INNER_PAD=6`（原 20），地图内嵌区扩大到 `1375×880`（虚拟屏 `1146×733`），四周只留细描边；右侧应用/音乐卡仍保留 20 内缩对齐头栏。
+3. **UI 同步重排**：音乐卡歌词/进度条/时间/控制键/底部提示按新高度重排（进度 584、控制 724、提示 848）；右侧应用占位图标/标题/按钮同步居中。
+4. 调研与验证详见 [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.17.0/00-verify-v0170.txt)。
 
 ## 当前状态
 
 | 项目 | 结果 |
 |------|------|
 | JVM 单测 | 10 个测试类、62 条用例，debug、release、system 分别通过 |
-| 三变体构建 | debug 4,881,596 B，release 4,048,161 B，system 4,048,609 B，均已验签（v0.16.0） |
+| 三变体构建 | debug 4,713,848 B，release 4,048,533 B，system 4,048,981 B，均已验签（v0.17.0） |
 | 签名 | release 与 system 使用本机 AOSP testkey，只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌必须安装 system 包** |
-| MuMu | API 32，1600×900：`app-system.apk`（uid 1000）验证左高德 + 右 B 站双内嵌 258ms/252ms 出画面、B 站首页/视频播放页在右卡内打开、触摸注入、切回音乐卡清理任务、设置选择/持久化、分隔条拖动双屏 resize；MuMu 宿主标签页自动关闭 |
+| MuMu | API 32，1600×900：`app-system.apk`（uid 1000）v0.17.0 确认卡片拉高（高 892）、高德地图细边框（地图 1375×880 / 虚拟屏 1146×733）、音乐卡新排版、右 B 站内嵌 440×800 出画面 247ms/高德 260ms、主屏焦点保持桌面、MuMu 标签页清理正常 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.16.0/00-verify-v0160.txt)、`docs/evidence/v0.16.0/` 5 张截图 |
+| 证据 | [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.17.0/00-verify-v0170.txt)、`docs/evidence/v0.17.0/` 2 张截图 |
 
 ## 功能一览
 
@@ -79,7 +79,7 @@ e03-launcher/
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system）
 ├─ app/src/test/java/com/e03/launcher/core/（10 个测试类 61 条）
-├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.16.0）
+├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.17.0）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
 
@@ -90,7 +90,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=16`、`versionName=0.16.0` |
+| 版本 | `version.properties`：`versionCode=17`、`versionName=0.17.0` |
 | 平台密钥优先级 | `-PplatformKeyDir` > `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform` |
 | 运行时依赖 | 无；`testImplementation junit:4.13.2` |
 | 卡片布局键 | `scene_card_layout_v2` = `classic`（默认）/`music_large`/`climate_large`/`hidden` |
@@ -108,8 +108,8 @@ e03-launcher/
 | [docs/配置.md](docs/配置.md) | SDK/工具链、签名密钥、三变体、平台识别、Prefs 键表、模拟器、Manifest 权限、依赖与发版 |
 | [docs/接口文档.md](docs/接口文档.md) | 分层结构、页面与命中区、MapEmbed/SplitLaunchPolicy、CardLayout、Wallpapers/WallpaperRenderer、Prefs、日志、测试 |
 | [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论、60 个开源案例速览、历轮参考与取舍、许可声明 |
-| [docs/验收对照.md](docs/验收对照.md) | v0.16.0 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.16.0 → v0.1.0） |
+| [docs/验收对照.md](docs/验收对照.md) | v0.17.0 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.17.0 → v0.1.0） |
 
 ## 独立实现与参考声明
 

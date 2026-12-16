@@ -1,0 +1,38 @@
+e03-launcher v0.17.0 验收记录 2026-12-16
+
+== 需求 ==
+1. 第二页卡片还能长一点（用户红框标出卡片上方状态栏与卡片之间、卡片与底部 Dock 之间的空隙）。
+   作为 UI 设计同步重排音乐卡纵向节奏与右侧应用占位，保持信息层级与底部留白。
+2. 高德地图上的黑边太大，适当去掉（左分屏卡内高德地图四周 20 设计像素内缩黑边 → 6 设计像素细边框）。
+
+== 设计/实现（仅改 NavPage 几何，复用现有 MapEmbed） ==
+- 第二页卡片高度：CARD_TOP 104→84（状态栏高 84，紧贴其下；状态栏本身会拦截 y<84 触摸，不再向下侵入），
+  CARD_BOTTOM 948→976（距 Dock 视图 984 保留 8、距 Dock 底板 994 保留 18 视觉呼吸位），卡片高 844→892（+48）。
+- 高德地图去黑边：新增 MAP_INNER_PAD=6f，mapInnerRect() 内缩由 INNER_PAD(20) 改为 6；左侧地图区域随卡片变高变满：
+  view 1375×880、虚拟屏 1146×733（原 1342×804 / 1118×670）。右侧应用/音乐卡仍用 INNER_PAD=20 头栏/内嵌对齐。
+- 音乐卡纵向节奏（相对 card.top，适配 +48 高度）：
+  来源/封面/标题不变（52/92/138/182/222）；歌词 prev 332→340、main 410→420、next 472→486；
+  进度条 556→584、时间 588→618、控制键 680→724、底部提示 796→848（底部留白约 44）。
+  新增常量 LYRIC_PREV_OFFSET/LYRIC_MAIN_OFFSET/LYRIC_NEXT_OFFSET/TIME_Y_OFFSET/HINT_Y_OFFSET；wipe 裁切跟随 main。
+- 右侧应用占位随内嵌区高度 752→800 同步居中：图标 188→204、标题 320→338、失败主按钮 536→566。
+- 分隔条/左右卡片矩形、内嵌视图布局、高德预暖、拖拽 resize 均复用原逻辑自动适配。
+
+== 自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 62 条 / 10 个测试类，failures=0 errors=0
+版本：versionCode=17 versionName=0.17.0（system 变体 0.17.0-system）
+产物：
+- app-debug.apk    4713848 B  sha256=58599d00ee35698ecc1ffffe74eded3d46b0de5e144eb4802d8f225d46dd7ae3
+- app-release.apk  4048533 B  sha256=bfbcaa68822eb6671e8a292dc3cad1be0e92b021aa1fa57cc0b4b3441647c131
+- app-system.apk   4048981 B  sha256=819c184477038948992dc33bdbbdcc5b5f56752c8f7c59fb76b346402db990c3
+
+== MuMu 实测（emulator-5560，Android 12 API 32，1600×900@240dpi，system 0.17.0-system uid=1000） ==
+1) 音乐卡模式（01 截图）：左右卡片上下延伸；左高德地图四周由 20px 黑边收窄为 6px 细边框，圆角与卡片贴合；
+   右音乐卡 来源行/封面/三行歌词/进度条/时间/控制键/底部提示 纵向间距均衡，底部不压 Dock。
+2) 应用模式（02 截图）：右侧 B 站头栏与内嵌区同步变高（view 440×800 / vd 367×667），左高德同步更高（view 1375×880 / vd 1146×733）；
+   高德 260ms、B 站 247ms 出画面；主屏焦点保持桌面；MuMu 宿主标签页关闭通知正常发出。
+3) 回归：切换回音乐卡清理任务正常（释放虚拟屏前清理任务 removed=true）；上一轮 B 站首页/视频页、设置行、选择器、分隔条逻辑未改。
+
+== 证据截图 ==
+01-nav-music-taller-slim-map-border.png  音乐卡模式：卡片拉高 + 高德地图细边框 + 音乐卡新纵向排版
+02-nav-right-app-taller.png             应用模式：右侧 B 站内嵌随卡片变高，左侧高德细边框

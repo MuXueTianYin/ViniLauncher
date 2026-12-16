@@ -2,7 +2,7 @@
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.16.0`（`versionCode 16`）
+- 版本：`0.17.0`（`versionCode 17`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
 - 更新：2026-12-16
 
@@ -10,12 +10,12 @@
 
 | 文档 | 内容 |
 |------|------|
-| [../README.md](../README.md) | 项目概览、v0.16.0 要点、当前状态、功能一览、快速开始、目录结构与已知限制 |
+| [../README.md](../README.md) | 项目概览、v0.17.0 要点、当前状态、功能一览、快速开始、目录结构与已知限制 |
 | [配置.md](./配置.md) | SDK/工具链、签名密钥、三变体、平台识别、Prefs 键表、MuMu/AVD、Manifest 权限、资源与发版清单 |
 | [接口文档.md](./接口文档.md) | 分层结构、页面与交互、MapEmbed/SplitLaunchPolicy、CardLayout、Wallpapers/WallpaperRenderer、Prefs、日志规范、单测 |
 | [调研案例.md](./调研案例.md) | E03 打包配置结论、60 个开源案例速览、v0.16.0 右侧内嵌复用对照、v0.15.0 权限与动态列表对照、v0.14.0 多屏/渲染/布局案例、许可声明 |
-| [验收对照.md](./验收对照.md) | v0.16.0 需求与验证边界、自动化检查、MuMu 实测轨迹、已知限制、真机验收清单、历史版本索引 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（v0.16.0 → v0.1.0） |
+| [验收对照.md](./验收对照.md) | v0.17.0 需求与验证边界、自动化检查、MuMu 实测轨迹、已知限制、真机验收清单、历史版本索引 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（v0.17.0 → v0.1.0） |
 | [reference/dudu-e03-1.015017/README.md](./reference/dudu-e03-1.015017/README.md) | 嘟嘟桌面（领克专享 1.015017）APK 反编译参考资料归档；仅本地研究，不参与构建 |
 
 ## 阅读路径
@@ -23,9 +23,17 @@
 - **快速了解/上手**：根 [README](../README.md) → [验收对照.md](./验收对照.md) §1
 - **部署与换机构建**：[配置.md](./配置.md) §1–§4、§6
 - **改分屏/卡片/壁纸代码**：[接口文档.md](./接口文档.md) §3–§5 + 对应源码与单测
-- **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.16.0/00-verify-v0160.txt`（右卡内嵌与焦点/标签页）与 `v0.15.0/00-verify-v0150.txt`（权限/动态列表）
+- **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.17.0/00-verify-v0170.txt`（卡片高度/去黑边）与 `v0.16.0/00-verify-v0160.txt`（右卡内嵌与焦点/标签页）
 
 ## 证据目录（`docs/evidence/`）
+
+### v0.17.0（`docs/evidence/v0.17.0/`，`00-verify-v0170.txt` + 2 张截图）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v0170.txt` | 62 条单测、三变体构建与 SHA-256、卡片高度 892、高德细边框、音乐卡新纵向排版、B 站内嵌 440×800 实测 |
+| `01-nav-music-taller-slim-map-border.png` | 音乐卡模式：卡片拉高 + 高德地图 6px 细边框 + 音乐卡新纵向排版 |
+| `02-nav-right-app-taller.png` | 应用模式：右侧 B 站内嵌随卡片变高，左侧高德细边框 |
 
 ### v0.16.0（`docs/evidence/v0.16.0/`，`00-verify-v0160.txt` + 5 张截图）
 
