@@ -94,6 +94,15 @@ class WallpaperAndSplitTest {
     }
 
     @Test
+    fun splitLaunch_portraitReadyForRightPane() {
+        assertTrue(SplitLaunchPolicy.portraitReady(670, 1118, 0))
+        assertFalse(SplitLaunchPolicy.portraitReady(1118, 670, 0))
+        assertFalse(SplitLaunchPolicy.portraitReady(0, 1118, 0))
+        assertFalse(SplitLaunchPolicy.portraitReady(670, 670, 0))
+        for (rotation in 1..3) assertFalse(SplitLaunchPolicy.portraitReady(670, 1118, rotation))
+    }
+
+    @Test
     fun explicitRestart_requiresKnownMainDisplayTask() {
         assertTrue(SplitLaunchPolicy.canReclaim(405, 0))
         assertFalse(SplitLaunchPolicy.canReclaim(405, 7))
@@ -109,8 +118,18 @@ class WallpaperAndSplitTest {
         val classic = CardLayout.widths(CardLayout.Preset.CLASSIC)
         assertEquals(5, classic.size)
         assertEquals(CardLayout.ROW_WIDTH, classic.sumOf { it.second.toDouble() }.toFloat() + CardLayout.ROW_GAP * 4)
-        assertEquals(listOf(CardLayout.MUSIC to CardLayout.ROW_WIDTH), CardLayout.widths(CardLayout.Preset.MUSIC_LARGE))
-        assertEquals(listOf(CardLayout.CLIMATE to CardLayout.ROW_WIDTH), CardLayout.widths(CardLayout.Preset.CLIMATE_LARGE))
+        // 右侧竖排：快捷/音乐/车控三卡，靠右竖排（非横向一行），包含快捷应用卡
+        val stack = CardLayout.widths(CardLayout.Preset.RIGHT_STACK)
+        assertEquals(listOf(CardLayout.QUICK, CardLayout.MUSIC, CardLayout.CLIMATE), stack.map { it.first })
+        assertTrue(stack.all { it.second == CardLayout.SIDE_WIDTH && CardLayout.SIDE_WIDTH <= CardLayout.ROW_WIDTH })
+        assertTrue(CardLayout.isVertical(CardLayout.Preset.RIGHT_STACK))
+        assertTrue(CardLayout.hasQuick(CardLayout.Preset.RIGHT_STACK))
+        // 双卡大组件：音乐 + 车控左右对半，合计铺满整行
+        val dual = CardLayout.widths(CardLayout.Preset.DUAL_FOCUS)
+        assertEquals(listOf(CardLayout.MUSIC to CardLayout.DUAL_WIDTH, CardLayout.CLIMATE to CardLayout.DUAL_WIDTH), dual)
+        assertEquals(CardLayout.ROW_WIDTH, dual.sumOf { it.second.toDouble() }.toFloat() + CardLayout.ROW_GAP)
+        assertFalse(CardLayout.isVertical(CardLayout.Preset.DUAL_FOCUS))
+        assertFalse(CardLayout.hasQuick(CardLayout.Preset.DUAL_FOCUS))
         assertTrue(CardLayout.widths(CardLayout.Preset.HIDDEN).isEmpty())
         assertEquals(presets.size, presets.map { it.id }.toSet().size)
     }
@@ -123,6 +142,11 @@ class WallpaperAndSplitTest {
         }
         assertNull(CardLayout.decode("quick:AUTO:1,music:MEDIUM:1"))
         assertEquals(CardLayout.Preset.CLASSIC, CardLayout.normalize("quick:AUTO:1,music:MEDIUM:1"))
+        // v0.18 之前的音乐大卡/车控大卡已被右侧竖排/双卡大组件替换，旧值回退默认经典五卡
+        assertNull(CardLayout.decode("music_large"))
+        assertNull(CardLayout.decode("climate_large"))
+        assertEquals(CardLayout.Preset.CLASSIC, CardLayout.normalize("music_large"))
+        assertEquals(CardLayout.Preset.CLASSIC, CardLayout.normalize("climate_large"))
         assertEquals(CardLayout.Preset.CLASSIC, CardLayout.normalize(""))
     }
 

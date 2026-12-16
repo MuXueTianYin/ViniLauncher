@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.19.0] - 2026-12-16
+
+重新实现第二页右侧「可切换内嵌应用」并改为**隔离设计**（左侧高德零改动、开机/首页绝不启动右侧虚拟屏）；桌面卡片方案 2/3 替换为「右侧竖排」「双卡大组件」；诊断日志页 UI 按规范重排。
+
+### 新增/变更
+
+- **右侧分屏隔离重做（`Prefs.rightPanelPkg` / `MapEmbed` / `NavPage` / `LauncherView` / `SettingsCenter`）**：
+  - 交互沿用上次：音乐卡右上「切换应用」→「选择右侧应用」（清空项「音乐卡（默认）」，排除本桌面与左侧分屏应用）；应用模式 72 头栏（图标/名称/「切换」/「音乐」）；设置「分屏与画中画」四行（分屏应用（左）/右侧应用/左侧自动选择/分屏控制）；加载/失败/占用占位与「重试/全屏打开/重启到分屏/重新选择」。
+  - `MapEmbed(context, rightPane = false)`：左侧实例保持 v0.18 行为与虚拟屏标志不变；右侧实例 API 31+ 追加 `FLAG_TRUSTED`（`canSplitRight` 需 `ADD_TRUSTED_DISPLAY`），方向判定用 `SplitLaunchPolicy.portraitReady(width,height,rotation)`；新增 `removeTasksOnOwnDisplay()` 在释放前清理本虚拟屏任务、`closeNemuTabsOnRight()` 仅关闭本屏 MuMu 宿主标签，出画面/触摸/体检时额外回收焦点。
+  - `LauncherView`：`rightEmbed = MapEmbed(context, rightPane = true)` 仅第二页且右侧已配置时启动；`refreshRightPanelTarget()` 在 `page != PAGE_NAV` 时只同步卡片状态（日志 `deferred=true`）；离开第二页 `deactivateRightPane()` 释放右侧虚拟屏并清理任务；左右同包冲突左侧优先清空右侧；分隔条拖动双 embed 同步 layout/resize；包变化时同步右侧未安装占位。
+- **桌面卡片展示（`CardLayout` / `ScenePage` / `SettingsCenter`）**：
+  - `RIGHT_STACK("right_stack","右侧竖排")`：快捷/音乐/车控三卡各 400 宽、右缘对齐 1872、竖排（高 144、间距 16，y 484..948）；竖排时歌词最大宽收窄至 980（上下句 880）。
+  - `DUAL_FOCUS("dual_focus","双卡大组件")`：音乐与车控各 904 宽左右对半，复用现有宽版渲染/触摸。
+  - `music_large`/`climate_large` 旧值解码为 null 并回退 `classic`；设置页预览图与「配置快捷应用卡」入口（`CardLayout.hasQuick`）同步。
+- **诊断日志 UI（`SettingsCenter.drawLogs`）**：日志级别卡片 186..424（按钮行 348..396，底部留白 28），标题 454，日志卡 474..1016；内容左 476 / 右 36 内边距，18px、行高 30、条目间距 10；每条最多两行（优先空格断行、末行 `fitText` 省略），从 `LogTools.preview(40)` 按可用高度自最新向旧填充再反转按时间顺序显示；颜色随日夜主题 alpha 0xCC/0xAA。
+- 版本：`0.18.0`（18）→ `0.19.0`（19）。
+
+### 验证
+
+- 62 条 JVM 单测（10 类）全部通过（新增 `splitLaunch_portraitReadyForRightPane`，更新卡片 4 方案测试）；`assembleDebug / assembleRelease / assembleSystem` 成功；system 包 4,053,061 B、SHA-256 `02be9df0…829a6`，`0.19.0-system` / `userId=1000`。
+- MuMu 5560：开机隔离（右侧不建屏、`启动默认播放器 from=netease ok=true`、displays 仅 0）；高德横屏 `rot=0 1146×733` 247~265ms；右侧 B 站 `363×667 rot=0 portrait=true` 250ms 出画面，触摸在右卡内打开 `VideoPlayActivity`；切回音乐卡清理任务 `removed=true` 且不弹主屏；离开第二页释放；`right_panel_pkg=B站` 冷重启 `deferred=true` 再进第二页双侧启动；分隔条双侧 resize（`1051×733` / `462×667`）；设置四行/选择器/冲突/恢复/持久化；卡片三套新布局与诊断日志页截图归档。
+- 证据：`docs/evidence/v0.19.0/00-verify-v0190.txt` + 8 张截图。
+
 ## [0.18.0] - 2026-12-16
 
 回退 v0.16.0 第二页右侧「可切换内嵌应用（B 站等）」功能，修复高德启动横屏与网易云音乐车机版开机不自动播放音乐的回归；保留 v0.15.0 应用列表/搜索修复、v0.17.0 卡片加长与高德 6px 细边框，以及 system 清单的 `ADD_TRUSTED_DISPLAY` 权限声明。

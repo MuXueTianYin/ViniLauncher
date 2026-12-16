@@ -85,6 +85,8 @@ class SettingsCenter(
     private val onPickGif: (Boolean) -> Unit = {},
     private val onPickSplitApp: () -> Unit = {},
     private val onSplitAppChanged: () -> Unit = {},
+    private val onPickRightApp: () -> Unit = {},
+    private val onRightAppChanged: () -> Unit = {},
     private val onReloadSplit: () -> Unit = {},
     private val onReprobe: () -> Unit,
     private val onClose: () -> Unit,
@@ -997,20 +999,38 @@ class SettingsCenter(
             missing -> "未安装：${SplitScreen.label(context, pref).ifEmpty { pref }}"
             else -> "未检测到可用应用（自动）"
         }
+        val rightPref = prefs.rightPanelPkg.trim()
+        val rightInstalled = rightPref.isNotEmpty() &&
+            runCatching { context.packageManager.getPackageInfo(rightPref, 0) }.isSuccess
+        val rightStatus = when {
+            rightPref.isEmpty() -> "音乐卡（默认）"
+            rightInstalled -> SplitScreen.label(context, rightPref)
+            else -> "未安装：${SplitScreen.label(context, rightPref).ifEmpty { rightPref }}"
+        }
         section(c, "桌面分屏", 166f)
-        group(c, 186f, 402f)
-        actionRow(c, 222f, "分屏应用", current, listOf("选择应用" to onPickSplitApp))
+        group(c, 186f, 474f)
+        actionRow(c, 222f, "分屏应用（左）", current, listOf("选择应用" to onPickSplitApp))
         line(c, 258f)
-        actionRow(c, 294f, "自动选择", "优先使用高德地图", listOf("恢复自动" to {
+        actionRow(c, 294f, "右侧应用", rightStatus, buildList {
+            if (rightPref.isNotEmpty()) add("恢复音乐卡" to {
+                prefs.rightPanelPkg = ""
+                onRightAppChanged()
+                toast("右侧已恢复音乐卡")
+                invalidate()
+            })
+            add("选择应用" to onPickRightApp)
+        })
+        line(c, 330f)
+        actionRow(c, 366f, "左侧自动选择", "优先使用高德地图", listOf("恢复自动" to {
             prefs.splitAppPkg = SplitScreen.AUTO
             onSplitAppChanged()
             toast("分屏应用：自动（优先高德）")
             invalidate()
         }))
-        line(c, 330f)
+        line(c, 402f)
         actionRow(
             c,
-            366f,
+            438f,
             "分屏控制",
             if (off) "已关闭，选择应用或恢复自动即可开启" else "",
             buildList {
@@ -1026,12 +1046,13 @@ class SettingsCenter(
                 })
             },
         )
-        Ui.text(c, "在桌面第二页使用分屏，需安装 system 版。部分应用仅支持主屏，可在分屏页重试或更换应用。", 460f, 436f, 18f, p.textDim)
+        Ui.text(c, "在桌面第二页使用分屏，需安装 system 版。部分应用仅支持主屏，可在分屏页重试或更换应用。", 460f, 512f, 18f, p.textDim)
+        Ui.text(c, "右侧默认显示音乐卡，可为 B 站等应用开启内嵌分屏；左右不可选择同一个应用。", 460f, 542f, 18f, p.textDim)
 
-        section(c, "系统画中画", 494f)
-        group(c, 514f, 586f)
-        actionRow(c, 550f, "画中画权限", "由 Android 管理，与桌面分屏相互独立", listOf("打开设置" to { openPiPSettings() }))
-        Ui.text(c, "若车机没有画中画设置页，将尝试打开应用详情或系统设置。", 460f, 620f, 18f, p.textDim)
+        section(c, "系统画中画", 586f)
+        group(c, 606f, 678f)
+        actionRow(c, 642f, "画中画权限", "由 Android 管理，与桌面分屏相互独立", listOf("打开设置" to { openPiPSettings() }))
+        Ui.text(c, "若车机没有画中画设置页，将尝试打开应用详情或系统设置。", 460f, 710f, 18f, p.textDim)
     }
 
     private fun openPiPSettings() {
@@ -1523,13 +1544,13 @@ class SettingsCenter(
             toast("已恢复默认布局与风格")
             invalidate()
         }
-        if (current == CardLayout.Preset.CLASSIC) {
+        if (CardLayout.hasQuick(current)) {
             val quickRect = Ui.rect(776f, 680f, 1056f, 728f)
             Ui.fillRound(c, quickRect, 14f, p.accentSoft)
             Ui.text(c, "配置快捷应用卡…", quickRect.centerX(), quickRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
             hit(quickRect) { onOpenQuickEdit() }
         } else {
-            Ui.text(c, "快捷应用卡仅在「经典五卡」布局显示，切回后可配置。", 776f, 704f, 18f, p.textDim)
+            Ui.text(c, "当前布局不含快捷应用卡，切到「经典五卡」或「右侧竖排」后可配置。", 776f, 704f, 18f, p.textDim)
         }
         uiText13(c, "4 套布局与卡片风格全部持久化；隐藏卡片仅保留壁纸、时钟歌词与底部 Dock。", 764f)
     }
@@ -1564,23 +1585,47 @@ class SettingsCenter(
                     x += cw + gap
                 }
             }
-            CardLayout.Preset.MUSIC_LARGE -> {
-                val rect = Ui.rect(rowLeft, rowTop, rowRight, rowBottom)
-                Ui.fillRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x44))
-                Ui.strokeRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x88), 0.8f)
-                Ui.fillRound(c, Ui.rect(rect.left + 4f, rect.top + 4f, rect.left + 18f, rect.bottom - 4f), 3f, p.accent)
-                Ui.fillRound(c, Ui.rect(rect.left + 24f, rect.top + 7f, rect.left + 70f, rect.top + 10f), 1.5f, Ui.withAlpha(p.text, 0x66))
-                Ui.fillRound(c, Ui.rect(rect.left + 24f, rect.top + 13f, rect.left + 52f, rect.top + 16f), 1.5f, Ui.withAlpha(p.text, 0x44))
-                Ui.circle(c, rect.right - 12f, rect.centerY(), 6f, p.accent)
-            }
-            CardLayout.Preset.CLIMATE_LARGE -> {
-                val rect = Ui.rect(rowLeft, rowTop, rowRight, rowBottom)
-                Ui.fillRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x44))
-                Ui.strokeRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x88), 0.8f)
+            CardLayout.Preset.RIGHT_STACK -> {
+                val sideW = r.width() * 0.42f
+                val x0 = r.right - 12f - sideW
+                val gap = 5f
+                val top0 = r.top + 14f
+                val h = ((r.bottom - 12f - top0) - gap * 2f) / 3f
                 for (j in 0..2) {
-                    val cx = rect.left + rect.width() * (j + 0.5f) / 3f
-                    Ui.circle(c, cx, rect.centerY(), 6f, Ui.withAlpha(p.accent, 0xAA))
-                    Ui.circle(c, cx, rect.centerY(), 2.5f, p.accent)
+                    val rect = Ui.rect(x0, top0 + j * (h + gap), x0 + sideW, top0 + j * (h + gap) + h)
+                    Ui.fillRound(c, rect, 5f, Ui.withAlpha(p.text, if (p.dark) 0x2E else 0x24))
+                    Ui.strokeRound(c, rect, 5f, Ui.withAlpha(p.text, 0x33), 0.8f)
+                    when (j) {
+                        0 -> for (k in 0..3) {
+                            Ui.circle(c, rect.left + rect.width() * (k + 0.5f) / 4f, rect.centerY(), 2.4f, Ui.withAlpha(p.text, 0x88))
+                        }
+                        1 -> {
+                            Ui.fillRound(c, Ui.rect(rect.left + 5f, rect.top + 4f, rect.left + 8f + h * 0.4f, rect.bottom - 4f), 2f, p.accent)
+                            Ui.circle(c, rect.right - 12f, rect.centerY(), 4.5f, p.accent)
+                        }
+                        else -> for (k in 0..2) {
+                            Ui.circle(c, rect.left + rect.width() * (k + 0.5f) / 3f, rect.centerY(), 3f, Ui.withAlpha(p.accent, 0xAA))
+                        }
+                    }
+                }
+            }
+            CardLayout.Preset.DUAL_FOCUS -> {
+                val gap = 4f
+                val w = (rowRight - rowLeft - gap) / 2f
+                val music = Ui.rect(rowLeft, rowTop, rowLeft + w, rowBottom)
+                val climate = Ui.rect(rowLeft + w + gap, rowTop, rowRight, rowBottom)
+                for (rect in listOf(music, climate)) {
+                    Ui.fillRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x44))
+                    Ui.strokeRound(c, rect, 4f, Ui.withAlpha(p.accent, 0x88), 0.8f)
+                }
+                Ui.fillRound(c, Ui.rect(music.left + 5f, music.top + 5f, music.left + 19f, music.bottom - 5f), 3f, p.accent)
+                Ui.fillRound(c, Ui.rect(music.left + 24f, music.top + 7f, music.left + 70f, music.top + 10f), 1.5f, Ui.withAlpha(p.text, 0x66))
+                Ui.fillRound(c, Ui.rect(music.left + 24f, music.top + 13f, music.left + 52f, music.top + 16f), 1.5f, Ui.withAlpha(p.text, 0x44))
+                Ui.circle(c, music.right - 12f, music.centerY(), 6f, p.accent)
+                for (j in 0..2) {
+                    val cx = climate.left + climate.width() * (j + 0.5f) / 3f
+                    Ui.circle(c, cx, climate.centerY(), 5f, Ui.withAlpha(p.accent, 0xAA))
+                    Ui.circle(c, cx, climate.centerY(), 2f, p.accent)
                 }
             }
             CardLayout.Preset.HIDDEN -> {
@@ -1999,7 +2044,7 @@ class SettingsCenter(
         val p = Skin.pal
         val levels = listOf(LogLevel.ERROR, LogLevel.WARN, LogLevel.INFO, LogLevel.DEBUG)
         section(c, "日志级别", 166f)
-        group(c, 186f, 412f)
+        group(c, 186f, 424f)
         chipRow(c, 220f, "落盘级别", listOf("仅错误", "错误+警告", "错误+警告+信息", "全部（含调试）"), levels.indexOf(Logx.level())) { idx ->
             Logx.setLevel(levels[idx])
             invalidate()
@@ -2018,11 +2063,59 @@ class SettingsCenter(
                 }
             },
         ))
-        section(c, "最近日志", 436f)
-        group(c, 456f, 952f)
-        LogTools.preview(16).split('\n').filter { it.isNotBlank() }.forEachIndexed { i, text ->
-            Ui.text(c, Ui.fitText(text, 17f, 1370f), 460f, 490f + i * 28f, 17f, p.textDim)
+        section(c, "最近日志", 454f)
+        group(c, 474f, 1016f)
+        // 最近日志：18px、行高 30、每条最多两行；从最新往旧按可用高度填充，避免 16 条小字挤在一起
+        val logLeft = 476f
+        val logMaxW = 1876f - 36f - logLeft
+        val logLineH = 30f
+        val logGap = 10f
+        val logAreaH = 482f
+        val entries = LogTools.preview(40).split('\n').filter { it.isNotBlank() }
+            .map { wrapLogLines(it, 18f, logMaxW, 2) }
+        val rows = ArrayList<List<String>>()
+        var used = 0f
+        for (i in entries.indices.reversed()) {
+            val h = entries[i].size * logLineH + if (rows.isEmpty()) 0f else logGap
+            if (used + h > logAreaH) break
+            rows.add(entries[i])
+            used += h
         }
+        rows.reverse()
+        val logColor = Ui.withAlpha(p.text, if (p.dark) 0xCC else 0xAA)
+        var ly = 504f + logLineH / 2f
+        for (row in rows) {
+            for (line in row) {
+                Ui.text(c, line, logLeft, ly, 18f, logColor)
+                ly += logLineH
+            }
+            ly += logGap
+        }
+    }
+
+    /** 日志预览按宽度折行（优先在空格处断开英文），最多 [maxLines] 行，末行超长省略。 */
+    private fun wrapLogLines(text: String, size: Float, maxWidth: Float, maxLines: Int): List<String> {
+        if (Ui.textWidth(text, size) <= maxWidth || maxLines <= 1) return listOf(Ui.fitText(text, size, maxWidth))
+        val out = ArrayList<String>(maxLines)
+        var start = 0
+        while (start < text.length && out.size < maxLines) {
+            if (out.size == maxLines - 1) {
+                out.add(Ui.fitText(text.substring(start), size, maxWidth))
+                break
+            }
+            var end = start + 1
+            while (end <= text.length && Ui.textWidth(text.substring(start, end), size) <= maxWidth) end++
+            val cut = (end - 1).coerceAtLeast(start + 1).coerceAtMost(text.length)
+            var breakAt = cut
+            if (cut < text.length) {
+                val space = text.lastIndexOf(' ', cut)
+                if (space > start + (cut - start) / 2) breakAt = space
+            }
+            out.add(text.substring(start, breakAt).trimEnd())
+            start = breakAt
+            while (start < text.length && text[start] == ' ') start++
+        }
+        return out.ifEmpty { listOf(Ui.fitText(text, size, maxWidth)) }
     }
 
     // ---------------------------------------------------------------- 自动热点

@@ -1,0 +1,90 @@
+e03-launcher v0.19.0 验收记录 2026-12-16
+
+== 需求与人工确认 ==
+1) 重新实现第二页右侧分屏（音乐卡可切换内嵌应用，如哔哩哔哩），要求多多测试、不能复现 v0.16 的回归（高德启动横屏、网易云开机不自动播放、MuMu 顶部多出标签页）。
+   人工确认：沿用上次交互（音乐卡右上「切换应用」→「选择右侧应用」；应用模式头栏「切换/音乐」；设置页「右侧应用」行），技术改为隔离实现——
+   左侧高德代码/虚拟屏完全不动；仅进入第二页且右侧已配置时才启动右侧虚拟屏，开机/首页绝不创建右侧虚拟屏。
+2) 桌面卡片（图一）重新设计 4 套方案（保留 1 经典五卡、4 隐藏卡片；2 替换为「右侧竖排」，3 由我决定为「双卡大组件」），参考 iOS/macOS 与其他车机桌面。
+3) 诊断日志（图二）UI 全部按规范优化：统一卡片内边距/标题间距、按钮行底部呼吸位、日志字号行距/自动换行/自适应条数。
+
+== 代码变更 ==
+- core/Prefs.kt：新增 rightPanelPkg（key right_panel_pkg，默认空串=音乐卡）。
+- core/SplitScreen.kt：SplitLaunchPolicy.portraitReady(width,height,rotation) 新增（右侧竖卡：宽>0 && 高>宽 && rotation==0）；landscapeReady 保持原实现。
+- ui/widget/MapEmbed.kt：
+  * 构造参数 rightPane=false；仅右侧实例在 API31+ 加 VIRTUAL_DISPLAY_FLAG_TRUSTED(1 shl 10) 并检查 ADD_TRUSTED_DISPLAY（canSplitRight）；左侧标志/流程与 v0.18 等价。
+  * 右侧实例：portraitReady 方向判定、出画面/触摸后额外焦点回收与 MuMu 宿主标签关闭（nemuinit player/tab close，仅本屏任务、失败静默）。
+  * 右侧实例 releaseDisplay 前 removeTasksOnOwnDisplay() 清理本虚拟屏自身任务，避免任务搬回主屏整页弹出。
+  * healthTick 仅右侧实例补焦点回收/MuMu 标签关闭；左侧不加副作用。
+- ui/pages/NavPage.kt：恢复右侧 UI——音乐卡右上角「切换应用」胶囊（来源文字自适应避让）、应用模式 72 头栏（图标/名称/「切换」/「音乐」）、加载/失败/占用占位与主按钮（重试/全屏打开/重启到分屏/重新选择）、mediaEmbedRect() 与全部点击命中；v0.17 卡片高度/细边框保留。
+- ui/pages/SettingsCenter.kt：
+  * 恢复「右侧应用」行与四行分屏布局（group 186..474，提示 512/542，系统画中画 586 起）；构造新增 onPickRightApp/onRightAppChanged。
+  * 诊断日志页重排：日志级别卡片 186..424（按钮行 348..396，底部留白 28），标题 454，日志卡 474..1016（高 542）；日志内容左 476、右 36 内边距、字号 18、行高 30、条目间距 10；每条最多两行（优先空格断行、末行 fitText 省略），从最新向旧按可用高度填充再反转回时间顺序，颜色 text alpha 0xCC/0xAA。
+  * 桌面卡片页：配置快捷应用入口按 CardLayout.hasQuick 显示；预览图替换为「右侧竖排」（右侧三小卡）与「双卡大组件」（左右各半大卡）。
+- core/CardLayout.kt / ui/pages/ScenePage.kt：
+  * 枚举改为 CLASSIC / RIGHT_STACK（右侧竖排）/ DUAL_FOCUS（双卡大组件）/ HIDDEN；旧 music_large/climate_large 解码为 null，normalize 回退 CLASSIC。
+  * 右侧竖排：QUICK/MUSIC/CLIMATE 各 400 宽，右缘对齐 1872，垂直堆叠（高 144、间距 16，y 484..948）；竖排时歌词最大宽收窄到 980（上下句 880）避免压卡片。
+  * 双卡大组件：MUSIC 904 + CLIMATE 904（加间距 16 铺满 1824），沿用现有宽版（>700 / >600）渲染与触摸。
+- ui/LauncherView.kt：
+  * 新增 rightEmbed = MapEmbed(context, rightPane=true)，默认 GONE；构造仅同步卡片状态，不启动右侧。
+  * refreshRightPanelTarget()：空=音乐卡并清理；未安装=未安装占位；page != PAGE_NAV 时仅更新卡片不建屏（deferred=true）；仅第二页才 setTarget 启动。
+  * showPage：进入第二页 refreshRightPanelTarget()，离开第二页 deactivateRightPane()（setTarget(null,true) 释放右侧虚拟屏并清理自身任务，保留偏好）。
+  * 右侧选择器（排除本桌面与左侧应用，清空项「音乐卡（默认）」）、恢复音乐卡、失败重试/全屏打开、左右同包冲突左侧优先清空右侧、reloadSplitApp 双侧重载、分隔条拖动双侧 layout+resize、设置回调、onPackagesChanged 同步右侧未安装状态；ticker/closeOverlay/onResume/onStopped 仅对激活的右侧工作。
+- test/WallpaperAndSplitTest.kt：新增 portraitReady 单测；卡片预测试更新为新 4 预设/宽度/isVertical/hasQuick/旧值回退。
+- 版本：0.18.0(18) → 0.19.0(19)。
+
+== 自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 62 条 / 10 个测试类，failures=0 errors=0
+产物：
+- app-debug.apk    5007500 B  sha256=b08afdebdf588fcb7abe83007c8bf7df6abeccf3c8db4b5d5dbb24f0ba282fd2
+- app-release.apk  4052613 B  sha256=c674dbf863ed2864e4392a2dd5b75413fb16e6c12b09ec3e57811668cfe9038c
+- app-system.apk   4053061 B  sha256=02be9df058ad39e50ef99d7eafea4407987f93f021ea21e4e06946f046b829a6
+  dumpsys package: versionName=0.19.0-system、versionCode=19、userId=1000；ADD_TRUSTED_DISPLAY granted=true
+
+== MuMu 实测（emulator-5560，Android 12 API 32，1600×900@240dpi，system 0.19.0-system uid=1000） ==
+1) 开机隔离与自动播放（right_panel_pkg 为空）：
+   force-stop 桌面/网易云/高德/B站后启动桌面：
+   「E03/NavUI 分屏应用配置 pref=auto ... rightPkg=none」「右侧面板配置 mode=music pkg=none」
+   「E03/App 桌面回到前台 page=0 ... embed=... display=-1 ... rightEmbed=pkg= display=-1 ... vd=none」
+   「E03/Media 启动默认播放器 from=netease ok=true」；displays 仅 mDisplayId=0，无虚拟屏/无高德/B站启动。
+2) 右侧 B 站内嵌（第二页点音乐卡「切换应用」→选择哔哩哔哩）：
+   「右侧嵌入虚拟屏就绪 pkg=com.bilibili.bilithings display=4 size=367x667 ... vd=id=4,rot=0 ...」
+   「分屏嵌入启动时机 waits=0 portrait=true rotation=0 real=367x667 ...」
+   「分屏嵌入已出画面 pkg=com.bilibili.bilithings display=4 elapsedMs=274 view=440x800 ...」
+   画面：右侧竖屏 B 站首页，头栏图标/「哔哩哔哩」/「切换」/「音乐」正常；主屏焦点保持在桌面（setFocusedTask taskId=695）。
+3) 右侧触摸与页内跳转：点击 B 站视频卡 → 同一任务 t698 内打开 VideoPlayActivity 并播放（06/07 截图）；主屏 topResumed 仍为桌面；触摸结束焦点回收 + MuMu 标签关闭通知发出。
+4) 切回音乐卡（点头栏「音乐」）：
+   「分屏嵌入释放虚拟屏 pkg=com.bilibili.bilithings display=4」「释放虚拟屏前清理任务 ... taskId=698 removed=true」
+   「右侧面板配置 mode=music pkg=none」；dumpsys 无 bilibili 任务、display 4 消失、右侧恢复音乐卡；主屏焦点桌面，无整页弹出。
+5) 离开第二页/再进入：Dock Home → 「释放虚拟屏前清理任务 ... removed=true」「离开第二页释放右侧内嵌应用」；右侧虚拟屏释放、B 站任务清理，高德仅隐藏输出面。再进第二页 → 左高德 reattach + 右 B 站重新创建并出画面（250ms/286ms）。
+6) 冷重启隔离（right_panel_pkg 持久化为 com.bilibili.bilithings）：
+   force-stop 后启动桌面：「右侧面板配置 mode=app pkg=com.bilibili.bilithings label=哔哩哔哩 deferred=true」；
+   「启动默认播放器 from=netease ok=true」；displays 仅 0，无 B 站/高德任务；首页正常。
+   之后进入第二页：左侧高德（1149×733 rot=0）与右侧 B 站（portrait=true rot=0）同时出画面，主屏焦点桌面。
+7) 分隔条拖动双侧 resize：ratio=0.6819 时日志「分屏嵌入虚拟屏改尺寸 size=1051x733 view=1261x880」「... size=462x667 view=554x800」「第二页分屏比例 ...」，左右内嵌同步跟随并正常渲染；prefs 记录 nav_split_ratio，再拖回 ~0.745。
+8) 设置中心：
+   * 分屏与画中画四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制；右侧应用选中后显示「哔哩哔哩」+「恢复音乐卡/选择应用」（05 截图）。
+   * 右侧选择器标题「选择右侧应用」、清空项「音乐卡（默认）」、15 个应用（已排除左侧高德）；选中后 fromSettings 返回设置页并 toast。
+   * 冲突：左侧选哔哩哔哩（当时右侧为哔哩哔哩）→ 日志「左右分屏应用冲突，右侧恢复音乐卡」、right_panel_pkg 清空、右侧面板 mode=music。
+   * 第二页（page=0）设置选择右侧应用时「deferred=true」，不创建右侧虚拟屏；进入第二页后自动启动。
+9) 卡片布局：
+   * 设置·桌面卡片 4 方案预览正常（01 截图）。
+   * 右侧竖排：快捷/音乐/车控三卡靠右垂直堆叠，歌词区收窄不遮挡（02 截图）。
+   * 双卡大组件：音乐/车控左右对半大卡，宽版排版正常（03 截图）。
+   * 已恢复经典五卡（原偏好）。
+10) 诊断日志 UI：级别卡片（行距舒展、按钮行底部留白）、最近日志卡片 18px/行高 30/两行折行、从新到旧按高度填充后按时间顺序展示（04 截图）。
+11) 最终复测（安装最终包 0.19.0-system）：force-stop 桌面与网易云后启动桌面 → 右侧 mode=music、displays 仅 0、`启动默认播放器 from=netease ok=true`；5560 最终保留 system 0.19.0-system。
+
+== 备注 ==
+- 测试过程中曾两次将哔哩哔哩选为「左侧分屏应用」（用于验证冲突），左侧横屏容器内 B 站任务反复被系统结束导致 MapEmbed 每 ~4s 重新拉起（v0.18 既有行为）；该异常 churn 期间 MuMu 模拟器出现过系统重启（dropbox 显示 systemui Task.getAdjacentTaskFragment NPE；23:31-23:33 历史即有同类记录）。按正常配置（左侧自动高德、右侧 B 站）在多次进出/静置/切回/拖动/重启桌面测试中稳定，未重启、主屏焦点保持桌面。
+- 结论：B 站应作为右侧应用；左侧保持自动高德。真车无 MuMu 宿主层。
+
+== 证据截图 ==
+01-cards-presets.png             设置·桌面卡片：经典五卡/右侧竖排/双卡大组件/隐藏卡片 4 方案预览
+02-home-right-stack.png          首页·右侧竖排：三卡靠右垂直堆叠
+03-home-dual-focus.png           首页·双卡大组件：音乐与车控左右对半大卡
+04-settings-logs-ui.png          设置·诊断日志：优化后的排版与日志可读性
+05-settings-split-right-app.png  设置·分屏与画中画：四行布局，右侧应用=哔哩哔哩
+06-nav-amap-right-bilibili.png   第二页：左高德（6px 细边框）+ 右 B 站内嵌（头栏 切换/音乐）
+07-right-bilibili-video.png      右侧 B 站内点击视频：右卡内播放视频（主屏保持桌面）
+08-back-music-card.png           点「音乐」恢复音乐卡（B 站任务已清理，不弹主屏）

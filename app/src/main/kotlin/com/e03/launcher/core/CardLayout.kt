@@ -1,11 +1,11 @@
 package com.e03.launcher.core
 
 /**
- * 桌面首页底部卡片布局（v0.13.0 起为 4 套固定方案，持久化在 [KEY]）。
+ * 桌面首页卡片布局（4 套固定方案，持久化在 [KEY]）。
  *
  * - [Preset.CLASSIC]：经典五卡，保持 v0.12.0 之前的默认排布；
- * - [Preset.MUSIC_LARGE]：音乐大卡（音乐卡横向铺满整行）；
- * - [Preset.CLIMATE_LARGE]：车控大卡（座舱舒适卡横向铺满整行，三键大尺寸）；
+ * - [Preset.RIGHT_STACK]：右侧竖排，快捷应用 / 音乐 / 车控靠右竖向堆叠，留出中央歌词与壁纸；
+ * - [Preset.DUAL_FOCUS]：双卡大组件，音乐与车控左右对半大卡（参考 iPadOS/CarPlay 双大组件）；
  * - [Preset.HIDDEN]：隐藏卡片（仅保留壁纸、时钟歌词与底部 Dock）。
  *
  * 纯 Kotlin 数据与规则，可直接 JVM 单测。
@@ -25,11 +25,16 @@ object CardLayout {
     /** 整行可用宽度（设计坐标：rowLeft=48, rowRight=1872）与卡间距。 */
     const val ROW_WIDTH = 1824f
     const val ROW_GAP = 16f
+    const val CARD_HEIGHT = 144f
+
+    /** 右侧竖排卡片宽度（右缘对齐 rowRight=1872，左缘 1472）与双卡大组件单卡宽度（904×2 + 16 = 1824）。 */
+    const val SIDE_WIDTH = 400f
+    const val DUAL_WIDTH = 904f
 
     enum class Preset(val id: String, val label: String, val desc: String) {
         CLASSIC("classic", "经典五卡", "快捷应用 / 音乐 / 车控 / 胎压 / 续航"),
-        MUSIC_LARGE("music_large", "音乐大卡", "音乐卡横向铺满，突出封面、歌名与进度"),
-        CLIMATE_LARGE("climate_large", "车控大卡", "座舱舒适卡横向铺满，三键大尺寸触控"),
+        RIGHT_STACK("right_stack", "右侧竖排", "快捷 / 音乐 / 车控靠右竖排，留出歌词与壁纸"),
+        DUAL_FOCUS("dual_focus", "双卡大组件", "音乐与车控左右对半大卡，大封面大触控"),
         HIDDEN("hidden", "隐藏卡片", "仅保留壁纸、时钟歌词与底部 Dock"),
     }
 
@@ -42,6 +47,17 @@ object CardLayout {
         CLIMATE to 364f,
         TIRE to 328f,
         RANGE to 302f,
+    )
+
+    private val RIGHT_STACK_WIDTHS: List<Pair<String, Float>> = listOf(
+        QUICK to SIDE_WIDTH,
+        MUSIC to SIDE_WIDTH,
+        CLIMATE to SIDE_WIDTH,
+    )
+
+    private val DUAL_FOCUS_WIDTHS: List<Pair<String, Float>> = listOf(
+        MUSIC to DUAL_WIDTH,
+        CLIMATE to DUAL_WIDTH,
     )
 
     fun title(id: String): String = when (id) {
@@ -61,11 +77,17 @@ object CardLayout {
 
     fun encode(preset: Preset): String = preset.id
 
+    /** 右侧竖排：卡片不是横向一行，而是右缘对齐、自上而下堆叠。 */
+    fun isVertical(preset: Preset): Boolean = preset == Preset.RIGHT_STACK
+
+    /** 布局是否包含快捷应用卡（决定「配置快捷应用卡」入口是否可用）。 */
+    fun hasQuick(preset: Preset): Boolean = widths(preset).any { it.first == QUICK }
+
     /** 当前布局方案的卡片顺序与宽度（隐藏布局返回空列表）。 */
     fun widths(preset: Preset): List<Pair<String, Float>> = when (preset) {
         Preset.CLASSIC -> CLASSIC_WIDTHS
-        Preset.MUSIC_LARGE -> listOf(MUSIC to ROW_WIDTH)
-        Preset.CLIMATE_LARGE -> listOf(CLIMATE to ROW_WIDTH)
+        Preset.RIGHT_STACK -> RIGHT_STACK_WIDTHS
+        Preset.DUAL_FOCUS -> DUAL_FOCUS_WIDTHS
         Preset.HIDDEN -> emptyList()
     }
 

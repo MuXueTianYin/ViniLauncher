@@ -70,6 +70,10 @@ object SplitLaunchPolicy {
     fun landscapeReady(width: Int, height: Int, rotation: Int) =
         height > 0 && width > height && rotation == 0
 
+    /** 右侧竖卡（音乐卡区域）容器比宽高，虚拟屏竖屏且 rotation=0 才算就绪。 */
+    fun portraitReady(width: Int, height: Int, rotation: Int) =
+        width > 0 && height > width && rotation == 0
+
     fun canReclaim(taskId: Int, displayId: Int) = taskId > 0 && displayId == 0
 
     // Android 12 起 InputDispatcher 可将触摸交给未聚焦窗口，保持主屏焦点。

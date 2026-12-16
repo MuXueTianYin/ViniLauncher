@@ -26,7 +26,7 @@ import kotlin.math.abs
 
 /**
  * 第一页（对照参考图一 LynkDesk 主场景）：中央日期 / 大时钟 / 三行逐字高亮歌词，右上天气；
- * 底部卡片行按 [CardLayout.Preset] 4 套固定方案排布（经典五卡 / 音乐大卡 / 车控大卡 / 隐藏卡片）。
+ * 底部卡片行按 [CardLayout.Preset] 4 套固定方案排布（经典五卡 / 右侧竖排 / 双卡大组件 / 隐藏卡片）。
  */
 class ScenePage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
@@ -64,6 +64,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private val cardTop = 804f
     private val cardBottom = 948f
     private var cardRects = layoutRects(CardLayout.DEFAULT)
+    private var verticalLayout = CardLayout.isVertical(CardLayout.DEFAULT)
     private val sourcePill = RectF()
     private val heart = PointF()
     private val play = PointF()
@@ -85,6 +86,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     fun quickCardRect(): RectF? = cardRects[CardLayout.QUICK]
 
     fun setCardLayout(preset: CardLayout.Preset) {
+        verticalLayout = CardLayout.isVertical(preset)
         cardRects = layoutRects(preset)
         invalidate()
     }
@@ -92,6 +94,16 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private fun layoutRects(preset: CardLayout.Preset): Map<String, RectF> {
         val row = CardLayout.widths(preset)
         val map = LinkedHashMap<String, RectF>()
+        if (CardLayout.isVertical(preset)) {
+            val cardH = cardBottom - cardTop
+            val totalH = row.size * cardH + rowGap * (row.size - 1).coerceAtLeast(0)
+            var y = cardBottom - totalH
+            for ((id, w) in row) {
+                map[id] = Ui.rect(rowRight - w, y, rowRight, y + cardH)
+                y += cardH + rowGap
+            }
+            return map
+        }
         var x = rowLeft
         for ((id, w) in row) {
             map[id] = Ui.rect(x, cardTop, x + w, cardBottom)
@@ -133,9 +145,11 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             }
             val scale = lyricScale.coerceIn(0.7f, 1.4f)
             val neighborColor = Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99)
-            val prev = Ui.fitText(timeline.prev(idx), 30f * scale, 1200f)
-            val current = Ui.fitText(timeline.current(idx), 42f * scale, 1300f, bold = true)
-            val next = Ui.fitText(timeline.next(idx), 30f * scale, 1200f)
+            // 右侧竖排时卡片占据右侧 1472..1872，歌词收窄居中避免压到卡片
+            val lyricMaxW = if (verticalLayout) 980f else 1300f
+            val prev = Ui.fitText(timeline.prev(idx), 30f * scale, lyricMaxW - 100f)
+            val current = Ui.fitText(timeline.current(idx), 42f * scale, lyricMaxW, bold = true)
+            val next = Ui.fitText(timeline.next(idx), 30f * scale, lyricMaxW - 100f)
             Ui.text(c, prev, 960f, 420f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
             val size = 42f * scale
             val fullW = Ui.textWidth(current, size, bold = true)
