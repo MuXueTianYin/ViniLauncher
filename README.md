@@ -1,41 +1,41 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.14.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.15.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.14.0`（`versionCode 14`，单一来源 `version.properties`）
+- 版本：`0.15.0`（`versionCode 15`，单一来源 `version.properties`）
 - 更新：2026-12-16
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## v0.14.0 要点
+## v0.15.0 要点
 
-1. 高德作为分屏目标时按需启动。抽屉、快捷卡、最近任务和自动任务统一进入分屏，关闭分屏后可全屏打开。
-2. 分屏确认横屏就绪后启动。切页重接等待新帧，转发多指触摸时保持主屏焦点，虚拟屏旋转时自动尝试回正。
-3. 分屏设置操作与状态同行。经典音乐卡右侧竖排收藏与播放，歌名、歌手分别按剩余宽度省略。
-4. 复用绘制与触点数据，减少后台刷新。9 个旧预设按原索引换成[原创 WebP 风景](docs/evidence/v0.14.0/wallpaper-prompts.md)，共 940,016 B。
+1. **应用列表是真的**：`LauncherView` 不再永久缓存 `installedApps`；每次打开抽屉/选择器重新查询 `PackageManager`，并动态监听 `PACKAGE_ADDED/REMOVED/CHANGED/REPLACED`，已打开的抽屉原地刷新（`DrawerPage.updateApps`），快捷应用卡同步更新。新下载应用无需重启桌面即可显示。
+2. **搜索修复**：搜索框设置单行 + `IME_ACTION_SEARCH` + `IME_FLAG_NO_EXTRACT_UI`，点击 `requestFocusFromTouch` 后异步拉起输入法，输入非空显示 × 清除按钮；按应用名/包名忽略大小写过滤。
+3. **分屏启动失败根因与降级**：用户日志 `uid=10043 with launchDisplayId=26` 是 **debug 普通签名包**缺少 `INTERNAL_SYSTEM_WINDOW` / `INJECT_EVENTS` 等平台签名权限（MuMu `ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay` 校验）；普通包现在提前判定并给出「分屏需安装 system 版（平台签名）」占位与「全屏打开」按钮，抽屉/快捷卡/最近任务点高德自动全屏启动；安装平台签名 `app-system.apk`（uid 1000）后高德内嵌分屏恢复正常。
+4. 调研与验证详见 [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.15.0/00-verify-v0150.txt)。
 
 ## 当前状态
 
 | 项目 | 结果 |
 |------|------|
 | JVM 单测 | 10 个测试类、61 条用例，debug、release、system 分别通过 |
-| 三变体构建 | debug 5,349,836 B，release 4,019,021 B，system 4,019,429 B，均已验签 |
-| 签名 | release 与 system 使用本机 AOSP testkey，只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名 |
-| MuMu | API 32，1600×900，system 包验证高德冷启动、跨页复用、触摸、旋转恢复与任务隔离 |
+| 三变体构建 | debug 4,682,120 B，release 4,024,421 B，system 4,024,833 B，均已验签（v0.15.0） |
+| 签名 | release 与 system 使用本机 AOSP testkey，只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌必须安装 system 包** |
+| MuMu | API 32，1600×900：`app-system.apk`（uid 1000）验证高德分屏 228–249ms 出画面、触摸拖动生效；`app-debug.apk`（uid 10043）验证分屏页 system 版提示与全屏打开降级、抽屉 16→17 实时刷新与搜索 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.14.0/00-verify-v0140.txt) |
+| 证据 | [验收对照](docs/验收对照.md) 与[构建和设备记录](docs/evidence/v0.15.0/00-verify-v0150.txt)、`docs/evidence/v0.15.0/` 7 张截图 |
 
 ## 功能一览
 
 | 模块 | 说明 |
 |------|------|
 | 场景页（页 0） | 居中日期/大时钟/三行真实歌词、右上天气；底部卡片行支持 4 套固定布局（经典五卡：快捷应用/音乐/座舱舒适/胎压/续航；音乐大卡与车控大卡横向铺满并放大控件；隐藏卡片仅留壁纸+时钟歌词+天气，Dock 保留）。快捷应用支持编辑/拖动交换/清空，持久化 `scene_quick_apps`。首页左右滑切换预设壁纸（动态壁纸生效时禁用），不弹提示 |
-| 导航页（页 1） | 左分屏大卡内嵌选定应用（默认自动优先高德），自建 `VirtualDisplay + TextureView`、平台签名触摸注入/焦点回收；支持任务隔离、占位回退、显式重试、输出面重绑、周期体检、高德按需启动和其他应用 10 秒预热；右媒体大卡（来源切换、封面、歌词、可拖动进度条 seek、上一首/播放/下一首）；中间分隔条可拖动并持久化 `nav_split_ratio` |
+| 导航页（页 1） | 左分屏大卡内嵌选定应用（默认自动优先高德），自建 `VirtualDisplay + TextureView`、平台签名触摸注入/焦点回收；**v0.15.0 起普通签名包提前提示「需 system 版」并支持全屏打开降级**；支持任务隔离、占位回退、显式重试、输出面重绑、周期体检、高德按需启动和其他应用 10 秒预热；右媒体大卡（来源切换、封面、歌词、可拖动进度条 seek、上一首/播放/下一首）；中间分隔条可拖动并持久化 `nav_split_ratio` |
 | 顶部状态栏与页面胶囊 | 齿轮设置、驾驶模式胶囊、时间/电量/WiFi/气温/城市/定位；两页胶囊可点击切页 |
 | 底部 Dock | macOS 风格悬浮圆角玻璃底板：分屏胶囊、返回、主页、应用、后台管理、360、迷你媒体、电源、主/副驾温度、风量、前除霜；常驻模式在其它应用前台时以悬浮窗显示并隐藏原车底栏 |
 | 最近任务 | 真实任务列表/应用图标/任务快照缩略图、内存条、切回、单条关闭、锁定/清空，无权限时降级 |
-| 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索 + 惯性滚动；复用作快捷应用/分屏应用选择器；高德作为分屏目标时点击图标直接进入分屏页 |
+| 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开 |
 | 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
 | 壁纸 | 9 张 `drawable-nodpi` 原创风景（WebP 1672×941，质量 86）+ 夜间罩层；自定义静态日/夜图；视频/GIF 动图壁纸日/夜导入；预设轮播（15s/30s/1min/5min）；优先级 GIF > 视频 > 自定义 > 预设 |
 | 设置中心 | 双栏可滚动 Canvas 设置：启动与开机、按键增强、方控仪表、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画、Dock 与导航栏、弹窗与浮层、局域网传输、氛围灯、360 环影、启停控制、车辆信息、自动热点、ADB 调试、原厂设置、默认设置、系统诊断、重启车机、诊断日志、关于 |
@@ -56,6 +56,7 @@
 
 - 产物：`app/build/outputs/apk/{debug,release,system}/app-*.apk`；`system` 版本名带 `-system` 并合并 `src/system/AndroidManifest.xml`（`sharedUserId=android.uid.system`）。
 - 无平台密钥时 `release/system` 回落 debug 签名并告警，**仅限模拟器验证**。
+- **debug 与 system 权限差异（v0.15.0 重点）**：Android Studio/IDE 直接运行的是 `app-debug.apk`（debug 证书、普通应用 uid，例如 10043），没有 `INTERNAL_SYSTEM_WINDOW` / `INJECT_EVENTS` 等平台签名级权限，分屏内嵌、悬浮 Dock、系统策略等会受限；分屏页会提示「分屏需安装 system 版（平台签名）」并支持全屏打开高德。MuMu 请安装 `app-system.apk`（uid 1000；本机 `platform-key/platform.jks` 匹配 MuMu 平台证书）；真车 E03 用 OEM 平台密钥 `-PplatformKeyDir` / `PLATFORM_KEY_DIR` 构建 `:app:assembleSystem`，安装后用 `dumpsys package com.e03.launcher | grep userId` 确认是 1000。
 - 本机 MuMu Android 12（按 `adb devices` 结果选择序列号） `adb -s 127.0.0.1:16512 install -r app/build/outputs/apk/system/app-system.apk`，启动 `am start -W -n com.e03.launcher/.MainActivity`。MuMu 平台证书为 AOSP testkey；Android 9/10 兼容用 `e03_api28`/`e03_api29` Google Play x86 镜像 AVD（见 [docs/配置.md](docs/配置.md)）。
 - 安装辅助：`tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]`。
 
@@ -78,7 +79,7 @@ e03-launcher/
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system）
 ├─ app/src/test/java/com/e03/launcher/core/（10 个测试类 61 条）
-├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.14.0）
+├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.15.0）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
 
@@ -89,7 +90,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=14`、`versionName=0.14.0` |
+| 版本 | `version.properties`：`versionCode=15`、`versionName=0.15.0` |
 | 平台密钥优先级 | `-PplatformKeyDir` > `PLATFORM_KEY_DIR` > `platform-key/platform.jks`；alias/password 默认 `platform` |
 | 运行时依赖 | 无；`testImplementation junit:4.13.2` |
 | 卡片布局键 | `scene_card_layout_v2` = `classic`（默认）/`music_large`/`climate_large`/`hidden` |
@@ -107,8 +108,8 @@ e03-launcher/
 | [docs/配置.md](docs/配置.md) | SDK/工具链、签名密钥、三变体、平台识别、Prefs 键表、模拟器、Manifest 权限、依赖与发版 |
 | [docs/接口文档.md](docs/接口文档.md) | 分层结构、页面与命中区、MapEmbed/SplitLaunchPolicy、CardLayout、Wallpapers/WallpaperRenderer、Prefs、日志、测试 |
 | [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论、60 个开源案例速览、历轮参考与取舍、许可声明 |
-| [docs/验收对照.md](docs/验收对照.md) | v0.14.0 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.14.0 → v0.1.0） |
+| [docs/验收对照.md](docs/验收对照.md) | v0.15.0 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.15.0 → v0.1.0） |
 
 ## 独立实现与参考声明
 

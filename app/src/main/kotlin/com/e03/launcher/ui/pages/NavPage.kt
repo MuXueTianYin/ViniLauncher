@@ -211,7 +211,11 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                 Ui.text(c, Ui.fitText("「${splitAppLabel.ifEmpty { "分屏应用" }}」未能显示", 34f, maxTextW, bold = true), cx, titleY, 34f, p.text, bold = true, align = Ui.Align.CENTER)
                 val reason = splitFailReason.ifEmpty { "该应用可能不支持多屏显示" }
                 Ui.text(c, Ui.fitText(reason, 21f, maxTextW), cx, sub1Y, 21f, p.warn, align = Ui.Align.CENTER)
-                val hint = if (splitOccupied) "重启到分屏会结束主屏任务，可能中断导航" else "可以重试或选择其他应用"
+                val hint = when {
+                    splitOccupied -> "重启到分屏会结束主屏任务，可能中断导航"
+                    splitFailReason.contains("system") -> "可在应用列表全屏打开，或安装 system 签名版"
+                    else -> "可以重试或选择其他应用"
+                }
                 Ui.text(c, hint, cx, sub2Y, 20f, p.textDim, align = Ui.Align.CENTER)
             }
             loading -> {
@@ -231,7 +235,12 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         if (splitConfigured && splitFailed) {
             val retry = retrySplitRect()
             Ui.pill(c, retry, p.surfaceSoft, p.stroke)
-            Ui.text(c, if (splitOccupied) "重启到分屏" else "重试", retry.centerX(), retry.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
+            val retryLabel = when {
+                splitFailReason.contains("system") -> "全屏打开"
+                splitOccupied -> "重启到分屏"
+                else -> "重试"
+            }
+            Ui.text(c, retryLabel, retry.centerX(), retry.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
         }
     }
 

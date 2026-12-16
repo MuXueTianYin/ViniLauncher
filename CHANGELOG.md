@@ -2,6 +2,34 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.15.0] - 2026-12-16
+
+修复两条用户反馈：应用列表"假"（新下载应用不显示、搜索不可用）；高德分屏启动 `SecurityException ... uid=10043 with launchDisplayId` 失败（确认是 debug 普通签名包缺少系统权限）。
+
+### 修复
+
+- **应用列表动态化（`LauncherView` / `DrawerPage`）**：
+  - 删除 `installedApps` 只查一次缓存，`installedApps()` 每次都调用 `InstalledApps.query(context)`；打开全部应用、快捷应用选择器、分屏应用选择器、快捷卡保存均取最新列表。
+  - `LauncherView` 动态注册 `IntentFilter`（`PACKAGE_ADDED / PACKAGE_REMOVED / PACKAGE_CHANGED / PACKAGE_REPLACED / PACKAGE_FULLY_REMOVED`，scheme `package`）广播；`onPackagesChanged()` 查询最新列表，`DrawerPage.updateApps()` 原地刷新已打开的抽屉（保留搜索词），`refreshSceneQuickApps(all)` 同步首页快捷卡；`onDetachedFromWindow` 反注册。
+  - 实测：抽屉打开期间 `adb install` 测试应用，日志 `E03/App 应用包变化 action=PACKAGE_ADDED pkg=...`，界面 16→17 个应用立即出现；卸载后立即消失，无需重启桌面。
+- **搜索修复/优化（`DrawerPage`）**：搜索输入框 `setSingleLine(true)` + `IME_ACTION_SEARCH` + `IME_FLAG_NO_EXTRACT_UI`（避免横屏输入法抽取界面/回车换行），`requestFocusFromTouch()` 后 `post { showKeyboard() }`，IME 搜索/完成/回车隐藏键盘；有查询时搜索栏右侧显示 × 清除按钮并可点击清空；按应用名/包名忽略大小写过滤。
+- **高德分屏启动权限判定与降级（`MapEmbed` / `LauncherView` / `NavPage`）**：
+  - 新增 `MapEmbed.canSplit(context)`：检查 `INTERNAL_SYSTEM_WINDOW` 与 `INJECT_EVENTS` 是否已授予（`src/system/AndroidManifest.xml` 声明 + platform 签名才授予）。
+  - `setTarget()` 在创建虚拟屏前判定：非系统包直接 `fail("分屏需安装 system 版（平台签名），当前为普通签名包")`，不再抛 `SecurityException`；`startOnDisplay` 仍兜底把 `SecurityException / Permission Denial / launchDisplayId` 映射为同一原因。
+  - `LauncherView.openInSplit()` 在 `!canSplit` 时返回 false：抽屉/快捷卡/最近任务点击高德改为普通全屏启动；分屏页占位提示「可在应用列表全屏打开，或安装 system 签名版」，按钮显示「全屏打开」，点击用 `getLaunchIntentForPackage` 全屏打开。
+  - 根因：MuMu `ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay` 对非默认显示要求 `INTERNAL_SYSTEM_WINDOW`、`ACTIVITY_EMBEDDING` + `allowEmbedded` 标志 + 目标应用，或 trusted display（`ADD_TRUSTED_DISPLAY`）；这些均为 signature / signature|privileged，debug 包 `uid=10043` 无法获得。安装平台签名 `app-system.apk` 后（uid=1000）实测高德分屏恢复：228–249ms 出画面、拖动地图画面变化、主屏焦点保持桌面。
+  - 未采用 `FLAG_TRUSTED` 虚拟屏绕过：`createVirtualDisplay` 会要求 `ADD_TRUSTED_DISPLAY`，普通包同样被拒。
+- 版本：`0.14.0`（14）→ `0.15.0`（15）。
+
+### 验证
+
+- 61 条 JVM 单测（10 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 全部成功；三包 `versionCode 15`；system 包 4,024,833 B、SHA-256 `f8d72062…89382ef`，`userId=1000` / `0.15.0-system`。
+- MuMu Android 12 `emulator-5560`：
+  - debug 包（uid 10043）：分屏页提示 system 签名版、按钮「全屏打开」成功拉起 `com.autonavi.amapauto/.MainMapActivity`；无 `Permission Denial`。
+  - system 包（uid 1000）：高德分屏内嵌 `display=31 1118×670`、旋转锁定 0°、出画面 249ms/228ms，地图触摸拖动生效，`topDisplayFocusedRootTask` 保持本桌面。
+  - 应用列表：system 包抽屉打开时安装测试包 com.e03.testnewapp（ZTest新应用）实时 16→17；搜索 `ZTest` 仅显示该应用，点 × 恢复完整列表；卸载后实时移除。
+- 证据：`docs/evidence/v0.15.0/00-verify-v0150.txt` + 7 张截图（01–07）。
+
 ## [0.14.0] - 2026-12-16
 
 ### 修复

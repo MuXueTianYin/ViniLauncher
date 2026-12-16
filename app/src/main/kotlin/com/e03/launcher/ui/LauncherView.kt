@@ -1,8 +1,10 @@
 package com.e03.launcher.ui
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.ImageDecoder
 import android.graphics.PixelFormat
 import android.graphics.drawable.AnimatedImageDrawable
@@ -96,8 +98,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val recentTasks by lazy { RecentTasks(context) }
     private val mediaBridge = MediaBridge.get()
-    private var installedApps: List<InstalledApp> = emptyList()
     private var mediaLaunchTried = false
+    private var packageReceiverRegistered = false
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            val pkg = intent.data?.schemeSpecificPart
+            if (pkg == context.packageName) return
+            Logx.i(LogTags.APP, "应用包变化", "action" to intent.action, "pkg" to pkg)
+            handler.post { onPackagesChanged() }
+        }
+    }
 
     private val background = BackgroundView(context)
     private val content = FrameLayout(context)
@@ -210,7 +220,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
             onPickSplitApp = { openSplitAppPicker(fromSettings = false) }
-            onRetrySplit = { refreshSplitTarget(restart = true, reclaim = splitOccupied) }
+            onRetrySplit = {
+                if (!MapEmbed.canSplit(context)) {
+                    val pkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
+                    val launch = pkg?.let { runCatching { context.packageManager.getLaunchIntentForPackage(it) }.getOrNull() }
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                        runCatching { context.startActivity(launch) }
+                        Logx.i(LogTags.NAV_UI, "普通签名包分屏不可用，改为全屏打开", "pkg" to pkg)
+                    } else {
+                        toast("分屏需安装 system 版（平台签名）")
+                    }
+                } else {
+                    refreshSplitTarget(restart = true, reclaim = splitOccupied)
+                }
+            }
             onSeek = { ms -> seekMedia(ms) }
             onSplitChange = { ratio, final -> onNavSplitChanged(ratio, final) }
         }
@@ -329,6 +353,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         super.onAttachedToWindow()
         AmapNavBridge.start(context)
         HomeKeyRuntime.start(context, prefs)
+        registerPackageWatcher()
         handler.removeCallbacks(ticker)
         handler.postDelayed(ticker, 1000L)
     }
@@ -336,8 +361,37 @@ class LauncherView(context: Context) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(prewarmRunnable)
+        unregisterPackageWatcher()
         AmapNavBridge.stop(context)
         super.onDetachedFromWindow()
+    }
+
+    private fun registerPackageWatcher() {
+        if (packageReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+            addDataScheme("package")
+        }
+        runCatching { context.registerReceiver(packageReceiver, filter) }
+            .onSuccess { packageReceiverRegistered = true }
+            .onFailure { Logx.w(LogTags.APP, "注册应用包监听失败", "reason" to it.message) }
+    }
+
+    private fun unregisterPackageWatcher() {
+        if (!packageReceiverRegistered) return
+        packageReceiverRegistered = false
+        runCatching { context.unregisterReceiver(packageReceiver) }
+    }
+
+    /** 应用安装/卸载/更新后立即刷新：已打开的抽屉原地更新列表，首页快捷卡同步重排。 */
+    private fun onPackagesChanged() {
+        val all = installedApps()
+        (overlay as? DrawerPage)?.updateApps(all)
+        refreshSceneQuickApps(all)
     }
 
     // ---------------------------------------------------------------- 生命周期入口
@@ -866,14 +920,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun installedApps(): List<InstalledApp> {
-        if (installedApps.isEmpty()) installedApps = InstalledApps.query(context)
-        return installedApps
-    }
+    /** 每次都重新查询 PackageManager：新下载安装的应用无需重启桌面即可出现在抽屉/选择器/快捷卡。 */
+    private fun installedApps(): List<InstalledApp> = InstalledApps.query(context)
 
     /** 首页左下快捷应用卡：读取持久化配置（未配置过时用已安装应用前 4 个兜底）。 */
-    private fun refreshSceneQuickApps() {
-        val all = installedApps()
+    private fun refreshSceneQuickApps(all: List<InstalledApp> = installedApps()) {
         val pkgs = if (prefs.sceneQuickAppsConfigured) {
             prefs.sceneQuickApps
         } else {
@@ -1000,6 +1051,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** 高德冷启动、建屏中和已有任务都走同一入口，避免主屏与分屏争用。 */
     private fun openInSplit(pkg: String): Boolean {
+        // 普通 debug/release 包没有平台签名权限，无法把应用启动到虚拟屏；应用入口退回普通全屏启动
+        if (!MapEmbed.canSplit(context)) return false
         val splitPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg) ?: return false
         val running = pkg == splitPkg && !SplitScreen.onDemand(pkg) && mapEmbed.isEmbeddedRunning(pkg)
         if (!SplitScreen.openInSplit(pkg, splitPkg, running)) return false

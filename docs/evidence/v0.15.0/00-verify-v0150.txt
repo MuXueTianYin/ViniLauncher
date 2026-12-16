@@ -1,0 +1,64 @@
+e03-launcher v0.15.0 验收记录 2026-12-16
+
+== 自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 61 条 / 10 个测试类，failures=0 errors=0
+版本：versionCode=15 versionName=0.15.0（system 变体 0.15.0-system）
+产物：
+- app-debug.apk   sha256=957ef4b74ca93a65ff79b2d424b17cae5953ee4fa61b095b8758b6bb5bfa5bf7
+- app-release.apk 使用 platform-key/platform.jks 平台签名（继续保留原有构建配置）
+- app-system.apk  4024833 B  sha256=f8d72062e4be24d3b829f31d0e0fa431e0f811c667ae8bf738a45835989382ef
+  sharedUserId=android.uid.system；合并清单含 INTERNAL_SYSTEM_WINDOW、INJECT_EVENTS 等系统权限
+
+== 需求 2：为什么 debug 包高德启动失败 ==
+用户日志 / 本地复现（MuMu Android 12，emulator-5560）：
+12-16 19:22:16.912  1304  1861 W ActivityTaskManager: Permission Denial: starting Intent { flg=0x10200000 cmp=com.autonavi.amapauto/.MainMapActivity } from ProcessRecord{... 6858:com.e03.launcher/u0a43} (pid=6858, uid=10043) with launchDisplayId=30
+12-16 19:22:16.912  6858  6858 W E03/NavUI: 分屏嵌入启动失败 pkg=com.autonavi.amapauto display=30 prewarm=false reason=SecurityException: Permission Denial: ... (uid=10043) with launchDisplayId=30
+12-16 19:22:16.727  6858  6858 I E03/NavUI: 高德嵌入触摸通道 display=30 forwarder=false inject=false vd=1118x670
+原因（反编译 MuMu services.jar 的 ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay 证实）：
+- 启动到非默认显示需要 INTERNAL_SYSTEM_WINDOW，或 ACTIVITY_EMBEDDING + ActivityInfo 标志，或 display.isTrusted()（需 ADD_TRUSTED_DISPLAY）等系统签名级权限；
+- 这些权限 protectionLevel 均为 signature / signature|privileged，普通 debug 包（debug 证书、uid 10044+，例如 10043）无法获得；
+- 因此「debug 包上很多系统功能用不了」不是业务代码 bug，而是安装包身份问题；之前 v0.14 system 包（uid 1000）在 MuMu 实测分屏正常。
+本机已安装系统包验证（app-system.apk）：
+  userId=1000 versionCode=15 versionName=0.15.0-system
+  合并清单权限：android.permission.INTERNAL_SYSTEM_WINDOW / android.permission.INJECT_EVENTS
+19:33:21.010 E03/NavUI 高德嵌入虚拟屏就绪 pkg=com.autonavi.amapauto display=31 size=1118x670 density=200
+19:33:21.191 E03/NavUI 分屏嵌入启动时机 waits=0 landscape=true rotation=0 real=1118x670
+19:33:21.192 E03/NavUI 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=31 action=START_NEW singleTask=true ...
+19:33:21.200 E03/NavUI 分屏嵌入已启动 pkg=com.autonavi.amapauto display=31 multipleTask=false mode=normal
+19:33:21.255 E03/NavUI 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=31 elapsedMs=249 attachMs=249 view=1342x804 ...
+（随后同样流程 19:34:49 冷启重试 elapsedMs=228；无 Permission Denial；topDisplayFocusedRootTask 仍为 com.e03.launcher）
+触摸验证：在分屏地图区域从 (300,300) 滑动到 (500,350)，高德地图画面变化并呼出高德 UI（比例尺显示 500米），见 02/03 截图。
+普通签名包降级验证（debug 0.15.0，uid=10043）：
+- Dock 分屏页不再触发 SecurityException，显示原因「分屏需安装 system 版（平台签名），当前为普通签名包」与提示「可在应用列表全屏打开，或安装 system 签名版」，按钮「全屏打开」（01 截图）；
+- 点「全屏打开」：E03/NavUI 普通签名包分屏不可用，改为全屏打开 pkg=com.autonavi.amapauto；mCurrentFocus=com.autonavi.amapauto/com.autonavi.amapauto.MainMapActivity；
+- 应用列表/快捷卡/最近任务入口走 openInSplit 时返回 false，自动走普通全屏启动（不再进入失败占位）。
+
+== 需求 1：应用列表是真的（动态刷新）+ 搜索修复 ==
+实现：
+- LauncherView 不再缓存 installedApps（原 if (installedApps.isEmpty()) 只查一次）；installedApps() 每次重新调用 InstalledApps.query(PackageManager)。
+- 动态注册 PACKAGE_ADDED / PACKAGE_REMOVED / PACKAGE_CHANGED / PACKAGE_REPLACED / PACKAGE_FULLY_REMOVED（data scheme=package）广播：
+  onReceive 调 handler.post { onPackagesChanged() }；已打开的 DrawerPage.updateApps() 原地更新列表，scene.quickApps 同步刷新。
+- DrawerPage：搜索框 setSingleLine + IME_ACTION_SEARCH + IME_FLAG_NO_EXTRACT_UI；requestFocusFromTouch + post showKeyboard；输入非空时显示 × 清除按钮；搜索仍按 label/pkg 忽略大小写过滤。
+实测（MuMu system 0.15.0-system，emulator-5560）：
+1) 打开全部应用抽屉（安装测试包前共 16 个应用，见 04 截图）；抽屉保持打开时 adb install 测试包 com.e03.testnewapp（label=ZTest新应用）：
+   19:34:26.837 I E03/App: 应用包变化 action=android.intent.action.PACKAGE_ADDED pkg=com.e03.testnewapp
+   19:34:26.861 I E03/App: 应用包变化 action=android.intent.action.PACKAGE_CHANGED pkg=com.e03.testnewapp
+   未关闭/重启抽屉，界面从「共 16 个应用」实时变为「共 17 个应用」并出现 ZTest新应用（05 截图）。
+   同样在 debug 0.15.0 上验证过 PACKAGE_ADDED 实时出现。
+2) 点击搜索栏输入 ZTest → 仅显示 ZTest新应用（06 截图）；点击搜索框右侧 × 清除 → 恢复完整列表（07 截图，文件字节数与安装后列表一致）。
+3) 卸载测试包 com.e03.testnewapp 后列表立即移除，无需重启桌面；测试结束已卸载清理。
+4) 既有搜索输入验证（v0.14 base）：输入 qq 仅显示 QQ音乐；本次补充 NO_EXTRACT_UI/singleLine/IME 搜索动作与清除按钮，避免横屏输入法抽取界面/回车换行导致搜索体验异常。
+
+== 证据截图 ==
+01-debug-split-needs-system.png   debug 包分屏页提示需 system 版（全屏打开按钮）
+02-system-split-amap.png          system 包分屏页高德内嵌正常显示
+03-system-split-touch.png         system 包分屏地图触摸滑动后画面变化
+04-drawer-live-before.png         安装测试包前抽屉（16 个应用）
+05-drawer-live-after-install.png  抽屉打开期间安装测试包后实时 17 个应用 + ZTest新应用
+06-drawer-search-newapp.png       搜索 ZTest 过滤结果
+07-drawer-search-cleared.png      点 × 清除搜索后恢复完整列表
+
+== 备注 ==
+- 本机 5560 最终保留安装 app-system.apk（0.15.0-system，uid 1000），高德分屏可用。
+- 真车 E03 需用 OEM 平台密钥构建 system 包：-PplatformKeyDir=<dir>（或 PLATFORM_KEY_DIR）运行 :app:assembleSystem；若本机无平台密钥则 app-system.apk 回落 debug 签名，无法获得系统权限，属预期。

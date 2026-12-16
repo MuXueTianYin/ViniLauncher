@@ -10,7 +10,9 @@ import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import com.e03.launcher.core.AppItem
@@ -33,7 +35,7 @@ import kotlin.math.min
  */
 class DrawerPage(
     context: Context,
-    private val apps: List<InstalledApp>,
+    private var apps: List<InstalledApp>,
     private val onOpenApp: (InstalledApp) -> Unit,
     private val onClose: () -> Unit,
     private val pickTitle: String = "",
@@ -84,7 +86,19 @@ class DrawerPage(
         isCursorVisible = false
         isFocusable = true
         isFocusableInTouchMode = true
+        setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                hideKeyboard()
+                true
+            } else {
+                false
+            }
+        }
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -94,6 +108,13 @@ class DrawerPage(
                 invalidate()
             }
         })
+    }
+
+    /** 应用安装/卸载/更新后原地刷新列表（保留当前搜索词与浏览状态）。 */
+    fun updateApps(newApps: List<InstalledApp>) {
+        apps = newApps
+        scrollY = scrollY.coerceIn(0f, maxScroll)
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -121,7 +142,11 @@ class DrawerPage(
         if (query.isEmpty()) {
             Ui.text(canvas, "搜索", searchRect.left + 60f, searchRect.centerY(), 22f, p.textFaint)
         } else {
-            Ui.text(canvas, Ui.fitText(query, 22f, searchRect.width() - 84f), searchRect.left + 60f, searchRect.centerY(), 22f, p.text)
+            Ui.text(canvas, Ui.fitText(query, 22f, searchRect.width() - 112f), searchRect.left + 60f, searchRect.centerY(), 22f, p.text)
+            val clearX = searchRect.right - 32f
+            Ui.circle(canvas, clearX, searchRect.centerY(), 17f, Ui.withAlpha(p.text, 0x1F))
+            Ui.line(canvas, clearX - 7f, searchRect.centerY() - 7f, clearX + 7f, searchRect.centerY() + 7f, p.textDim, 2.4f)
+            Ui.line(canvas, clearX + 7f, searchRect.centerY() - 7f, clearX - 7f, searchRect.centerY() + 7f, p.textDim, 2.4f)
         }
 
         if (showClear) {
@@ -214,8 +239,8 @@ class DrawerPage(
                 scrollVel = 0f
                 fling = false
                 if (searchRect.contains(event.x, event.y)) {
-                    requestFocus()
-                    showKeyboard()
+                    requestFocusFromTouch()
+                    post { if (hasFocus()) showKeyboard() }
                     return super.onTouchEvent(event)
                 }
                 if (maxScroll > 0f && event.y in gridClip.top..gridClip.bottom) {
@@ -244,7 +269,17 @@ class DrawerPage(
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (searchRect.contains(event.x, event.y)) return super.onTouchEvent(event)
+                if (searchRect.contains(event.x, event.y)) {
+                    if (text.isNotEmpty() && event.x >= searchRect.right - 56f &&
+                        abs(event.y - searchRect.centerY()) <= 26f
+                    ) {
+                        setText("")
+                        scrollY = 0f
+                        invalidate()
+                        return true
+                    }
+                    return super.onTouchEvent(event)
+                }
                 val mode = touchMode
                 touchMode = 0
                 if (mode == 2) {

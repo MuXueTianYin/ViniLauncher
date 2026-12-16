@@ -70,6 +70,17 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         fun warmup() {
             runCatching { PipApi.warmup() }
         }
+
+        /**
+         * 分屏内嵌依赖 platform 签名权限：启动到虚拟屏需要 INTERNAL_SYSTEM_WINDOW，
+         * 触摸转发需要 INJECT_EVENTS（见 src/system/AndroidManifest.xml）。
+         * 普通 debug/release 包没有这些权限，提前判定并把应用入口退回全屏打开，避免每次触发 SecurityException。
+         */
+        fun canSplit(context: Context): Boolean =
+            context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                context.checkSelfPermission("android.permission.INJECT_EVENTS") ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     var available: Boolean = false
@@ -356,6 +367,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }.getOrDefault(false)
         if (target.isNotEmpty() && !available) {
             fail("未安装或无法启动「$appLabel」")
+            return
+        }
+        if (available && !canSplit(context)) {
+            fail("分屏需安装 system 版（平台签名），当前为普通签名包")
             return
         }
         Logx.i(
@@ -778,6 +793,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var launchPendingId = -1
     private var launchWaits = 0
     private var lastLaunchAt = 0L
+    private var launchFailureDetail = ""
     private val launchPoll = Runnable { pollLaunch() }
     private var rotationListener: DisplayManager.DisplayListener? = null
 
@@ -1040,10 +1056,14 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         context.applicationContext.startActivity(intent, bundle)
         true
     }.onFailure {
+        val msg = it.message.orEmpty()
+        if (it is SecurityException || msg.contains("Permission Denial") || msg.contains("launchDisplayId")) {
+            launchFailureDetail = "分屏需安装 system 版（平台签名），当前为普通签名包"
+        }
         Logx.w(
             LogTags.NAV_UI, "分屏嵌入启动失败",
             "pkg" to appPkg, "display" to displayId, "prewarm" to prewarmMode,
-            "reason" to "${it.javaClass.simpleName}: ${it.message}",
+            "reason" to "${it.javaClass.simpleName}: $msg",
         )
     }.getOrDefault(false)
 
@@ -1083,6 +1103,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         lastLaunchAt = SystemClock.uptimeMillis()
         framesSeen = false
         watchdogExtends = 0
+        launchFailureDetail = ""
         if (Build.VERSION.SDK_INT <= 28) needsWake = true
         val existing = queryAppTasks() ?: return failCreate("无法确认分屏任务所在屏幕，请重试", prewarmMode)
         val reclaim = allowReclaim
@@ -1148,7 +1169,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             )
             if (prewarmMode) schedulePrewarmCheck() else scheduleWatchdog()
         } else {
-            if (prewarmMode) quietPrewarmFail("startOnDisplay 返回失败") else fail("启动「${appLabel.ifEmpty { appPkg }}」失败")
+            val reason = launchFailureDetail.ifEmpty { "启动「${appLabel.ifEmpty { appPkg }}」失败" }
+            if (prewarmMode) quietPrewarmFail(reason) else fail(reason)
         }
     }
 
