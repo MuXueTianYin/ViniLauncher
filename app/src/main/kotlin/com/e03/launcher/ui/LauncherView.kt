@@ -4,14 +4,18 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.ImageDecoder
+import android.graphics.PixelFormat
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
@@ -38,6 +42,7 @@ import com.e03.launcher.core.RecentTasks
 import com.e03.launcher.core.Skin
 import com.e03.launcher.core.SplitScreen
 import com.e03.launcher.core.SystemPolicy
+import com.e03.launcher.core.Themes
 import com.e03.launcher.core.VideoProbe
 import com.e03.launcher.core.VideoSpec
 import com.e03.launcher.core.VideoWallpaper
@@ -115,6 +120,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var page = PAGE_SCENE
     private var profile: PlatformInfo? = null
     private val packageVersion: Pair<String, Long> by lazy { readVersion() }
+    private var appliedNight = prefs.nightMode
+    private var overlayDock: DockBarView? = null
+    private var overlayDockAttached = false
+    private var overlayDockWarned = false
+    private var pendingAfterLauncherFront: (() -> Unit)? = null
+    private val windowManager by lazy { context.getSystemService(Context.WINDOW_SERVICE) as WindowManager }
 
     private var downX = 0f
     private var downY = 0f
@@ -124,11 +135,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private val ticker = object : Runnable {
         override fun run() {
             syncLiveState()
+            checkAutoTheme()
             checkWallpaperCarousel()
             status.invalidate()
             // 只刷新当前可见页，避免第二页内嵌高德时还每秒重绘首页/隐藏页
             if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
             dock.invalidate()
+            overlayDock?.invalidate()
             handler.postDelayed(this, 1000L)
         }
     }
@@ -310,11 +323,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** Activity.onResume 调用：重新采集平台 / 默认桌面 / 签名等系统事实。 */
     fun onResume() {
+        hidePersistentDock()
         if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
         refreshPlatform()
         WeatherBridge.refresh(context)
         applyUiPrefs()
         applySystemPolicy()
+        if (prefs.nightMode != appliedNight) {
+            appliedNight = prefs.nightMode
+            applyCardStyle()
+            refreshAll()
+        }
         applyWallpaper()
         if (!autoTriggersDone) {
             autoTriggersDone = true
@@ -345,6 +364,158 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 }, 1200L)
             }
         }
+        val pending = pendingAfterLauncherFront
+        pendingAfterLauncherFront = null
+        pending?.invoke()
+    }
+
+    /** Activity.onStop：离开桌面（其他应用前台）时挂出常驻 Dock 悬浮窗。 */
+    fun onLauncherStopped() {
+        if (prefs.persistentDock) showPersistentDock()
+    }
+
+    /** Activity.onDestroy：清理悬浮窗，避免窗口泄漏。 */
+    fun onLauncherDestroyed() {
+        hidePersistentDock()
+        overlayDock = null
+    }
+
+    private fun checkAutoTheme() {
+        if (prefs.themeMode != Themes.MODE_AUTO) return
+        val now = prefs.nightMode
+        if (now == appliedNight) return
+        appliedNight = now
+        applyCardStyle()
+        applyWallpaper()
+        refreshAll()
+        (overlay as? SettingsCenter)?.invalidate()
+        Logx.i(LogTags.SYS, "自动主题切换", "night" to now, "minute" to Themes.minuteNow())
+    }
+
+    // ---------------------------------------------------------------- 底部 Dock 常驻悬浮窗（参考嘟嘟会员底座）
+
+    private fun createOverlayDock(): DockBarView = DockBarView(context, state).apply {
+        onSplitToggle = { runOnLauncherFront { showPage(PAGE_NAV) } }
+        onBack = { injectGlobalBack() }
+        onHome = { bringLauncherFront() }
+        onDrawer = { runOnLauncherFront { openDrawer() } }
+        onRecents = { runOnLauncherFront { openRecents() } }
+        on360 = { toggleCam360() }
+        onMediaTap = { runOnLauncherFront { showPage(PAGE_NAV) } }
+        onPrev = { prevTrack() }
+        onPlayPause = { togglePlay() }
+        onNext = { nextTrack() }
+        onPower = {
+            state.climate = state.climate.togglePower()
+            invalidateClimate()
+        }
+        onTemp = { driver, delta ->
+            state.climate = state.climate.adjustTemp(driver, delta)
+            invalidateClimate()
+        }
+        onClimate = { runOnLauncherFront { openClimate() } }
+        onDefrost = {
+            state.climate = state.climate.toggleDefrostFront()
+            invalidateClimate()
+        }
+    }
+
+    private fun showPersistentDock() {
+        if (overlayDockAttached || !prefs.persistentDock) return
+        val dm = context.resources.displayMetrics
+        val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
+        val view = overlayDock ?: createOverlayDock().also { overlayDock = it }
+        view.designScale = scale
+        view.splitActive = page == PAGE_NAV
+        val height = (DockBarView.HEIGHT * scale).toInt().coerceAtLeast(1)
+        val types = overlayWindowTypes()
+        var lastError: Throwable? = null
+        for (type in types) {
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                height,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.START
+                x = 0
+                y = 0
+                title = "E03 底部状态栏"
+            }
+            val ok = runCatching {
+                if (view.parent != null) windowManager.removeView(view)
+                windowManager.addView(view, lp)
+                overlayDockAttached = true
+                true
+            }.onFailure { lastError = it }.getOrDefault(false)
+            if (ok) {
+                Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已显示", "type" to type, "height" to height, "scale" to scale)
+                return
+            }
+        }
+        if (!overlayDockWarned) {
+            overlayDockWarned = true
+            Logx.w(LogTags.SYS, "底部 Dock 悬浮窗显示失败", "reason" to "${lastError?.javaClass?.simpleName}: ${lastError?.message}")
+        }
+    }
+
+    private fun hidePersistentDock() {
+        if (!overlayDockAttached) return
+        val view = overlayDock
+        runCatching { if (view != null && view.parent != null) windowManager.removeView(view) }
+        overlayDockAttached = false
+        Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏（回到桌面）")
+    }
+
+    /** 悬浮窗类型：优先普通悬浮窗权限；system 包用 TYPE_SYSTEM_ERROR(2010) + INTERNAL_SYSTEM_WINDOW 顶替原车底栏。 */
+    private fun overlayWindowTypes(): List<Int> {
+        val canOverlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        if (canOverlay) return listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        val internal = runCatching {
+            context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        return if (internal) {
+            listOf(2010 /* TYPE_SYSTEM_ERROR */, 2006 /* TYPE_SYSTEM_OVERLAY */, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        } else {
+            listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        }
+    }
+
+    private fun runOnLauncherFront(action: () -> Unit) {
+        pendingAfterLauncherFront = action
+        bringLauncherFront()
+    }
+
+    private fun bringLauncherFront() {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        if (runCatching { context.startActivity(intent) }.isFailure) {
+            runCatching {
+                val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(home)
+            }
+        }
+    }
+
+    /** 悬浮 Dock 的返回键：对当前前台应用注入全局 KEYCODE_BACK。 */
+    private fun injectGlobalBack() {
+        val ok = runCatching {
+            val im = Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null)
+            val m = im.javaClass.methods.firstOrNull { it.name == "injectInputEvent" && it.parameterTypes.size == 2 } ?: return@runCatching false
+            val now = SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0)
+            val up = KeyEvent(now, now + 30, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0)
+            m.isAccessible = true
+            m.invoke(im, down, 0)
+            m.invoke(im, up, 0)
+            true
+        }.getOrDefault(false)
+        if (!ok) runCatching { Runtime.getRuntime().exec(arrayOf("input", "keyevent", "4")) }
     }
 
     /** Activity.onNewIntent（HOME 键拉起）调用：关浮层、回场景页。 */
@@ -365,11 +536,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun applySystemPolicy() {
-        SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
+        // 底部 Dock 常驻时同时隐藏原车底部导航栏（顶替原车底栏）
+        SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
     }
 
     private fun applyCardStyle() {
-        val base = Palettes.of(prefs.nightMode)
+        appliedNight = prefs.nightMode
+        val base = Themes.withAccent(Palettes.of(appliedNight), prefs.accentColor)
         Skin.pal = CardStyle.apply(base, prefs.cardColor, prefs.cardOpacity, prefs.cardRadius)
         CardStyle.applyRadius(prefs.cardRadius)
     }
@@ -490,21 +663,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
         applyWallpaper()
     }
 
-    /** 首页横滑切换预设壁纸（9 张循环）：立即生效并持久化，同时关闭自定义/视频/默认日夜模式。 */
+    /** 首页横滑切换预设壁纸（9 张循环）：动态壁纸（视频/GIF）生效时禁用横滑，避免被静态预设覆盖；不弹文字提示。 */
     private fun switchWallpaperBySwipe(step: Int) {
+        val dynamicActive = (prefs.videoWallpaperEnabled && VideoWallpaper.has(context)) ||
+            (prefs.gifWallpaperEnabled && GifWallpaper.has(context))
+        if (dynamicActive) {
+            Logx.d(LogTags.SCENE, "横滑切换壁纸跳过：当前为动态壁纸")
+            return
+        }
         val next = if (step > 0) Wallpapers.next(prefs.wallpaper) else Wallpapers.prev(prefs.wallpaper)
         prefs.wallpaper = next
         prefs.wallpaperDefaultDayNight = false
         prefs.wallpaperCustom = false
-        prefs.videoWallpaperEnabled = false
-        prefs.videoWallpaper = false
-        prefs.gifWallpaperEnabled = false
-        prefs.gifWallpaper = false
         carouselSwitchedAt = SystemClock.uptimeMillis()
-        videoFailedFor = null
         applyWallpaper()
         refreshAll()
-        toast("壁纸 · ${Wallpapers.name(next)}")
         Logx.i(LogTags.SCENE, "横滑切换壁纸", "to" to next, "name" to Wallpapers.name(next))
     }
 
@@ -558,6 +731,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         syncMapEmbedVisibility()
         dock.splitActive = next == PAGE_NAV
         dock.invalidate()
+        overlayDock?.splitActive = next == PAGE_NAV
+        overlayDock?.invalidate()
         incoming.animate().cancel()
         incoming.visibility = View.VISIBLE
         incoming.alpha = 0f
@@ -847,11 +1022,18 @@ class LauncherView(context: Context) : FrameLayout(context) {
             initialKey = initialKey,
             versionName = versionName,
             versionCode = versionCode,
-            onNightChange = { dark ->
-                prefs.nightMode = dark
+            onThemeModeChange = { mode ->
+                prefs.themeMode = mode
                 applyCardStyle()
                 applyWallpaper()
                 refreshAll()
+                (overlay as? SettingsCenter)?.invalidate()
+            },
+            onAccentChange = { color ->
+                prefs.accentColor = color
+                applyCardStyle()
+                refreshAll()
+                invalidate()
             },
             onOverrideChange = { value ->
                 prefs.platformOverride = value
@@ -868,7 +1050,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     InstrumentBridge.stop()
                 }
             },
-            onUiPrefsChanged = { applyUiPrefs() },
+            onUiPrefsChanged = { applyUiPrefs(); applySystemPolicy() },
             onWallpaperChanged = {
                 videoFailedFor = null
                 applyWallpaper()
@@ -1155,6 +1337,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         scene.invalidate()
         nav.invalidate()
         dock.invalidate()
+        overlayDock?.invalidate()
     }
 
     private fun invalidateClimate() {
@@ -1166,6 +1349,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         scene.invalidate()
         dock.invalidate()
+        overlayDock?.invalidate()
         (overlay as? ClimatePage)?.invalidate()
     }
 

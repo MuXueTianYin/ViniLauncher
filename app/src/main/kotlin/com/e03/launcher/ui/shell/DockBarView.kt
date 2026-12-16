@@ -38,6 +38,13 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     /** 当前是否在第二页分屏（高亮分屏胶囊）。 */
     var splitActive: Boolean = false
 
+    /** 悬浮窗常驻 Dock 使用：按屏幕宽度等比缩放 1920×96 设计坐标（桌面内 Dock 保持 1f）。 */
+    var designScale: Float = 1f
+        set(value) {
+            field = value.coerceAtLeast(0.1f)
+            invalidate()
+        }
+
     private var downX = 0f
     private var downY = 0f
 
@@ -53,6 +60,11 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         val p = Skin.pal
         val ink = p.text
         val cy = CY
+        val scaled = designScale != 1f
+        if (scaled) {
+            canvas.save()
+            canvas.scale(designScale, designScale)
+        }
         // macOS 风格悬浮圆角底板（不再铺满整条 1920 边，左右/上下留出壁纸边缘）
         Ui.fillRound(canvas, PLATE, 38f, p.dock)
         Ui.strokeRound(canvas, PLATE, 38f, p.stroke, 1.2f)
@@ -100,6 +112,7 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
         // 前除霜
         val defrost = on && state.climate.defrostFront
         Icons.draw(canvas, Icons.Kind.DEFROST, 1808f, cy, 40f, if (defrost) p.warn else ink)
+        if (scaled) canvas.restore()
     }
 
     private fun drawThumb(c: Canvas, r: android.graphics.RectF, title: String) {
@@ -138,14 +151,16 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val x = event.x / designScale
+        val y = event.y / designScale
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
+                downX = x
+                downY = y
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (abs(event.x - downX) < 26f && abs(event.y - downY) < 26f) handleTap(event.x, event.y)
+                if (abs(x - downX) < 26f && abs(y - downY) < 26f) handleTap(x, y)
                 return true
             }
         }

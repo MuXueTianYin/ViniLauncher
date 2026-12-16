@@ -6,9 +6,32 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.applicationContext.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE)
 
+    /** 主题模式：日间 / 夜间 / 自动（06:00–18:00 日间），持久化。 */
+    var themeMode: String
+        get() {
+            val stored = sp.getString(KEY_THEME_MODE, null)
+            if (stored != null) return Themes.normalizeMode(stored)
+            return if (sp.getBoolean(KEY_NIGHT, true)) Themes.MODE_NIGHT else Themes.MODE_DAY
+        }
+        set(value) {
+            val mode = Themes.normalizeMode(value)
+            sp.edit().putString(KEY_THEME_MODE, mode).putBoolean(KEY_NIGHT, mode == Themes.MODE_NIGHT).apply()
+        }
+
+    /** 当前实际生效的日/夜（自动模式按本地时间实时计算）。 */
     var nightMode: Boolean
-        get() = sp.getBoolean(KEY_NIGHT, true)
-        set(value) { sp.edit().putBoolean(KEY_NIGHT, value).apply() }
+        get() = Themes.resolveNight(themeMode, Themes.minuteNow(), sp.getBoolean(KEY_NIGHT, true))
+        set(value) { themeMode = if (value) Themes.MODE_NIGHT else Themes.MODE_DAY }
+
+    /** 强调色：0 = 跟随主题默认（青碧），其余为 ARGB 自定义/预设色。 */
+    var accentColor: Int
+        get() = sp.getInt("theme_accent_color", 0)
+        set(value) { sp.edit().putInt("theme_accent_color", value).apply() }
+
+    /** 底部 Dock 常驻悬浮于其他应用（并隐藏原车底部导航栏顶替）。 */
+    var persistentDock: Boolean
+        get() = sp.getBoolean("dock_persistent_overlay", true)
+        set(value) { sp.edit().putBoolean("dock_persistent_overlay", value).apply() }
 
     var platformOverride: Int
         get() = sp.getInt(KEY_OVERRIDE, PlatformRules.OVERRIDE_AUTO).coerceIn(0, 2)
@@ -344,6 +367,7 @@ class Prefs(context: Context) {
 
     companion object {
         const val KEY_NIGHT = "night_mode"
+        const val KEY_THEME_MODE = "theme_mode"
         const val KEY_OVERRIDE = "platform_override"
         const val KEY_RECENT_LOCKED = "recent_locked"
         const val ACTION_DRIVE_MODE = 0

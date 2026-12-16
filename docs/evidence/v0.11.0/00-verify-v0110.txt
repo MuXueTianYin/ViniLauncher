@@ -1,0 +1,91 @@
+e03-launcher v0.11.0 验收记录 2026-12-16 11:51:43
+
+== JVM 单元测试 ==
+suites=10 tests=52 failures=0 errors=0
+新增 ThemeColorsTest: 5 条（自动时段边界 06:00/18:00、模式规范化、颜色解析/HSV 往返、withAccent 日/夜对比度、预设包含溯璃紫 #7C3AED 与品牌蓝 #2563EB）
+测试类：DeskStateTest(17) / PlatformRulesTest(11) / Camera360PolicyTest(4) / RecentTasksTest(3) / LyricsTest(2) / SystemPolicyTest(2) / MediaSourcesTest(1) / ScheduledTasksTest(2) / WallpaperAndSplitTest(5) / ThemeColorsTest(5)
+
+== 构建产物 ==
+app\build\outputs\apk\debug\app-debug.apk bytes=3675081 sha256=a083bb01186576fc49b291af37ed81fcf58ad961fee6d225325930204258b7d5
+app\build\outputs\apk\release\app-release.apk bytes=3033880 sha256=ae3dc987be9d4537483e08651cdeadee55654afb996da979afe188c4b70ec55d
+app\build\outputs\apk\system\app-system.apk bytes=3034288 sha256=955e3c6ba1aecc68c3ebc7c9f4889b78eea7ffc611615b43cfe7425218dee2ac
+
+== 包元数据 ==
+debug: com.e03.launcher versionCode=11 versionName=0.11.0 minSdk=28 targetSdk=29 compileSdk=29 签名=Android Debug
+release: com.e03.launcher versionCode=11 versionName=0.11.0 签名=AOSP testkey SHA-256 c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system: com.e03.launcher versionCode=11 versionName=0.11.0-system 签名=AOSP testkey SHA-256 c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8 sharedUserId=android.uid.system
+
+== MuMu emulator-5562 包信息 ==
+userId=1000
+sharedUser=SharedUserSetting{30a9d68 android.uid.system/1000}
+versionCode=11 minSdk=28 targetSdk=29
+versionName=0.11.0-system
+emulator-5562 logcat -b crash 本应用记录数: 0
+
+== 关键实测日志摘录（工具抓取原文）==
+-- 需求1：冷启动进入分屏 + 冻结虚拟屏旋转（高德未运行）--
+12-16 11:49:53.626  6767  6767 I E03/NavUI: 分屏嵌入锁定虚拟屏方向 display=5 params=2
+12-16 11:49:53.629  6767  6767 I E03/NavUI: 分屏嵌入冻结虚拟屏旋转 display=5 rotation=0
+12-16 11:49:53.673  6767  6767 D E03/NavUI: 高德嵌入 dontOverrideDisplayInfo ok=true via=android.view.WindowManagerGlobal
+12-16 11:49:53.674  6767  6767 D E03/NavUI: 高德嵌入无 inputForwarder，改走 injectInputEvent reason=NoSuchMethodException
+12-16 11:49:53.858  6767  6767 I E03/NavUI: 分屏嵌入启动时机 waits=0 landscape=true rotation=0 real=1118x670
+12-16 11:49:53.871  6767  6767 I E03/NavUI: 分屏嵌入已启动 pkg=com.autonavi.amapauto display=5 multipleTask=false
+12-16 11:49:53.933  6767  6767 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=5
+-- 需求1：正常打开高德后切分屏，移入虚拟屏保留任务状态（MuMu Android 12）--
+12-16 11:47:32.309  5738  5738 I E03/NavUI: 分屏嵌入启动时机 waits=0 landscape=true rotation=0 real=1118x670
+12-16 11:47:32.347  5738  5738 I E03/NavUI: 分屏嵌入迁移结果 method=moveRootTaskToDisplay sig=int,int ret=null
+12-16 11:47:32.347  5738  5738 I E03/NavUI: 分屏嵌入复用已打开任务 pkg=com.autonavi.amapauto taskId=351 from=0 display=4
+12-16 11:47:32.398  5738  5738 I E03/NavUI: 分屏嵌入已出画面 pkg=com.autonavi.amapauto display=4
+-- 需求1：离开分屏、正常打开高德后再回分屏页重新拉回（同一任务 354）--
+12-16 11:50:23.086  6767  6767 I E03/NavUI: 分屏嵌入任务不在虚拟屏，重新拉起 pkg=com.autonavi.amapauto display=5
+12-16 11:50:23.095  6767  6767 I E03/NavUI: 分屏嵌入迁移结果 method=moveRootTaskToDisplay sig=int,int ret=null
+12-16 11:50:23.095  6767  6767 I E03/NavUI: 分屏嵌入复用已打开任务 pkg=com.autonavi.amapauto taskId=354 from=0 display=5
+FocusedDisplayId: 0（嵌入/迁移后输入焦点拉回主屏桌面；内嵌区域点按「搜索目的地」成功打开高德搜索页，InputDispatcher 无 Dropped 记录）
+-- 需求2：底部 Dock 常驻悬浮窗（system 包 uid 1000，TYPE_APPLICATION_OVERLAY=2038）--
+11:20:20（修复前对照）分屏任务刚从虚拟屏切走时新窗口曾落到虚拟屏（mDisplayId=12→15），根因：嵌入/迁移后系统输入焦点停在虚拟屏；
+12-16 11:48:03.293  5738  5738 I E03/Sys : 底部 Dock 悬浮窗已显示 type=2038 height=80 scale=0.8333333
+12-16 11:50:12.000  6767  6767 I E03/Sys : 底部 Dock 悬浮窗已显示 type=2038 height=80 scale=0.8333333
+12-16 11:50:12 dumpsys window windows: Window{... E03 底部状态栏} mDisplayId=0（高德全屏前台，悬浮 Dock 可见）
+12-16 11:47:58/11:48:03 dumpsys window windows: mDisplayId=0（系统设置前台，悬浮 Dock 可见）
+policy_control 关闭常驻对照：改为 immersive.status=*；开启后恢复 immersive.navigation=*:immersive.status=*（隐藏原车底部导航栏，顶替原车底栏）
+-- 需求3：动态壁纸横滑锁定 + 无文字提示 --
+12-16 11:50:56.667  6767  6767 D E03/Scene: 横滑切换壁纸跳过：当前为动态壁纸
+prefs 对照：design_gif_wallpaper_enabled=true，横滑后 design_wallpaper_index=0、design_wallpaper_custom=false（未被静态预设覆盖）
+静态预设横滑日志（关闭动态壁纸后）：横滑切换壁纸 to=1 name=粉霞雪湖（无 Toast 文字，截图 18）
+-- 需求6：主题模式持久化 / 自动日夜 / 强调色 --
+theme_mode=auto，模拟器时间改至 20:30 后自动切换夜间：E03/Sys 自动主题切换 night=true minute=1230（截图 06）；恢复 10:5x 后自动回日间
+强调色预设：选择溯璃紫后 prefs theme_accent_color=0xFF7C3AED，设置页/选中态变紫（截图 03）
+自定义色相：点击色相条后 theme_accent_color=0xFFD97038，界面变橙、hex 显示 #D97038（截图 04）
+
+== 实测步骤与结果摘要 ==
+1) 高德分屏（MuMu Android 12 system 包，高德 9.5.0）：
+   a. 冷启动直接进分屏页（高德未运行）：建虚拟屏 display=5 → setIgnoreOrientationRequest + freezeDisplayRotation(displayId,0) 冻结横屏 → 启动高德 → 首帧呈现，横屏 1118×670，无 90° 旋转（日志及截图 17）。
+   b. 先正常全屏打开高德，再回桌面点分屏：旧版「无反应」；现改为读取 RunningTaskInfo 找到已开高德任务，通过 WMS/ATMS 反射 moveTaskToDisplay → 实际命中 moveRootTaskToDisplay(int,int) 成功（taskId=351/354 从 display=0 移至虚拟屏），保留同一任务与页面状态，首帧呈现；内嵌触摸可点开搜索页。
+   c. 离开分屏页→正常全屏打开高德→再回分屏：ensureAlive 仅认「本虚拟屏上的任务」，若任务在主屏则重新拉起并 moveRootTaskToDisplay 回虚拟屏（日志 11:50:23，taskId=354 同一任务），解决「切回来没反应/画面停住」。
+   d. 修复窗口落屏：嵌入/移动任务后系统输入焦点会切到虚拟屏（FocusedDisplayId 变 2/3/4…），导致后续新加的悬浮 Dock 被挂到虚拟屏（主屏看不到）。MapEmbed 在任务迁移后 300ms、首帧后 200ms 调用 restoreLauncherFocus（setFocusedTask / setFocusedRootTask）把焦点拉回主屏桌面任务；验证 FocusedDisplayId=0，悬浮 Dock mDisplayId=0。
+2) 底部 Dock 常驻：设置→Dock 与导航栏新增「底部 Dock 常驻（悬浮于其他应用，顶替原车底栏）」开关（默认开，prefs dock_persistent_overlay）；开启时 SystemPolicy 同时下发 immersive.navigation=*:immersive.status=* 隐藏原车底栏；MainActivity.onStop 显示第二个 DockBarView 悬浮窗（TYPE_APPLICATION_OVERLAY 2038，无权限回退 2010/2006；designScale 缩放 0.8333，高 80px），onResume 隐藏（回桌面用桌面内 Dock，避免重复）；实测高德全屏（截图 08）、系统设置全屏（截图 09）底部均常驻且可点（分屏/返回/主页/抽屉/最近任务/360/媒体/空调温度）；关闭开关后 policy_control 恢复为仅 immersive.status=*，其他应用前台不再显示悬浮窗。
+3) 壁纸：动态壁纸（视频/GIF 任一启用）生效时首页横滑直接跳过（日志「横滑切换壁纸跳过：当前为动态壁纸」），不清除 video/gif 标记、不改 preset 索引（截图 16，GIF 仍生效）；关闭动态后静态预设仍可横滑切换且不再弹「壁纸 · 名称」文字（截图 18）。
+4) UI 重叠修复：壁纸设置页重排 6 个分区纵坐标（161..1004），「GIF 动图壁纸 / 壁纸轮播」标题与上组卡片底边留出间距（截图 02）；首页快捷应用卡改为头部独立行（标题+编辑胶囊），4 个 38px 图标下移不再被「编辑」胶囊压住（截图 01/13）。
+5) 首页五卡 iOS 小组件 + macOS 玻璃风格：快捷应用（头部行+4 图标+15 号标签）、音乐（顶部来源胶囊+红音符徽标+封面 84×84 圆角 18+心形圆底+实心 accent 播放圆）、座舱舒适（pad16+圆形激活底/描边+ON 标签+档位短条）、胎压（未连接右侧胶囊 badge + 中央 CarTop + 四轮 28 号数值）、续航（50 号大数值+accent 进度条端点白点+footer）重排；实测点击音乐来源胶囊弹出选择器（截图 12）、快捷应用编辑态「完成」胶囊与图标无遮挡（截图 13）、主驾加热点击后圆形激活底/描边与 ON 标签高亮（截图 14）、静/动态切换正常。
+6) 主题：新增 core/ThemeColors.kt（Themes 纯逻辑）：主题模式 日间/夜间/自动（自动按本地时间 06:00–18:00 日间，其余夜间，运行中每秒 ticker 检查并切换，prefs theme_mode 持久化；实测设 20:30 自动切夜间（截图 06）、跨 force-stop 保持日间（截图 05））；强调色预设 6 个（青碧默认、溯璃紫 #7C3AED、品牌蓝 #2563EB、松绿 #16A34A、琥珀 #F59E0B、珊瑚 #EF4444）+ 自定义色相条（HSV h,0.74,0.85）实时作用于按钮/开关/选中/高亮/进度条，日间自动压暗 12%、夜间 accentLight 提亮并自动选择 accentInk 对比色（截图 03/04）。
+7) 回归：首页/分屏页/设置中心/音乐/空调/壁纸全部可用，无崩溃（crash buffer 本应用 0 条）。
+
+== 证据截图清单（docs/evidence/v0.11.0/）==
+01-home-five-cards.png
+02-wallpaper-page.png
+03-accent-preset-lilac.png
+04-accent-custom-hue.png
+05-theme-mode-auto-day.png
+06-theme-auto-night.png
+07-dock-settings.png
+08-overlay-dock-over-gaode.png
+09-overlay-dock-over-settings.png
+10-split-move-existing-gaode.png
+11-split-reenter-touch.png
+12-music-source-picker.png
+13-quick-apps-edit.png
+14-seat-heat-active.png
+15-gif-wallpaper-home.png
+16-gif-swipe-locked.png
+17-split-cold-launch-gaode.png
+18-static-swipe-no-toast.png

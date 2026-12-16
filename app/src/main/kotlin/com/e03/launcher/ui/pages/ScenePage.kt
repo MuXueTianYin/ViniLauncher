@@ -185,11 +185,11 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     // ---------------------------------------------------------------- 卡片：快捷应用
 
-    private fun quickEditRect(r: RectF): RectF = Ui.rect(r.right - 76f, r.top + 8f, r.right - 12f, r.top + 36f)
+    private fun quickEditRect(r: RectF): RectF = Ui.rect(r.right - 70f, r.top + 12f, r.right - 14f, r.top + 40f)
 
     private fun quickSlotAt(r: RectF, x: Float, y: Float): Int {
-        if (!r.contains(x, y) || y < r.top + 28f) return -1
-        val pad = 18f
+        if (!r.contains(x, y) || y < r.top + 42f) return -1
+        val pad = 16f
         val slotW = (r.width() - pad * 2f) / 4f
         return ((x - r.left - pad) / slotW).toInt().coerceIn(0, 3)
     }
@@ -207,44 +207,55 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private fun drawQuickCard(c: Canvas, r: RectF) {
         val p = Skin.pal
         Ui.card(c, r)
-        val pad = 18f
+        val pad = 16f
         val slotW = (r.width() - pad * 2f) / 4f
+        // iOS 小组件头部：标题与编辑胶囊各占一头，图标行从头部下方开始，互不遮挡
+        Ui.text(c, "快捷应用", r.left + 18f, r.top + 25f, 15f, p.textDim, bold = true)
         val editRect = quickEditRect(r)
-        Ui.pill(c, editRect, if (quickEditing) p.accent else Ui.withAlpha(p.text, 0x22), if (quickEditing) null else p.stroke)
-        Ui.text(c, if (quickEditing) "完成" else "编辑", editRect.centerX(), editRect.centerY(), 15f, if (quickEditing) p.accentInk else p.textDim, bold = true, align = Ui.Align.CENTER)
+        Ui.fillRound(c, editRect, editRect.height() / 2f, if (quickEditing) p.accent else Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x14))
+        Ui.text(c, if (quickEditing) "完成" else "编辑", editRect.centerX(), editRect.centerY(), 14f, if (quickEditing) p.accentInk else p.text, bold = true, align = Ui.Align.CENTER)
         for (i in 0 until 4) {
             val cx = r.left + pad + slotW * (i + 0.5f)
             val app = quickApps.getOrNull(i)
             val dragging = quickEditing && quickDrag && quickDownSlot == i
             val target = quickEditing && quickDrag && quickTargetSlot == i && quickTargetSlot != quickDownSlot
             if (quickEditing) {
-                val box = Ui.rect(cx - slotW * 0.46f, r.top + 32f, cx + slotW * 0.46f, r.bottom - 10f)
-                Ui.fillRound(c, box, 14f, if (target) p.accentSoft else Ui.withAlpha(p.text, 0x12))
-                if (target) Ui.strokeRound(c, box, 14f, p.accent, 1.6f)
+                val box = Ui.rect(cx - slotW * 0.46f, r.top + 44f, cx + slotW * 0.46f, r.bottom - 10f)
+                Ui.fillRound(c, box, 16f, if (target) p.accentSoft else Ui.withAlpha(p.text, 0x12))
+                if (target) Ui.strokeRound(c, box, 16f, p.accent, 1.6f)
             }
+            val tile = Ui.rect(cx - 19f, r.top + 48f, cx + 19f, r.top + 86f)
             if (app != null) {
                 if (!dragging) {
-                    val tile = Ui.rect(cx - 21f, r.top + 37f, cx + 21f, r.top + 79f)
                     drawQuickIcon(c, tile, app, i)
-                    Ui.text(c, Ui.fitText(app.label, 17f, slotW - 4f), cx, r.top + 100f, 17f, p.text, align = Ui.Align.CENTER)
+                    Ui.text(c, Ui.fitText(app.label, 15f, slotW - 4f), cx, r.top + 108f, 15f, p.text, align = Ui.Align.CENTER)
                 }
             } else {
-                val tile = Ui.rect(cx - 21f, r.top + 37f, cx + 21f, r.top + 79f)
                 Ui.fillRound(c, tile, 12f, Ui.withAlpha(p.text, 0x14))
                 Ui.strokeRound(c, tile, 12f, p.stroke, 1.2f)
-                Icons.draw(c, Icons.Kind.PLUS, cx, tile.centerY(), 20f, p.textDim)
-                Ui.text(c, "添加", cx, r.top + 100f, 17f, p.textDim, align = Ui.Align.CENTER)
+                Icons.draw(c, Icons.Kind.PLUS, cx, tile.centerY(), 18f, p.textDim)
+                Ui.text(c, "添加", cx, r.top + 108f, 15f, p.textDim, align = Ui.Align.CENTER)
             }
         }
         if (quickEditing && quickDrag && quickDownSlot in 0..3) {
             val app = quickApps.getOrNull(quickDownSlot)
-            Ui.fillRound(c, Ui.rect(quickLastX - 30f, quickLastY - 30f, quickLastX + 30f, quickLastY + 30f), 16f, Ui.withAlpha(p.surface, 0xF2))
-            val tile = Ui.rect(quickLastX - 23f, quickLastY - 23f, quickLastX + 23f, quickLastY + 23f)
-            if (app != null) drawQuickIcon(c, tile, app, quickDownSlot) else Icons.draw(c, Icons.Kind.PLUS, quickLastX, quickLastY, 24f, p.text)
+            Ui.fillRound(c, Ui.rect(quickLastX - 28f, quickLastY - 28f, quickLastX + 28f, quickLastY + 28f), 16f, Ui.withAlpha(p.surface, 0xF2))
+            Ui.strokeRound(c, Ui.rect(quickLastX - 28f, quickLastY - 28f, quickLastX + 28f, quickLastY + 28f), 16f, p.stroke, 1.2f)
+            val tile = Ui.rect(quickLastX - 21f, quickLastY - 21f, quickLastX + 21f, quickLastY + 21f)
+            if (app != null) drawQuickIcon(c, tile, app, quickDownSlot) else Icons.draw(c, Icons.Kind.PLUS, quickLastX, quickLastY, 22f, p.text)
         }
     }
 
     // ---------------------------------------------------------------- 卡片：音乐
+
+    private fun musicSourceText(r: RectF): String =
+        Ui.fitText(state.media.source, 16f, (r.width() - 124f).coerceAtLeast(50f))
+
+    private fun musicSourceRect(r: RectF): RectF {
+        val srcX = r.left + 20f
+        val srcY = r.top + 25f
+        return Ui.rect(srcX - 8f, srcY - 16f, srcX + 24f + Ui.textWidth(musicSourceText(r), 16f, bold = true) + 28f, srcY + 16f)
+    }
 
     private fun drawMusicCard(c: Canvas, r: RectF) {
         val p = Skin.pal
@@ -252,35 +263,39 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val t = m.track
         Ui.card(c, r)
 
-        val srcX = r.left + 22f
-        val srcY = r.top + 19f
-        Ui.fillRound(c, Ui.rect(srcX, srcY - 8f, srcX + 16f, srcY + 8f), 4f, 0xFFE5352B.toInt())
+        // 顶部来源胶囊（可点击切源）
+        val srcX = r.left + 20f
+        val srcY = r.top + 25f
+        val sourceText = musicSourceText(r)
+        val srcW = Ui.textWidth(sourceText, 16f, bold = true)
+        val sourcePill = Ui.rect(srcX - 8f, srcY - 15f, srcX + 24f + srcW + 26f, srcY + 15f)
+        Ui.fillRound(c, sourcePill, 15f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
+        Ui.fillRound(c, Ui.rect(srcX, srcY - 8f, srcX + 16f, srcY + 8f), 4.5f, 0xFFE5352B.toInt())
         Ui.circle(c, srcX + 5.4f, srcY + 6.2f, 2.2f, 0xFFFFFFFF.toInt())
         Ui.line(c, srcX + 7f, srcY + 5.5f, srcX + 7f, srcY - 4.5f, 0xFFFFFFFF.toInt(), 1.6f)
         Ui.line(c, srcX + 7f, srcY - 4.5f, srcX + 11.5f, srcY - 3f, 0xFFFFFFFF.toInt(), 1.6f)
-        Ui.text(c, Ui.fitText(m.source, 17f, (r.width() - 80f).coerceAtLeast(40f)), srcX + 24f, srcY, 17f, p.text)
-        val srcW = Ui.textWidth(m.source, 17f)
-        chevron(c, (srcX + 24f + srcW + 11f).coerceAtMost(r.right - 30f), srcY, p.textDim)
+        Ui.text(c, sourceText, srcX + 24f, srcY, 16f, p.text, bold = true)
+        chevron(c, srcX + 24f + srcW + 11f, srcY, p.textDim)
 
-        val coverSize = if (r.height() >= 120f) 92f else 84f
-        val cover = Ui.rect(r.left + 44f, r.top + 38f, r.left + 44f + coverSize, r.top + 38f + coverSize)
+        val cover = Ui.rect(r.left + 20f, r.top + 46f, r.left + 104f, r.top + 130f)
         drawAlbumArt(c, cover, t.title)
 
-        val heartCx = r.right - 116f
-        val playCx = r.right - 62f
-        val cy = r.top + 78f
+        val heartCx = r.right - 118f
+        val playCx = r.right - 58f
+        val cy = r.top + 84f
         val textX = cover.right + 14f
-        val maxW = (heartCx - 26f - textX).coerceAtLeast(40f)
+        val maxW = (heartCx - 30f - textX).coerceAtLeast(40f)
         val title = if (m.hasTrack) t.title else "暂无播放"
         val subtitle = if (m.hasTrack) t.artist else "点击打开"
-        Ui.text(c, Ui.fitText(title, 24f, maxW, bold = true), textX, r.top + 54f, 24f, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
-        Ui.text(c, Ui.fitText(subtitle, 18f, maxW), textX, r.top + 90f, 18f, p.textDim)
+        Ui.text(c, Ui.fitText(title, 23f, maxW, bold = true), textX, r.top + 66f, 23f, if (m.hasTrack) p.text else p.textDim, bold = m.hasTrack)
+        Ui.text(c, Ui.fitText(subtitle, 17f, maxW), textX, r.top + 96f, 17f, p.textDim)
 
-        Icons.draw(c, Icons.Kind.HEART, heartCx, cy, 34f, if (favorite) p.danger else Ui.withAlpha(p.text, 0xCC), filled = favorite)
-        val playR = 25f
-        Ui.circle(c, playCx, cy, playR, Ui.withAlpha(p.text, if (p.dark) 0x14 else 0x0F))
-        Ui.ring(c, playCx, cy, playR, Ui.withAlpha(p.text, 0xE6), 2.2f)
-        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 2f), cy, 22f, p.text)
+        Ui.circle(c, heartCx, cy, 18f, Ui.withAlpha(p.text, if (p.dark) 0x1F else 0x12))
+        Ui.ring(c, heartCx, cy, 18f, p.stroke, 1f)
+        Icons.draw(c, Icons.Kind.HEART, heartCx, cy, 22f, if (favorite) p.danger else p.text, filled = favorite)
+        Ui.circle(c, playCx, cy, 24f, p.accent)
+        Ui.ring(c, playCx, cy, 24f, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
+        Icons.draw(c, if (m.playing) Icons.Kind.PAUSE else Icons.Kind.PLAY, playCx + (if (m.playing) 0f else 2f), cy, 20f, p.accentInk)
     }
 
     private fun chevron(c: Canvas, cx: Float, cy: Float, color: Int) {
@@ -293,7 +308,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     private fun drawAlbumArt(c: Canvas, r: RectF, title: String) {
         c.save()
-        val clip = Path().apply { addRoundRect(r, 14f, 14f, Path.Direction.CW) }
+        val clip = Path().apply { addRoundRect(r, 18f, 18f, Path.Direction.CW) }
         c.clipPath(clip)
         val artwork = state.media.artwork as? Bitmap
         if (artwork != null) {
@@ -313,7 +328,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             Ui.text(c, title.take(1), r.centerX(), r.centerY() + 4f, 34f, 0xF2FFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
         }
         c.restore()
-        Ui.strokeRound(c, r, 14f, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
+        Ui.strokeRound(c, r, 18f, Ui.withAlpha(0xFFFFFFFF.toInt(), 0x2E), 1.2f)
     }
 
     // ---------------------------------------------------------------- 卡片：快捷车控
@@ -322,25 +337,34 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val p = Skin.pal
         val cl = state.climate
         Ui.card(c, r)
-        val pad = 14f
+        Ui.text(c, "座舱舒适", r.left + 18f, r.top + 25f, 15f, p.textDim, bold = true)
+        val pad = 16f
         val colW = (r.width() - pad * 2f) / 3f
         val cx0 = r.left + pad + colW * 0.5f
         val centers = floatArrayOf(cx0, cx0 + colW, cx0 + colW * 2f)
+        val cy = r.top + 68f
 
         val heat = if (cl.power) cl.driverHeat else 0
-        Icons.draw(c, Icons.Kind.SEAT_HEAT, centers[0], r.top + 54f, 36f, if (heat > 0) p.warn else p.text)
-        Ui.text(c, "主驾加热", centers[0], r.top + 88f, 17f, p.text, align = Ui.Align.CENTER)
-        dashes(c, centers[0], r.top + 112f, heat, p.warn)
+        controlDisc(c, centers[0], cy, Icons.Kind.SEAT_HEAT, heat > 0, p.warn)
+        Ui.text(c, "主驾加热", centers[0], r.top + 106f, 15f, p.text, align = Ui.Align.CENTER)
+        dashes(c, centers[0], r.top + 124f, heat, p.warn)
 
         val vent = if (cl.power) cl.driverVent else 0
-        Icons.draw(c, Icons.Kind.SEAT_VENT, centers[1], r.top + 54f, 36f, if (vent > 0) p.accentLight else p.text)
-        Ui.text(c, "主驾通风", centers[1], r.top + 88f, 17f, p.text, align = Ui.Align.CENTER)
-        dashes(c, centers[1], r.top + 112f, vent, p.accentLight)
+        controlDisc(c, centers[1], cy, Icons.Kind.SEAT_VENT, vent > 0, p.accentLight)
+        Ui.text(c, "主驾通风", centers[1], r.top + 106f, 15f, p.text, align = Ui.Align.CENTER)
+        dashes(c, centers[1], r.top + 124f, vent, p.accentLight)
 
         val maxFan = cl.power && cl.fan >= ClimateState.FAN_MAX
-        Icons.draw(c, Icons.Kind.SWIRL, centers[2], r.top + 54f, 36f, if (maxFan) p.accentLight else p.text)
-        Ui.text(c, "最大风量", centers[2], r.top + 88f, 17f, p.text, align = Ui.Align.CENTER)
-        dashes(c, centers[2], r.top + 112f, if (maxFan) 3 else 0, p.accentLight)
+        controlDisc(c, centers[2], cy, Icons.Kind.SWIRL, maxFan, p.accentLight)
+        Ui.text(c, "最大风量", centers[2], r.top + 106f, 15f, p.text, align = Ui.Align.CENTER)
+        dashes(c, centers[2], r.top + 124f, if (maxFan) 3 else 0, p.accentLight)
+    }
+
+    private fun controlDisc(c: Canvas, cx: Float, cy: Float, kind: Icons.Kind, active: Boolean, activeColor: Int) {
+        val p = Skin.pal
+        Ui.circle(c, cx, cy, 24f, if (active) p.accentSoft else Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
+        Ui.ring(c, cx, cy, 24f, if (active) Ui.withAlpha(activeColor, 0xAA) else p.stroke, 1.4f)
+        Icons.draw(c, kind, cx, cy, 24f, if (active) activeColor else p.text)
     }
 
     private fun dashes(c: Canvas, cx: Float, y: Float, activeCount: Int, activeColor: Int) {
@@ -361,29 +385,32 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val v = state.vehicle
         val ink = if (state.vehicleReal) p.text else p.textDim
         Ui.card(c, r)
-        CarTop.draw(c, r.centerX(), r.top + 77f, 140f, 58f, horizontal = true)
-        val left = r.left + 22f
-        val right = r.right - 22f
-        tireValue(c, v.tiresKpa.getOrNull(0).takeIf { state.vehicleReal }, left, r.top + 34f, false, ink)
-        tireValue(c, v.tiresKpa.getOrNull(1).takeIf { state.vehicleReal }, right, r.top + 34f, true, ink)
-        tireValue(c, v.tiresKpa.getOrNull(2).takeIf { state.vehicleReal }, left, r.top + 116f, false, ink)
-        tireValue(c, v.tiresKpa.getOrNull(3).takeIf { state.vehicleReal }, right, r.top + 116f, true, ink)
+        Ui.text(c, "胎压监测", r.left + 18f, r.top + 25f, 15f, p.textDim, bold = true)
         if (!state.vehicleReal) {
-            Ui.text(c, "未连接车辆", r.right - 14f, r.top + 15f, 13f, p.textFaint, align = Ui.Align.RIGHT)
+            val badge = Ui.rect(r.right - 86f, r.top + 12f, r.right - 14f, r.top + 38f)
+            Ui.fillRound(c, badge, 13f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
+            Ui.text(c, "未连接", badge.centerX(), badge.centerY(), 13f, p.textDim, align = Ui.Align.CENTER)
         }
+        CarTop.draw(c, r.centerX(), r.top + 86f, 120f, 50f, horizontal = true)
+        val left = r.left + 20f
+        val right = r.right - 20f
+        tireValue(c, v.tiresKpa.getOrNull(0).takeIf { state.vehicleReal }, left, r.top + 58f, false, ink)
+        tireValue(c, v.tiresKpa.getOrNull(1).takeIf { state.vehicleReal }, right, r.top + 58f, true, ink)
+        tireValue(c, v.tiresKpa.getOrNull(2).takeIf { state.vehicleReal }, left, r.top + 122f, false, ink)
+        tireValue(c, v.tiresKpa.getOrNull(3).takeIf { state.vehicleReal }, right, r.top + 122f, true, ink)
     }
 
     private fun tireValue(c: Canvas, kpa: Int?, x: Float, cy: Float, alignRight: Boolean, ink: Int) {
         val p = Skin.pal
         val value = kpa?.toString() ?: "—"
-        val vw = Ui.textWidth(value, 32f, bold = true)
-        val uw = Ui.textWidth("kPa", 13f)
+        val vw = Ui.textWidth(value, 28f, bold = true)
+        val uw = Ui.textWidth("kPa", 12f)
         if (!alignRight) {
-            Ui.text(c, value, x, cy, 32f, ink, bold = true)
-            Ui.text(c, "kPa", x + vw + 4f, cy + 8f, 13f, p.textDim)
+            Ui.text(c, value, x, cy, 28f, ink, bold = true)
+            Ui.text(c, "kPa", x + vw + 4f, cy + 7f, 12f, p.textDim)
         } else {
-            Ui.text(c, "kPa", x, cy + 8f, 13f, p.textDim, align = Ui.Align.RIGHT)
-            Ui.text(c, value, x - uw - 4f, cy, 32f, ink, bold = true, align = Ui.Align.RIGHT)
+            Ui.text(c, "kPa", x, cy + 7f, 12f, p.textDim, align = Ui.Align.RIGHT)
+            Ui.text(c, value, x - uw - 4f, cy, 28f, ink, bold = true, align = Ui.Align.RIGHT)
         }
     }
 
@@ -394,29 +421,34 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val v = state.vehicle
         val ink = if (state.vehicleReal) p.text else p.textDim
         Ui.card(c, r)
-        val x = r.left + 22f
-        val innerW = r.width() - 44f
-        Ui.text(c, "续航", x, r.top + 26f, 18f, p.textDim)
+        val x = r.left + 20f
+        val innerW = r.width() - 40f
+        Ui.text(c, "续航", x, r.top + 25f, 15f, p.textDim, bold = true)
+        if (!state.vehicleReal) {
+            val badge = Ui.rect(r.right - 86f, r.top + 12f, r.right - 14f, r.top + 38f)
+            Ui.fillRound(c, badge, 13f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
+            Ui.text(c, "未连接", badge.centerX(), badge.centerY(), 13f, p.textDim, align = Ui.Align.CENTER)
+        }
 
         val value = if (state.vehicleReal) "${v.rangeKm}" else "—"
-        val vw = Ui.textWidth(value, 54f, bold = true)
-        Ui.text(c, value, x, r.top + 81f, 54f, ink, bold = true)
-        Ui.text(c, "km", x + vw + 8f, r.top + 92f, 17f, p.textDim)
+        val vw = Ui.textWidth(value, 50f, bold = true)
+        Ui.text(c, value, x, r.top + 74f, 50f, ink, bold = true)
+        Ui.text(c, "km", x + vw + 8f, r.top + 82f, 15f, p.textDim)
 
         val track = Ui.rect(x, r.top + 102f, x + innerW, r.top + 110f)
         Ui.fillRound(c, track, 4f, Ui.withAlpha(p.text, 0x1F))
         val ratio = if (state.vehicleReal) v.fuelPct.coerceIn(0, 100) / 100f else 0f
-        if (ratio > 0f) Ui.fillRound(c, Ui.rect(x, r.top + 102f, x + innerW * ratio, r.top + 110f), 4f, p.accent)
+        if (ratio > 0f) {
+            Ui.fillRound(c, Ui.rect(x, r.top + 102f, x + innerW * ratio, r.top + 110f), 4f, p.accent)
+            Ui.circle(c, (x + innerW * ratio).coerceIn(x + 4f, x + innerW - 4f), r.top + 106f, 4.5f, 0xFFFFFFFF.toInt())
+        }
 
         val footer = if (state.vehicleReal) {
             String.format(Locale.US, "燃料剩余 · %.1f L · %d%%", v.fuelL, v.fuelPct)
         } else {
             "燃料剩余 · 未连接"
         }
-        Ui.text(c, Ui.fitText(footer, 16f, innerW), x, r.top + 126f, 16f, p.textDim)
-        if (!state.vehicleReal) {
-            Ui.text(c, "未连接车辆", r.right - 22f, r.top + 26f, 14f, p.textFaint, align = Ui.Align.RIGHT)
-        }
+        Ui.text(c, Ui.fitText(footer, 15f, innerW), x, r.top + 127f, 15f, p.textDim)
     }
 
     // ---------------------------------------------------------------- 交互
@@ -504,21 +536,17 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private fun handleTap(x: Float, y: Float) {
         val rects = layoutRects()
         rects[CardLayout.MUSIC]?.let { r ->
-            val srcX = r.left + 22f
-            val srcY = r.top + 19f
-            val shownSource = Ui.fitText(state.media.source, 17f, (r.width() - 80f).coerceAtLeast(40f))
-            val sourceRect = Ui.rect(srcX - 8f, srcY - 17f, srcX + 24f + Ui.textWidth(shownSource, 17f) + 34f, srcY + 17f)
-            if (sourceRect.contains(x, y)) {
+            if (musicSourceRect(r).contains(x, y)) {
                 onPickSource?.invoke()
                 return
             }
-            val pdx = x - (r.right - 62f)
-            val pdy = y - (r.top + 78f)
+            val pdx = x - (r.right - 58f)
+            val pdy = y - (r.top + 84f)
             if (pdx * pdx + pdy * pdy <= 34f * 34f) {
                 onPlayPause?.invoke()
                 return
             }
-            if (abs(x - (r.right - 116f)) <= 24f && abs(y - (r.top + 78f)) <= 22f) {
+            if (abs(x - (r.right - 118f)) <= 24f && abs(y - (r.top + 84f)) <= 24f) {
                 favorite = !favorite
                 invalidate()
                 return
@@ -531,7 +559,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         }
         rects[CardLayout.CLIMATE]?.let { r ->
             if (r.contains(x, y)) {
-                val pad = 14f
+                val pad = 16f
                 val colW = (r.width() - pad * 2f) / 3f
                 val col = ((x - r.left - pad) / colW).toInt().coerceIn(0, 2)
                 val cl = state.climate

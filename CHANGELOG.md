@@ -2,6 +2,40 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.11.0] - 2026-12-16
+
+落实 6 条使用需求：彻底修复高德分屏冷启 90° 与「已正常打开后再进分屏无反应/丢状态」；底部 Dock 常驻悬浮窗覆盖所有应用并隐藏原车底栏（参考嘟嘟会员底座）；动态壁纸时禁用横滑切静态且壁纸切换去文字提示；修复壁纸设置页分区标题与卡片、快捷应用编辑胶囊与图标的重叠；首页底部五卡按 iOS 小组件 + macOS 玻璃风格重排；新增日间/夜间/自动主题记忆与强调色预设/自定义选色（参考溯璃后台主题色）。
+
+### 新增
+
+- **主题模式与强调色（`core/ThemeColors.kt` 新建）**：`Themes` 纯逻辑对象——模式 `auto/day/night`（自动按本地时间 06:00–18:00 日间、其余夜间，`minuteNow/resolveNight/normalizeMode/modeLabel`）；`PRESETS` 6 个强调色（青碧默认 0、溯璃紫 `#7C3AED`、品牌蓝 `#2563EB`、松绿 `#16A34A`、琥珀 `#F59E0B`、珊瑚 `#EF4444`，参考 `suzuriel-admin-ui` / `suzuriel-admin-mp` 主题色）；`withAccent(base, accentColor)` 派生 accent/accentSoft/accentLight/accentInk/glow（日间强调色压暗 12%、夜间 accentLight 提亮 20%，按亮度自动选择 accentInk 对比色）；`parseHex/toHex/hsvColor/hueOf/mix/withAlpha`。
+- **`Prefs` 新增**：`themeMode`（key `theme_mode`，未存时兼容旧 `night_mode` 默认 night）、`nightMode` 改为按模式解析的 getter、`accentColor`（key `theme_accent_color` 默认 0）、`persistentDock`（key `dock_persistent_overlay` 默认 true）；`LauncherView` 1 秒 ticker 新增 `checkAutoTheme()`（自动模式运行中每分钟生效，应用主题/壁纸并刷新设置页）。
+- **设置中心「日夜模式」重做**：主题模式 3 段胶囊（日间/夜间/自动）+ 说明；主题色分组 6 个预设色圆（选中外环 + 勾选 + 名称）+ 自定义色相条（彩虹渐变 + 旋钮 + 预览圆 + hex）；「关于」页日夜胶囊改为三态并复用 `onThemeModeChange`。
+- **底部 Dock 常驻悬浮窗（需求 2，参考嘟嘟会员底座）**：`MainActivity` 新增 `onStop → launcher.onLauncherStopped()`、`onDestroy → launcher.onLauncherDestroyed()`；`LauncherView` 复用第二个 `DockBarView` 以 `WindowManager.addView` 挂为系统悬浮窗（`onStop` 显示、`onResume` 隐藏，回桌面继续用桌面内 Dock 避免重复），`SYSTEM_ALERT_WINDOW` 权限优先 `TYPE_APPLICATION_OVERLAY(2038)`，system 包回退 `TYPE_SYSTEM_ERROR(2010)`/`TYPE_SYSTEM_OVERLAY(2006)`；`DockBarView` 新增 `designScale`（悬浮窗 0.8333 缩放 + 触摸坐标换算）；悬浮窗与桌面共享 `LauncherView.state`，动作含分屏/返回（`InputManager.injectInputEvent` 注入 `KEYCODE_BACK`，失败回退 `input keyevent 4`）/主页/抽屉/最近任务/360/媒体上一首播放暂停下一首/空调电源与主副驾温度/前除霜；`applySystemPolicy` 在 `hideDock || persistentDock` 时隐藏原车底部导航栏（`immersive.navigation=*`），设置「Dock 与导航栏」页新增常驻开关（默认开）与说明。
+- **设置中心「Dock 与导航栏」页**：三开关（隐藏原车状态栏 / 隐藏原车导航栏 / 底部 Dock 常驻），显示当前 `policy_control`，说明常驻悬浮窗与 system 包要求。
+- **`MapEmbed` 分屏高德稳定性（需求 1）**：新增 WMS 反射 `freezeDisplayRotation(displayId, ROTATION_0)` / `thawDisplayRotation(displayId)` 冻结/解冻虚拟屏旋转（`ensureDisplay` 顺序：建屏 → `setIgnoreOrientationRequest` → 冻结旋转 → `dontOverrideDisplayInfo` → 触摸通道 → `DisplayManager.DisplayListener` 旋转监听兜底 → 等待横屏配置后启动）；`pollLaunch` 增加 rotation 判断（`ROTATION_0` 才算横屏）与 waits 重锁；`moveTaskToDisplay` 支持 2 参 `moveRootTaskToDisplay/moveStackToDisplay/moveTaskToDisplay`（实测命中 `moveRootTaskToDisplay(int,int)`），已打开应用先尝试把原任务移入虚拟屏保留状态，失败再 `FLAG_ACTIVITY_MULTIPLE_TASK` 兜底；`ensureAlive` 只认「本虚拟屏上的任务」（`runningAppTasks().any { it.displayId == displayId }`），任务被正常全屏打开挪回主屏后重新拉起并迁回；首次出画面/启动/迁移后延迟调用 `restoreLauncherFocus()` 把输入焦点拉回主屏桌面（避免硬件按键被虚拟屏抢走，且避免随后新增悬浮窗被挂到虚拟屏）。
+- **首页五卡 iOS 小组件 + macOS 玻璃重构（需求 5，`ScenePage.kt`）**：快捷应用头部独立行（标题 + 编辑胶囊，4 个 38px 图标 + 15 号标签）；音乐卡顶部来源胶囊（红音符徽标 + 粗体来源 + chevron，点击切源）、84×84 封面圆角 18、心形圆底描边、实心 accent 播放圆；座舱舒适 pad16 + 圆形激活底/描边 + ON 标签 + 档位短条；胎压未连接胶囊 badge + CarTop + 四轮 28 号数值；续航 50 号大数值 + 带端点白点的 accent 进度条 + footer。
+- **单测**：新增 `ThemeColorsTest` 5 条（自动时段边界 06:00/18:00、模式规范化、颜色/HSV 往返、withAccent 日/夜对比度、预设包含 `#7C3AED`/`#2563EB`）；JVM 单测 47 → 52 条。
+
+### 变更
+
+- `version.properties`：`0.10.0`（10）→ `0.11.0`（11）。
+- `app/src/main/AndroidManifest.xml`：新增 `SYSTEM_ALERT_WINDOW` 权限（底部 Dock 常驻悬浮窗）。
+- `SettingsCenter`：构造参数 `onNightChange` 改为 `onThemeModeChange: (String) -> Unit`，新增 `onAccentChange: (Int) -> Unit`；壁纸页重排 6 个分区纵坐标（161..1004），修复「GIF 动图壁纸 / 壁纸轮播」标题压住上组卡片底边；「Dock 与导航栏」页重写为三开关 + `policy_control` 显示；`drawAbout` 日夜胶囊三态。
+- `LauncherView.switchWallpaperBySwipe`：动态壁纸（视频/GIF 生效）时直接跳过并记日志，不清除视频/GIF标记；移除「壁纸 · 名称」Toast；静态预设仍可横滑切换。
+- `LauncherView.applyCardStyle` 经 `Themes.withAccent` 注入强调色；`openSettings` 回调改为 `onThemeModeChange`（写 `themeMode`、应用主题/壁纸并刷新设置页）与 `onAccentChange`（写 `accentColor`、应用主题并刷新）；`onUiPrefsChanged` 追加 `applySystemPolicy()`。
+- `ScenePage`：快捷应用卡改为头部行 + 图标区（编辑态/拖拽 ghost 同步调整）；音乐卡新增 `musicSourceText/musicSourceRect` 与圆形按钮命中区；座舱舒适改圆形控制盘；胎压/续航重排。
+
+### 修复
+
+- **高德冷启/重启进入分屏仍旋转 90°**：除 `setIgnoreOrientationRequest` 外额外反射 `freezeDisplayRotation(displayId,0)` 冻结虚拟屏旋转并监听显示旋转变化重新锁定；启动前等待虚拟屏横屏配置且 `rotation==0` 才启动；日志记录 rotation/real 尺寸。
+- **正常打开高德后进分屏页无反应**：启动前扫描 `getRunningTasks`，在其它屏的已打开任务通过 `moveRootTaskToDisplay` 直接迁入虚拟屏（保留同一任务/页面状态），MuMu 上实测 `taskId=351/354` 从主屏迁入并首帧呈现；旧版只认 3 参以上迁移方法导致不命中，现兼容 2 参签名。
+- **离开分屏后正常打开高德再回分屏页画面停住/无触摸**：`ensureAlive` 改为只认本虚拟屏任务（原实现只要任意屏有该应用任务就认为存活，实际虚拟屏已空、只剩最后一帧且触摸无窗口可收），检测到任务不在虚拟屏即重新拉起并迁回；`onVisibilityChanged`/浮层收起触发校验。
+- **悬浮 Dock 偶发挂到虚拟屏（主屏看不到）**：根因是嵌入/迁移任务后系统输入焦点切到虚拟屏，后续新加的 Type 2038 悬浮窗随焦点显示被加到虚拟屏；迁移后 300ms 与首帧后 200ms 调用 `restoreLauncherFocus()` 把焦点恢复主屏桌面（验证 `FocusedDisplayId=0` 且悬浮窗 `mDisplayId=0`）。
+- **壁纸切换文字提示与动态被横滑覆盖**：去掉切换 Toast；动态壁纸生效时横滑直接跳过，预设索引/动态标记保持不变。
+- **UI 文字/胶囊重叠**：壁纸设置页分区标题与卡片底边重叠已重排；首页快捷应用「编辑」胶囊不再压住第 4 个图标。
+- **Dock 常驻后回桌面重复**：`onResume` 隐藏悬浮窗、使用桌面内 Dock，仅在其他应用前台时显示悬浮窗。
+
 ## [0.10.0] - 2026-12-16
 
 落实 4 条使用需求（参考嘟嘟桌面与 iOS/macOS 设置风格）：视频壁纸与 GIF 动图壁纸共用应用内导入模块；第二页分屏卡可配置任意已安装应用（默认高德），修复启动黑屏并增加失败/超时回退占位与系统画中画设置入口；设置中心整体重构为 iOS/macOS 分组卡片风格；首页/分屏页音乐卡来源行可直接点击切换音乐来源/播放器。

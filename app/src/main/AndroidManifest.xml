@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 底部 Dock 常驻悬浮窗（普通包需悬浮窗权限；system 包可用 INTERNAL_SYSTEM_WINDOW 兜底） -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- 自动热点 / ADB / 壁纸导入（API 28 及以下写公共下载目录） -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

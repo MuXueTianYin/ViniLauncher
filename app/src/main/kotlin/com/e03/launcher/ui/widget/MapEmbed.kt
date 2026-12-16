@@ -133,6 +133,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     readyNotified = true
                     Logx.i(LogTags.NAV_UI, "分屏嵌入已出画面", "pkg" to appPkg, "display" to displayId)
                     post { onReady?.invoke() }
+                    // 任务被移到虚拟屏后系统输入焦点会切到虚拟屏，出画面后拉回主屏桌面
+                    handler.postDelayed({ restoreLauncherFocus() }, 200L)
                 }
             }
         }
@@ -189,7 +191,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         Logx.i(LogTags.NAV_UI, "分屏嵌入清理误落主屏任务", "taskId" to id, "ok" to ok)
     }
 
-    private fun runningAppTaskIds(): Set<Int> = runCatching {
+    private data class AppTask(val taskId: Int, val displayId: Int)
+
+    private fun runningAppTasks(): List<AppTask> = runCatching {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         @Suppress("DEPRECATION")
         am?.getRunningTasks(80).orEmpty().mapNotNull { t ->
@@ -197,10 +201,12 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
             val pkg = base?.packageName ?: top?.packageName
             if (pkg != appPkg) return@mapNotNull null
-            runCatching { t.javaClass.getField("taskId").getInt(t) }.getOrNull()
-                ?: runCatching { t.javaClass.getField("id").getInt(t) }.getOrNull()
-        }.toSet()
-    }.getOrDefault(emptySet())
+            val id = runCatching { t.javaClass.getField("taskId").getInt(t) }.getOrNull()
+                ?: runCatching { t.javaClass.getField("id").getInt(t) }.getOrNull() ?: return@mapNotNull null
+            val disp = runCatching { t.javaClass.getField("displayId").getInt(t) }.getOrNull() ?: 0
+            AppTask(id, disp)
+        }
+    }.getOrDefault(emptyList())
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -271,8 +277,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         // 先把虚拟屏锁成忽略方向请求（高德声明 screenOrientation=user，启动瞬间会把整块屏转成竖屏，
         // MuMu 会跟着把窗口转 90°）；再告诉 WM 不要覆盖虚拟屏显示信息
         lockDisplayOrientation(displayId)
+        lockDisplayRotation(displayId)
         dontOverrideDisplayInfo(displayId)
         createInputForwarder(displayId)
+        startRotationWatcher(displayId)
         // 虚拟屏刚创建时 WMS 会先按主屏方向给一帧竖屏配置（670x1118），异步切回横屏后再启动高德，
         // 否则 MuMu 的标签页/任务监听会拿到竖屏配置把窗口转 90°（冷启动首次打开必现）
         waitLandscapeThenLaunch(displayId)
@@ -280,10 +288,13 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     private var baselineTaskIds: Set<Int> = emptySet()
     private var strayTaskId: Int = -1
+    private var reusedExistingTaskId: Int = -1
+    private var relaunchAttempted = false
     private var launchPendingId = -1
     private var launchWaits = 0
     private var lastLaunchAt = 0L
     private val launchPoll = Runnable { pollLaunch() }
+    private var rotationListener: android.hardware.display.DisplayManager.DisplayListener? = null
 
     private fun waitLandscapeThenLaunch(id: Int) {
         launchPendingId = id
@@ -296,15 +307,29 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val id = launchPendingId
         if (id <= 0 || id != displayId || virtualDisplay == null) return
         val dm = android.util.DisplayMetrics()
+        val rotation = runCatching { virtualDisplay!!.display.rotation }.getOrDefault(android.view.Surface.ROTATION_0)
         val landscape = runCatching {
             val d = virtualDisplay!!.display
             @Suppress("DEPRECATION")
             d.getRealMetrics(dm)
-            dm.widthPixels >= dm.heightPixels
+            dm.widthPixels >= dm.heightPixels && rotation == android.view.Surface.ROTATION_0
         }.getOrDefault(false)
-        if (landscape || launchWaits >= 25) {
+        // 方向没归零时持续补救（忽略方向请求 + 冻结虚拟屏旋转到 0°），最多多等约 1.2s
+        if (!landscape && launchWaits == 5) {
+            lockDisplayOrientation(id)
+            lockDisplayRotation(id)
+        }
+        val maxWaits = if (rotation == android.view.Surface.ROTATION_0) 25 else 60
+        if (landscape || launchWaits >= maxWaits) {
             launchPendingId = -1
-            Logx.i(LogTags.NAV_UI, "分屏嵌入启动时机", "waits" to launchWaits, "landscape" to landscape)
+            Logx.i(
+                LogTags.NAV_UI,
+                "分屏嵌入启动时机",
+                "waits" to launchWaits,
+                "landscape" to landscape,
+                "rotation" to rotation,
+                "real" to "${dm.widthPixels}x${dm.heightPixels}",
+            )
             launch(id)
             return
         }
@@ -337,6 +362,63 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
         }
         Logx.w(LogTags.NAV_UI, "分屏嵌入锁定虚拟屏方向失败", "display" to id)
+    }
+
+    /**
+     * 冻结虚拟屏旋转到 0°（WMS.freezeDisplayRotation(displayId, rotation)）。
+     * 与 setIgnoreOrientationRequest 互补：部分设备/模拟器（如 MuMu 冷启动）创建虚拟屏时已带着
+     * 主屏的 90° 旋转，仅忽略方向请求不会把已旋转的配置转回 0°，高德内容就会横躺着显示。
+     */
+    private fun lockDisplayRotation(id: Int) {
+        val wm = wmService() ?: return
+        val m = runCatching {
+            wm.javaClass.methods.firstOrNull { it.name == "freezeDisplayRotation" && it.parameterTypes.size == 2 }
+        }.getOrNull() ?: return
+        val ok = runCatching {
+            m.isAccessible = true
+            m.invoke(wm, id, android.view.Surface.ROTATION_0)
+            true
+        }.onFailure {
+            Logx.d(LogTags.NAV_UI, "分屏嵌入冻结虚拟屏旋转失败", "display" to id, "reason" to it.message)
+        }.getOrDefault(false)
+        if (ok) Logx.i(LogTags.NAV_UI, "分屏嵌入冻结虚拟屏旋转", "display" to id, "rotation" to 0)
+    }
+
+    private fun unfreezeDisplayRotation(id: Int) {
+        val wm = wmService() ?: return
+        val m = runCatching {
+            wm.javaClass.methods.firstOrNull { it.name == "thawDisplayRotation" && it.parameterTypes.size == 1 }
+        }.getOrNull() ?: return
+        runCatching {
+            m.isAccessible = true
+            m.invoke(wm, id)
+        }
+    }
+
+    /** 启动后监听虚拟屏旋转：若仍有应用把虚拟屏转成 90°/270°，立刻重新锁方向 + 冻结回 0°。 */
+    private fun startRotationWatcher(id: Int) {
+        val dm = runCatching { context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager }.getOrNull() ?: return
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != this@MapEmbed.displayId || failed) return
+                val rot = runCatching { virtualDisplay?.display?.rotation }.getOrDefault(android.view.Surface.ROTATION_0)
+                if (rot != android.view.Surface.ROTATION_0) {
+                    Logx.w(LogTags.NAV_UI, "分屏嵌入检测到虚拟屏旋转异常", "display" to displayId, "rotation" to rot)
+                    lockDisplayOrientation(displayId)
+                    lockDisplayRotation(displayId)
+                }
+            }
+        }
+        runCatching { dm.registerDisplayListener(listener, handler) }
+        rotationListener = listener
+    }
+
+    private fun stopRotationWatcher() {
+        val dm = runCatching { context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager }.getOrNull()
+        rotationListener?.let { l -> runCatching { dm?.unregisterDisplayListener(l) } }
+        rotationListener = null
     }
 
     private fun wmService(): Any? {
@@ -397,26 +479,32 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     private fun migrateIfNeeded() {
         if (displayId <= 0 || appPkg.isEmpty()) return
-        val tasks = runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            @Suppress("DEPRECATION")
-            am?.getRunningTasks(80).orEmpty()
-        }.getOrDefault(emptyList())
-        for (t in tasks) {
-            val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            val pkg = base?.packageName ?: top?.packageName
-            if (pkg != appPkg) continue
-            val taskId = runCatching { t.javaClass.getField("taskId").getInt(t) }.getOrNull()
-                ?: runCatching { t.javaClass.getField("id").getInt(t) }.getOrNull() ?: continue
-            val onDisplay = runCatching { t.javaClass.getField("displayId").getInt(t) }.getOrNull()
-            if (onDisplay == displayId) {
-                migrateFound = true
+        val tasks = runningAppTasks()
+        val onOurs = tasks.firstOrNull { it.displayId == displayId }
+        if (onOurs != null) {
+            migrateFound = true
+            return
+        }
+        val other = tasks.firstOrNull()
+        if (other != null) {
+            // 迁移已打开任务未生效：改为多任务在虚拟屏新开实例，至少保证分屏有画面
+            if (reusedExistingTaskId > 0 && !relaunchAttempted) {
+                relaunchAttempted = true
+                reusedExistingTaskId = -1
+                launched = false
+                val intent = buildLaunchIntent(multipleTask = true)
+                if (intent != null && startOnDisplay(intent, displayId)) {
+                    launched = true
+                    baselineTaskIds = baselineTaskIds + runningAppTasks().map { it.taskId }
+                    Logx.i(LogTags.NAV_UI, "分屏嵌入迁移未生效，改为新实例启动", "pkg" to appPkg, "display" to displayId)
+                } else {
+                    fail("启动「${appLabel.ifEmpty { appPkg }}」失败")
+                }
                 return
             }
-            if (taskId !in baselineTaskIds) strayTaskId = taskId
-            val moved = moveTaskToDisplay(taskId)
-            Logx.i(LogTags.NAV_UI, "分屏嵌入迁移任务", "pkg" to appPkg, "taskId" to taskId, "from" to (onDisplay ?: -1), "to" to displayId, "ok" to moved)
+            if (other.taskId !in baselineTaskIds) strayTaskId = other.taskId
+            val moved = moveTaskToDisplay(other.taskId)
+            Logx.i(LogTags.NAV_UI, "分屏嵌入迁移任务", "pkg" to appPkg, "taskId" to other.taskId, "from" to other.displayId, "to" to displayId, "ok" to moved)
             return
         }
         if (migrateRound >= migrateDelays.size - 1 && !migrateFound && !framesSeen) {
@@ -431,11 +519,17 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         )
         for (svc in services) {
             val methods = runCatching {
-                svc.javaClass.methods.filter { it.name == "moveTaskToDisplay" || it.name == "moveRootTaskToDisplay" }
+                svc.javaClass.methods.filter {
+                    it.name == "moveTaskToDisplay" || it.name == "moveRootTaskToDisplay" || it.name == "moveStackToDisplay"
+                }
             }.getOrDefault(emptyList())
+            if (methods.isEmpty()) {
+                Logx.d(LogTags.NAV_UI, "分屏嵌入无任务迁移方法", "svc" to svc.javaClass.name)
+                continue
+            }
             for (m in methods) {
                 val pt = m.parameterTypes
-                if (pt.size < 3 || pt[0] != Int::class.javaPrimitiveType || pt[1] != Int::class.javaPrimitiveType) continue
+                if (pt.size < 2 || pt[0] != Int::class.javaPrimitiveType || pt[1] != Int::class.javaPrimitiveType) continue
                 val args = arrayOfNulls<Any>(pt.size)
                 args[0] = taskId
                 args[1] = displayId
@@ -510,9 +604,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun launch(displayId: Int) {
-        if (launched || appPkg.isEmpty()) return
-        lastLaunchAt = android.os.SystemClock.uptimeMillis()
+    private fun buildLaunchIntent(multipleTask: Boolean = false): android.content.Intent? {
         val pm = context.packageManager
         // 高德直接用 MainMapActivity：走 launcher 的 UsbFillActivity 会把 MainMapActivity 落回主屏（实测）；
         // 其它应用一律用各自 launcher intent。
@@ -526,30 +618,58 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
         } else {
             runCatching { pm.getLaunchIntentForPackage(appPkg) }.getOrNull()
+        } ?: return null
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        if (multipleTask) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        return intent
+    }
+
+    private fun startOnDisplay(intent: android.content.Intent, displayId: Int): Boolean = runCatching {
+        val cls = Class.forName("android.app.ActivityOptions")
+        val opts = cls.getMethod("makeBasic").invoke(null)
+        cls.getMethod("setLaunchDisplayId", Int::class.javaPrimitiveType).invoke(opts, displayId)
+        val bundle = cls.getMethod("toBundle").invoke(opts) as Bundle
+        // 用 Application context 启动（无 resultTo/来源 Activity）：不带来源任务，
+        // 避开 MuMu 标签页监听按「新任务」给虚拟屏应用开标签并切走窗口（首启旋转 90° 根因）
+        context.applicationContext.startActivity(intent, bundle)
+        true
+    }.onFailure {
+        Logx.w(LogTags.NAV_UI, "分屏嵌入启动失败", "pkg" to appPkg, "reason" to "${it.javaClass.simpleName}: ${it.message}")
+    }.getOrDefault(false)
+
+    private fun launch(displayId: Int) {
+        if (launched || appPkg.isEmpty()) return
+        lastLaunchAt = android.os.SystemClock.uptimeMillis()
+        relaunchAttempted = false
+        reusedExistingTaskId = -1
+        val existing = runningAppTasks()
+        baselineTaskIds = existing.map { it.taskId }.toSet()
+        strayTaskId = -1
+        // 高德已正常打开在其它屏：优先把已有任务移入分屏（保留导航状态），不重复拉起
+        val others = existing.filter { it.displayId != displayId }
+        if (others.isNotEmpty()) {
+            for (t in others) {
+                if (moveTaskToDisplay(t.taskId)) {
+                    launched = true
+                    reusedExistingTaskId = t.taskId
+                    Logx.i(LogTags.NAV_UI, "分屏嵌入复用已打开任务", "pkg" to appPkg, "taskId" to t.taskId, "from" to t.displayId, "display" to displayId)
+                    scheduleMigrate()
+                    handler.postDelayed({ restoreLauncherFocus() }, 300L)
+                    return
+                }
+            }
+            Logx.i(LogTags.NAV_UI, "分屏嵌入已有任务未能迁移，改多任务启动", "pkg" to appPkg, "existing" to others.size)
         }
-        if (intent == null) {
+        val intent = buildLaunchIntent(multipleTask = others.isNotEmpty()) ?: run {
             fail("无法启动「${appLabel.ifEmpty { appPkg }}」")
             return
         }
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        baselineTaskIds = runningAppTaskIds()
-        strayTaskId = -1
-        val ok = runCatching {
-            val cls = Class.forName("android.app.ActivityOptions")
-            val opts = cls.getMethod("makeBasic").invoke(null)
-            cls.getMethod("setLaunchDisplayId", Int::class.javaPrimitiveType).invoke(opts, displayId)
-            val bundle = cls.getMethod("toBundle").invoke(opts) as Bundle
-            // 用 Application context 启动（无 resultTo/来源 Activity）：不带来源任务，
-            // 避开 MuMu 标签页监听按「新任务」给虚拟屏应用开标签并切走窗口（首启旋转 90° 根因）
-            context.applicationContext.startActivity(intent, bundle)
-            true
-        }.onFailure {
-            Logx.w(LogTags.NAV_UI, "分屏嵌入启动失败", "pkg" to appPkg, "reason" to "${it.javaClass.simpleName}: ${it.message}")
-        }.getOrDefault(false)
+        val ok = startOnDisplay(intent, displayId)
         launched = ok
         if (ok) {
-            Logx.i(LogTags.NAV_UI, "分屏嵌入已启动", "pkg" to appPkg, "display" to displayId)
+            Logx.i(LogTags.NAV_UI, "分屏嵌入已启动", "pkg" to appPkg, "display" to displayId, "multipleTask" to others.isNotEmpty())
             scheduleMigrate()
+            handler.postDelayed({ restoreLauncherFocus() }, 300L)
         } else {
             fail("启动「${appLabel.ifEmpty { appPkg }}」失败")
         }
@@ -746,11 +866,15 @@ class MapEmbed(context: Context) : FrameLayout(context) {
 
     private fun releaseDisplay() {
         removeStrayTask()
+        stopRotationWatcher()
+        if (displayId > 0) unfreezeDisplayRotation(displayId)
         handler.removeCallbacks(launchPoll)
         handler.removeCallbacks(migrateRunnable)
         handler.removeCallbacks(watchdog)
         launchPendingId = -1
         baselineTaskIds = emptySet()
+        reusedExistingTaskId = -1
+        relaunchAttempted = false
         migrateFound = false
         inputForwarder = null
         inputManager = null
@@ -805,20 +929,13 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
             return
         }
-        val tasks = runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            @Suppress("DEPRECATION")
-            am?.getRunningTasks(80).orEmpty()
-        }.getOrDefault(emptyList())
-        val alive = tasks.any { t ->
-            val base = runCatching { t.javaClass.getField("baseActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            val top = runCatching { t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName }.getOrNull()
-            base?.packageName == appPkg || top?.packageName == appPkg
-        }
-        if (alive) return
+        // 只认本虚拟屏上的任务：应用被正常全屏打开时（singleTask 会把任务挪回主屏）虚拟屏只剩最后一帧，
+        // 必须重新拉回/启动，否则切回分屏页画面停住且触摸无窗口可收。
+        if (runningAppTasks().any { it.displayId == displayId }) return
         // 首次建屏后还没到延迟启动时机 / 刚发起启动任务尚未出现：不要在这里抢先拉起（会绕过横屏等待）
         if (launchPendingId > 0 || android.os.SystemClock.uptimeMillis() - lastLaunchAt < 2500L) return
         launched = false
+        Logx.i(LogTags.NAV_UI, "分屏嵌入任务不在虚拟屏，重新拉起", "pkg" to appPkg, "display" to displayId)
         launch(displayId)
     }
 

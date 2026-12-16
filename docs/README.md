@@ -3,8 +3,8 @@
 领克 03（E03 车机）纯 Kotlin 车机桌面：**自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）**。
 
 - 工程：`e03-launcher`（`com.e03.launcher`）
-- 版本：`0.10.0`（`versionCode 10`）
-- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.10.0 在 MuMu Android 12（API 32）以 `system` 包（uid 1000）实测；Android 9/10 沿用 v0.9.0 AVD 回归记录，本轮新增接口均 ≤ API 28
+- 版本：`0.11.0`（`versionCode 11`）
+- 目标平台：E03（Android 9 / API 28 起，兼容 API 29；`compileSdk 29`、`minSdk 28`、`targetSdk 29`，平台签名）；v0.11.0 在 MuMu Android 12（API 32）以 `system` 包（uid 1000）实测；Android 9/10 沿用 v0.9.0 AVD 回归记录，本轮新增接口均 ≤ API 28
 - 更新：2026-12-16
 
 ## 文档清单

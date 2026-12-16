@@ -37,6 +37,7 @@ import com.e03.launcher.core.SystemOps
 import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.SystemSettingsCatalog
 import com.e03.launcher.core.TaskScheduler
+import com.e03.launcher.core.Themes
 import com.e03.launcher.core.VideoSpec
 import com.e03.launcher.core.VideoWallpaper
 import com.e03.launcher.core.WallpaperCarousel
@@ -68,7 +69,8 @@ class SettingsCenter(
     initialProfile: PlatformInfo,
     private val versionName: String,
     private val versionCode: Long,
-    private val onNightChange: (Boolean) -> Unit,
+    private val onThemeModeChange: (String) -> Unit,
+    private val onAccentChange: (Int) -> Unit = {},
     private val onOverrideChange: (Int) -> Unit,
     private val onSourceChanged: (String) -> Unit,
     private val onSessionBridgeChanged: (Boolean) -> Unit,
@@ -600,28 +602,37 @@ class SettingsCenter(
 
     private fun drawSystemBars(c: Canvas) {
         val p = Skin.pal
-        section(c, "系统栏", 166f)
-        group(c, 186f, 418f)
+        section(c, "底部状态栏", 166f)
+        group(c, 186f, 512f)
         switchRow(c, 218f, "隐藏原车状态栏", prefs.hideStatus) {
             prefs.hideStatus = it
-            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
+            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             invalidate()
         }
         line(c, 250f)
-        switchRow(c, 280f, "隐藏原车 Dock（全局）", prefs.hideDock) {
+        switchRow(c, 284f, "隐藏原车 Dock（全局）", prefs.hideDock) {
             prefs.hideDock = it
-            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
+            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             invalidate()
         }
-        line(c, 312f)
+        line(c, 316f)
+        switchRow(c, 350f, "底部 Dock 常驻（悬浮于其他应用，顶替原车底栏）", prefs.persistentDock) {
+            prefs.persistentDock = it
+            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+            if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
+            onUiPrefsChanged()
+            invalidate()
+        }
+        line(c, 382f)
         val canWrite = SystemPolicy.canWrite(context)
-        valueRow(c, 344f, "策略写入权限", if (canWrite) "可用" else "不可用（需 system 包/平台签名）")
-        line(c, 370f)
-        valueRow(c, 394f, "当前 policy_control", SystemPolicy.current(context))
-        Ui.text(c, "隐藏原车 Dock 为全局生效，其它应用底部可能失去原车导航栏；默认关闭。", 460f, 454f, 18f, p.textFaint)
-        Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 486f, 18f, p.textFaint)
+        valueRow(c, 414f, "策略写入权限", if (canWrite) "可用" else "不可用（需 system 包/平台签名）")
+        line(c, 438f)
+        valueRow(c, 464f, "当前 policy_control", SystemPolicy.current(context))
+        Ui.text(c, "常驻：离开桌面（其他应用前台）时用系统悬浮窗显示同款底部 Dock，回到桌面自动隐藏避免重复。", 460f, 548f, 18f, p.textFaint)
+        Ui.text(c, "顶替：开启常驻会同时隐藏原车底部导航栏（policy_control immersive.navigation=*），需要 system 包。", 460f, 580f, 18f, p.textFaint)
+        Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 612f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 默认设置 / 权限自检
@@ -689,7 +700,7 @@ class SettingsCenter(
                 else -> "已授权 · 隐藏状态栏已关闭"
             },
             listOf("立即应用" to {
-                val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock)
+                val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
                 toast(if (ok) "系统栏策略已应用" else "写入失败：需 system 包（WRITE_SECURE_SETTINGS）")
                 invalidate()
             }),
@@ -760,23 +771,101 @@ class SettingsCenter(
 
     private fun drawDayNight(c: Canvas) {
         val p = Skin.pal
+        val mode = prefs.themeMode
         section(c, "外观主题", 166f)
-        group(c, 186f, 268f)
-        chipRow(c, 226f, "主题", listOf("日间", "夜间"), if (prefs.nightMode) 1 else 0) { idx ->
-            val dark = idx == 1
-            if (dark != prefs.nightMode) onNightChange(dark)
+        group(c, 186f, 330f)
+        chipRow(c, 222f, "主题模式", listOf("日间", "夜间", "自动"), when (mode) {
+            Themes.MODE_DAY -> 0
+            Themes.MODE_NIGHT -> 1
+            else -> 2
+        }) { idx ->
+            val next = when (idx) {
+                0 -> Themes.MODE_DAY
+                1 -> Themes.MODE_NIGHT
+                else -> Themes.MODE_AUTO
+            }
+            onThemeModeChange(next)
             invalidate()
         }
-        Ui.text(c, "夜间 / 日间主题会同步切换桌面、浮层与设置中心配色。", 460f, 308f, 18f, p.textFaint)
+        line(c, 258f)
+        Ui.text(
+            c,
+            when (mode) {
+                Themes.MODE_AUTO -> "自动：06:00–18:00 日间，其余夜间（每分钟检查切换）"
+                Themes.MODE_DAY -> "日间：固定浅色主题，重启后保持"
+                else -> "夜间：固定深色主题，重启后保持"
+            },
+            460f,
+            292f,
+            18f,
+            p.textDim,
+        )
+
+        section(c, "主题色", 362f)
+        group(c, 382f, 602f)
+        val current = prefs.accentColor
+        val night = p.dark
+        Themes.PRESETS.forEachIndexed { i, preset ->
+            val cx = 608f + i * 220f
+            val cy = 440f
+            val color = Themes.swatchColor(preset, night)
+            val selected = if (preset.color == 0) current == 0 else current == preset.color
+            if (selected) Ui.ring(c, cx, cy, 28f, p.accentLight, 2.6f)
+            Ui.circle(c, cx, cy, 21f, color)
+            Ui.ring(c, cx, cy, 21f, Ui.withAlpha(p.text, 0x33), 1.2f)
+            if (selected) {
+                Icons.draw(c, Icons.Kind.CHECK, cx, cy, 20f, if (Themes.luminance(color) > 0.62f) 0xFF06131A.toInt() else 0xFFFFFFFF.toInt())
+            }
+            Ui.text(c, preset.label, cx, 484f, 16f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
+            hit(Ui.rect(cx - 58f, 408f, cx + 58f, 496f)) {
+                onAccentChange(preset.color)
+                invalidate()
+            }
+        }
+        line(c, 510f)
+        Ui.text(c, "自定义", 460f, 552f, 19f, p.text)
+        val strip = Ui.rect(640f, 540f, 1660f, 560f)
+        val baseColor = if (current != 0) current else if (night) 0xFF16C2B2.toInt() else 0xFF00857E.toInt()
+        val hue = Themes.hueOf(baseColor)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val rainbow = intArrayOf(
+            0xFFFF3B30.toInt(), 0xFFFFCC00.toInt(), 0xFF34C759.toInt(), 0xFF32ADE6.toInt(),
+            0xFF5856D6.toInt(), 0xFFAF52DE.toInt(), 0xFFFF2D55.toInt(), 0xFFFF3B30.toInt(),
+        )
+        paint.shader = android.graphics.LinearGradient(strip.left, 0f, strip.right, 0f, rainbow, null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRoundRect(strip, 10f, 10f, paint)
+        val knobX = strip.left + strip.width() * (hue / 360f)
+        Ui.circle(c, knobX, strip.centerY() + 1f, 14f, 0x33000000)
+        Ui.circle(c, knobX, strip.centerY(), 13f, 0xFFFFFFFF.toInt())
+        Ui.ring(c, knobX, strip.centerY(), 13f, Ui.withAlpha(p.text, 0x66), 1.2f)
+        val preview = if (current != 0) current else p.accent
+        Ui.circle(c, 1740f, 550f, 20f, preview)
+        Ui.ring(c, 1740f, 550f, 20f, p.stroke, 1.2f)
+        Ui.text(c, Themes.toHex(preview), 1856f, 588f, 15f, p.textDim, align = Ui.Align.RIGHT)
+        sliders.add(SliderHit(strip, 0, 360, { v ->
+            onAccentChange(Themes.hsvColor(v.toFloat(), 0.74f, 0.85f))
+            invalidate()
+        }))
+        Ui.text(c, "按钮 / 开关 / 选中态 / 进度条 / 高亮同步应用主题色；日/夜背景随主题模式切换。", 460f, 632f, 18f, p.textFaint)
+        Ui.text(c, "预设参考溯璃项目：溯璃紫 #7C3AED、品牌蓝 #2563EB；青碧为当前默认强调色。", 460f, 664f, 18f, p.textFaint)
     }
 
     private fun drawAbout(c: Canvas) {
         val p = Skin.pal
         section(c, "外观与平台", 166f)
         group(c, 186f, 380f)
-        chipRow(c, 218f, "主题", listOf("日间", "夜间"), if (prefs.nightMode) 1 else 0) { idx ->
-            val dark = idx == 1
-            if (dark != prefs.nightMode) onNightChange(dark)
+        val themeMode = prefs.themeMode
+        chipRow(c, 218f, "主题", listOf("日间", "夜间", "自动"), when (themeMode) {
+            Themes.MODE_DAY -> 0
+            Themes.MODE_NIGHT -> 1
+            else -> 2
+        }) { idx ->
+            val next = when (idx) {
+                0 -> Themes.MODE_DAY
+                1 -> Themes.MODE_NIGHT
+                else -> Themes.MODE_AUTO
+            }
+            if (next != prefs.themeMode) onThemeModeChange(next)
             invalidate()
         }
         line(c, 250f)
@@ -923,9 +1012,9 @@ class SettingsCenter(
         val usingDefault = !usingGif && !usingVideo && !usingCustom && prefs.wallpaperDefaultDayNight
         val spec = Wallpapers.spec(prefs.wallpaper)
 
-        section(c, "当前壁纸", 166f)
-        group(c, 184f, 272f)
-        valueRow(c, 204f, "当前生效", when {
+        section(c, "当前壁纸", 162f)
+        group(c, 180f, 266f)
+        valueRow(c, 202f, "当前生效", when {
             usingGif -> "GIF 动图壁纸" + when {
                 hasDayGif && hasNightGif -> "（日夜双图）"
                 hasNightGif -> "（夜间版）"
@@ -944,18 +1033,18 @@ class SettingsCenter(
             usingDefault -> "默认日夜壁纸 · ${spec.name}"
             else -> "${spec.name} · ${spec.desc}"
         })
-        switchRow(c, 244f, "默认日夜壁纸（随日夜模式自动切换）", prefs.wallpaperDefaultDayNight) { on ->
+        switchRow(c, 242f, "默认日夜壁纸（随日夜模式自动切换）", prefs.wallpaperDefaultDayNight) { on ->
             prefs.wallpaperDefaultDayNight = on
             if (on) usePresetWallpaper(keepDefaultDayNight = true)
             onWallpaperChanged()
             invalidate()
         }
 
-        section(c, "预设风景（9 张）", 290f)
+        section(c, "预设风景（9 张）", 288f)
         group(c, 306f, 358f)
         chipRow(
             c,
-            330f,
+            332f,
             "点选切换",
             Wallpapers.NAMES,
             if (usingGif || usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
@@ -966,10 +1055,10 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "自定义静态壁纸", 370f)
-        group(c, 388f, 482f)
+        section(c, "自定义静态壁纸", 380f)
+        group(c, 398f, 492f)
         if (hasCustom && !usingCustom && !usingVideo && !usingGif) {
-            button(c, 1596f, 338f, "使用自定义壁纸", 260f) {
+            button(c, 1596f, 344f, "使用自定义壁纸", 260f) {
                 prefs.wallpaperCustom = true
                 prefs.wallpaperDefaultDayNight = false
                 prefs.videoWallpaperEnabled = false
@@ -980,7 +1069,7 @@ class SettingsCenter(
                 invalidate()
             }
         }
-        actionRow(c, 412f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
+        actionRow(c, 424f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
             add("导入" to { onPickImage(false) })
             if (hasDayCustom) {
                 add("删除" to {
@@ -991,7 +1080,7 @@ class SettingsCenter(
                 })
             }
         })
-        actionRow(c, 454f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
+        actionRow(c, 466f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
             add("导入" to { onPickImage(true) })
             if (hasNightCustom) {
                 add("删除" to {
@@ -1003,9 +1092,9 @@ class SettingsCenter(
             }
         })
 
-        section(c, "动态视频壁纸", 494f)
-        group(c, 510f, 654f)
-        switchRow(c, 542f, "启用视频壁纸", usingVideo) { on ->
+        section(c, "动态视频壁纸", 514f)
+        group(c, 532f, 678f)
+        switchRow(c, 564f, "启用视频壁纸", usingVideo) { on ->
             if (on && !hasVideo) {
                 toast("请先导入视频壁纸")
                 return@switchRow
@@ -1023,7 +1112,7 @@ class SettingsCenter(
         }
         actionRow(
             c,
-            584f,
+            608f,
             "日间视频",
             if (hasDayVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.sizeBytes(context))}" else "未导入",
             buildList {
@@ -1043,7 +1132,7 @@ class SettingsCenter(
         )
         actionRow(
             c,
-            624f,
+            650f,
             "夜间视频",
             if (hasNightVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
             buildList {
@@ -1062,9 +1151,9 @@ class SettingsCenter(
             },
         )
 
-        section(c, "GIF 动图壁纸", 658f)
-        group(c, 674f, 820f)
-        switchRow(c, 708f, "启用动图壁纸", usingGif) { on ->
+        section(c, "GIF 动图壁纸", 700f)
+        group(c, 718f, 860f)
+        switchRow(c, 750f, "启用动图壁纸", usingGif) { on ->
             if (on && !hasGif) {
                 toast("请先导入 GIF 动图壁纸")
                 return@switchRow
@@ -1082,7 +1171,7 @@ class SettingsCenter(
         }
         actionRow(
             c,
-            748f,
+            794f,
             "日间动图",
             if (hasDayGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.sizeBytes(context))}" else "未导入",
             buildList {
@@ -1102,7 +1191,7 @@ class SettingsCenter(
         )
         actionRow(
             c,
-            790f,
+            834f,
             "夜间动图",
             if (hasNightGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
             buildList {
@@ -1121,15 +1210,15 @@ class SettingsCenter(
             },
         )
 
-        section(c, "壁纸轮播", 822f)
-        group(c, 838f, 940f)
-        switchRow(c, 868f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
+        section(c, "壁纸轮播", 882f)
+        group(c, 900f, 1004f)
+        switchRow(c, 932f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
             prefs.wallpaperCarousel = it
             invalidate()
         }
         chipRow(
             c,
-            908f,
+            976f,
             "轮播间隔",
             WallpaperCarousel.INTERVAL_SECONDS.map { if (it >= 60) "${it / 60} 分钟" else "$it 秒" },
             WallpaperCarousel.INTERVAL_SECONDS.indexOf(prefs.wallpaperCarouselIntervalSec),
