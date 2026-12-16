@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.23.1] - 2026-12-17
+
+按使用反馈精简 360 环影设置并清理界面参考来源标注：挡位联动交给原车避免冲突、左右转向灯合并为单开关；仅改设置页文案，不改变其它功能逻辑；反编译产物归档入库。
+
+### 变更
+
+- **设置页去掉参考来源标注（仅文案）**：`SettingsCenter` 中「方控多媒体键接管（参考 E03Tools）」「仪表盘投屏（DIM · 参考 E03Tools）」「环境检测（参考 HYWebview 3.7）」「碰撞预警 / 雷达（参考 L工具箱 / 车速事件）」「车速事件（参考车速事件 E03 2.40）」「车门联动（参考车速事件 2.40 · 实车待验证）」「自动切换内外循环（参考车速事件 2.40 · 实车待验证）」「预设参考溯璃项目…」及对应说明行全部改为不含参考来源的表述；参考来源仅保留在文档与代码注释。复查 `app/src/main/kotlin` 的界面字符串已无来源名称。
+- **移除 360 挡位联动**（避免与原车 360 冲突）：`Camera360Policy.Input`/`decide` 移除 gear/prevGear/reverseTrigger/rdTrigger/dTrigger/reverseView/rdView/npClose 与 `Action.Close`；`Camera360Link` 移除挡位读取/模拟挡位相关逻辑；`Prefs` 移除 `camera360_reverse_trigger / rd_trigger / d_trigger / np_close_v2 / reverse_view_v2 / rd_view_v2 / sim_gear`；设置 360 页移除倒档 / R→D / D 挡 / N·P 挡开关、倒车视角、R→D 视角与调试「模拟挡位」，保留「按键视角」「默认视角（车速/转向/车门）」与「视角延迟」，并注明挡位由原车处理。
+- **左右转向灯合并为单开关**：`Prefs.camera360TurnLeft/TurnRight` → `camera360TurnTrigger`（`camera360_turn_trigger`，默认 false）；`Camera360Policy.Input.turnLeft/turnRight` → `turnTrigger`；双闪仍独立 `camera360Hazard`；设置页仅保留「转向灯触发 360」「双闪触发 360」「转向灯消失自动关闭 360」与关闭延时。迁移 `migrateCamera360Legacy()`：旧 `camera360_turnlamp_trigger` 或 v0.23 左/右任一开启 → `camera360_turn_trigger=true`；旧总开关开启且未设置时 → `camera360_radar_open=true`。
+- **360 页重排与滚动范围**：视角与延迟（186..350）→ 碰撞预警 / 雷达（442..618）→ 车速联动（678..1028）→ 转向灯联动（1088..1326）→ 车门联动（实车待验证，1386..1478）→ 调试（模拟转向灯/车速/雷达/车门，1538..1910）；`rightMaxScroll` 1270→870。
+- **单测**：`Camera360PolicyTest` 精简为 3 条（雷达+车门；减速越过阈值；转向灯左/右共用一个开关 + 双闪独立）；全仓 65 条 / 12 类。
+- **反编译产物入库**：新增 [docs/reference/e03tools-ltools-speed240/jadx-output.zip](docs/reference/e03tools-ltools-speed240/jadx-output.zip)（12,946,506 B，2770 条目，含 E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40 的 jadx sources、resources 与 manifest-tree.txt）。
+- 版本：`0.23.0`（23）→ `0.23.1`（24）。
+
+### 验证
+
+- 65 条 JVM 单测（12 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 成功；debug 4,988,448 B（`ee05e394…f271fc8`）、release 4,258,421 B（`a4129da6…7c4b784d`）、system 4,259,717 B（`25528034…a26e40c`），`0.23.1-system` / `versionCode 24` / `userId=1000`。
+- MuMu（实例 3「车机测试」，127.0.0.1:16480，Android 12 1600×900）：设置→360 环影实测确认无挡位联动/倒车视角/R→D 视角/模拟挡位，转向灯联动为单个「转向灯触发 360」+ 双闪独立，全部标题与说明无参考来源标注，滚动到底部无截断。证据：`docs/evidence/v0.23.1/00-verify-v0231.txt` + 4 张截图。
+
 ## [0.23.0] - 2026-12-17
 
 解析 E03Tools 1.5.4、LTools 1.4.6（L工具箱）、车速事件E03 2.40，按其 E03 优化思路整合并入本桌面：360 影像增强全套独立开关、方控多媒体键接管 + 按键增强、开机自启应用列表、仪表盘投屏（DIM 导航 + 媒体）、应用管理备份恢复/安装 APK、低风险车控 3 项，并完成稳定性与功能冲突修复。

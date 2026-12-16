@@ -1,0 +1,79 @@
+e03-launcher v0.23.1 验收记录 2026-12-17
+
+== 一、本轮用户反馈与调整口径 ==
+1) 设置页不再展示"参考 XX"来源标注：只改文字描述（不改相关功能逻辑），
+   文档与代码注释中保留参考来源备注；全面检查所有设置页面。
+2) 360 环影：
+   - 图二"挡位联动"作用不大且可能与原车 360 冲突 → 移除挡位联动（倒档 / R→D / D 挡 / N·P 挡关闭）、
+     随之失效的倒车视角 / R→D 视角及调试"模拟挡位"；挡位交给原车自行处理。
+   - 转向灯左右两个无需分别开关 → 合并为一个"转向灯触发 360"开关；双闪仍单独开关。
+3) 检查代码、更新 Git，并把反编译产物一并提交；更新完成后关机。
+
+== 二、代码改动 ==
+1) SettingsCenter UI 文字（仅文案）：
+   - "方控多媒体键接管（参考 E03Tools）" → "方控多媒体键接管"
+   - "仪表盘投屏（DIM · 参考 E03Tools）" → "仪表盘投屏（DIM）"
+   - "环境检测（参考 HYWebview 3.7）" → "环境检测"；说明行去掉 "参考 HYWebview 的使用环境检测；"
+   - "碰撞预警 / 雷达（参考 L工具箱 / 车速事件）" → "碰撞预警 / 雷达"
+   - "车速事件（参考车速事件 E03 2.40）" → "车速联动"
+   - "车门联动（参考车速事件 2.40 · 实车待验证）" → "车门联动（实车待验证）"
+   - "预设参考溯璃项目：…" → "预设强调色：…"
+   - "自动切换内外循环（参考车速事件 2.40 · 实车待验证）" → "自动切换内外循环（实车待验证）"
+   - 说明行 "参考车速事件 2.40 AUTO_RECIRC（内 30 分 / 外 5 分）；…" → "内循环达到设定时长后切换外循环，再按外循环时长切回；…"
+   - 复查：app/src/main/kotlin 中 user-visible 字符串已无"参考/E03Tools/L工具箱/车速事件/HYWebview/公签/应用管家/cardesk/嘟嘟/溯璃项目"等来源标注，仅保留代码注释。
+2) 360 挡位联动移除（core/live/Camera360.kt、core/Prefs.kt、ui/pages/SettingsCenter.kt、tests）：
+   - Camera360Policy.Input 移除 gear/prevGear/reverseTrigger/rdTrigger/dTrigger/reverseView/rdView/npClose；
+     Action 移除 Close；decide 只处理 车速减速触发 → 转向灯（左/右合并 turnTrigger）/双闪（hazard）→ 雷达 → 车门；
+     Deduper key 去掉 gear；移除 gearFromSignal/gearFromText。
+   - Camera360Link 移除 lastGear/readRealGear/resolveSignalManager/readSignalInt/simulateGear 及 gear 日志字段。
+   - Prefs 移除 camera360Enabled / camera360ReverseTrigger / camera360RdTrigger / camera360DTrigger /
+     camera360NpClose / camera360ReverseView / camera360RdView / camera360SimGear。
+   - SettingsCenter 360 页重排：视角与延迟（视角延迟 / 按键视角 / 默认视角（车速/转向/车门） +
+     说明"挡位联动由原车自行处理，本桌面不接管挂挡/换挡"）→ 碰撞预警 / 雷达 → 车速联动 →
+     转向灯联动（转向灯触发 360 / 双闪触发 360 / 转向灯消失自动关闭 360 / 关闭延时）→ 车门联动（实车待验证）→
+     调试（模拟转向灯 / 模拟车速 / 模拟雷达触发 / 模拟车门打开 / 360 开关）；rightMaxScroll 1270→870。
+   - 迁移 migrateCamera360Legacy：
+     · 首次升级旧 camera360_enabled_v2=true → camera360_radar_open=true（若未设置），写 camera360_independent_v2；
+     · 旧 camera360_turnlamp_trigger / v0.23 的 camera360_turn_left / camera360_turn_right 任一为 true →
+       写 camera360_turn_trigger=true（仅当新键不存在）。
+3) 转向灯合并：
+   - Prefs 新增 camera360TurnTrigger（camera360_turn_trigger，默认 false），移除 camera360TurnLeft / camera360TurnRight。
+   - Camera360Policy.Input.turnLeft/turnRight → turnTrigger；turnLamp 为 left/right 时使用 turnTrigger，hazard 使用 hazard。
+   - Camera360Link.evaluate 传入 turnTrigger = prefs.camera360TurnTrigger；自动关闭仍针对 转向灯 / 双闪。
+4) 单测更新（NewFeaturesTest.Camera360PolicyTest）：
+   - 移除 gear/R→D/N·P/gearMapping/倒档视角用例；保留并重写 3 条：
+     radarAndDoorOnlyWhenNotAlreadyOpen、speedTriggerOpensOnlyOnDecelerationCrossing、turnTriggerCoversLeftRightAndHazardIsSeparate。
+5) 版本：0.23.0(23) → 0.23.1(24)。
+
+== 三、自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline -q
+exit=0；JVM 单测 65 条 / 12 个测试类，failures=0 errors=0（Camera360PolicyTest 3 条）。
+最终产物：
+- app-debug.apk    4,988,448 B  sha256=ee05e3943586d47773c72db7998a03d4b7578897da347b93b11dd6a642271fc8
+- app-release.apk  4,258,421 B  sha256=a4129da6a25bf880f565b5465c3b0e30d0e85ec5b59e282382b07e207c4b784d
+- app-system.apk   4,259,717 B  sha256=2552803405f45cc45c1d0543fd10ffb36c31ee9992f6ebc18fc07c31fa26e40c
+
+== 四、MuMu 模拟器实测 ==
+设备：MuMu 实例 3「车机测试」（Android 12，1600×900，adb 127.0.0.1:16480）。
+- 安装 0.23.1-system 成功：versionCode=24、versionName=0.23.1-system、userId=1000。
+- 打开首页干净单实例（01-home.png）；进入设置 → 360 环影：
+  · 顶部"视角与延迟"：视角延迟 / 按键视角 / 默认视角（车速/转向/车门），无挡位联动开关，说明行注明挡位由原车处理（02-360-top.png）。
+  · 中部"碰撞预警 / 雷达"、"车速联动"标题无参考来源标注（02-360-top.png）。
+  · 下部"转向灯联动"仅一个"转向灯触发 360" + 独立"双闪触发 360" + "转向灯消失自动关闭 360" + 关闭延时；
+    "车门联动（实车待验证）"；调试区只有模拟转向灯/车速/雷达/车门与 360 开关，无模拟挡位（03/04 截图）。
+  · 滚动到底部内容完整无截断，滚动条正常（04-360-bottom.png）。
+- 说明：测试期间模拟器在 04:25 左右曾发生一次系统重启导致旧安装目录丢失（系统扫描 base.apk 失败），
+  重新 adb install -r 后恢复正常并完成上述页面截图验证；不属于应用逻辑改动。
+- 未在模拟器上做完整实车信号/车控测试；360 策略由 JVM 单测覆盖（雷达/车门/减速/转向灯左·右/双闪）。
+
+== 五、反编译产物归档 ==
+新增 docs/reference/e03tools-ltools-speed240/jadx-output.zip（12,946,506 B，2770 条目）：
+- e03tools/sources + resources + manifest-tree.txt（E03Tools 1.5.4 完整反编译）
+- ltools/sources + resources + manifest-tree.txt（L工具箱 1.4.6，360 加固壳 + 资源）
+- speed240/sources + resources + manifest-tree.txt（车速事件 E03 2.40，360 加固壳 + 资源）
+
+== 六、证据截图 ==
+01-home.png                    0.23.1 首页（干净单实例）
+02-360-top.png                 360 环影顶部：视角与延迟 + 碰撞预警/雷达 + 车速联动（无参考来源文字）
+03-360-turn-door-debug.png     360 环影：转向灯联动（单个转向灯开关 + 双闪）+ 车门联动 + 调试
+04-360-bottom.png              360 环影滚动到底部：调试（模拟转向灯/车速/雷达/车门）+ 360 开关 + 说明

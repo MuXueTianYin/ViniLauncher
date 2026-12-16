@@ -410,7 +410,7 @@ class SettingsCenter(
         Ui.text(c, title, 460f, 116f, 44f, Skin.pal.text, bold = true)
         // 360 环影页选项较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
         if (selectedKey == "p360") {
-            rightMaxScroll = 1270f
+            rightMaxScroll = 870f
             rightScroll = rightScroll.coerceIn(0f, rightMaxScroll)
             c.save()
             c.clipRect(rightPanel.left, 150f, rightPanel.right, rightPanel.bottom)
@@ -575,7 +575,7 @@ class SettingsCenter(
         }
 
         val baseY = if (enabled) 0f else -248f
-        section(c, "方控多媒体键接管（参考 E03Tools）", 566f + baseY)
+        section(c, "方控多媒体键接管", 566f + baseY)
         group(c, 586f + baseY, 742f + baseY)
         switchRow(c, 618f + baseY, "接管方向盘多媒体键（上/下一曲、播放暂停）", prefs.mediaKeyTakeover) {
             prefs.mediaKeyTakeover = it
@@ -662,7 +662,7 @@ class SettingsCenter(
         valueRow(c, 294f, "桥接状态", InstrumentBridge.status)
         Ui.text(c, "关闭后 E03桌面 不再接收方控按键，全部交还车机原厂逻辑。", 460f, 386f, 19f, p.textDim)
         Ui.text(c, "原车 MediaCenter 桥需要平台签名、权限与实车 SDK；模拟器显示不可用。", 460f, 422f, 18f, p.textFaint)
-        section(c, "仪表盘投屏（DIM · 参考 E03Tools）", 470f)
+        section(c, "仪表盘投屏（DIM）", 470f)
         group(c, 490f, 760f)
         switchRow(c, 520f, "导航投屏（高德 → 仪表）", prefs.dimNavCast) { on ->
             prefs.dimNavCast = on
@@ -868,7 +868,7 @@ class SettingsCenter(
                 { requestRuntimePermissions() },
             ),
         )
-        section(c, "环境检测（参考 HYWebview 3.7）", 166f)
+        section(c, "环境检测", 166f)
         group(c, 186f, 404f)
         rows.forEachIndexed { i, row ->
             val y = 186f + 10f + 20f + i * 40f
@@ -902,7 +902,7 @@ class SettingsCenter(
         val notes = listOf(
             "风险说明：部分车机自带《360车机卫士基础服务》会在每次开机后重置第三方应用权限，导致高德/音乐无法自启、语音无法唤醒；",
             "官方 OTA 升级也可能进一步限制第三方应用。禁用前请自行评估风险，禁用后可随时在本页「恢复」重新启用。",
-            "参考 HYWebview 的使用环境检测；不会自动禁用任何应用，操作需要 system 包（平台签名 + uid 1000）。",
+            "不会自动禁用任何应用；操作需要 system 包（平台签名 + uid 1000）。",
         )
         notes.forEachIndexed { i, line ->
             Ui.text(c, Ui.fitText(line, 18f, 1396f), 460f, 650f + i * 32f, 18f, p.textFaint)
@@ -958,176 +958,138 @@ class SettingsCenter(
 
     private fun drawCamera360(c: Canvas) {
         val p = Skin.pal
-        section(c, "挡位联动（每个功能独立开关）", 166f)
-        group(c, 186f, 668f)
-        switchRow(c, 216f, "倒档自动打开 360", prefs.camera360ReverseTrigger) {
-            prefs.camera360ReverseTrigger = it
-            Camera360Link.refresh()
-            invalidate()
-        }
-        line(c, 246f)
-        switchRow(c, 276f, "R→D 切前进挡打开 360", prefs.camera360RdTrigger) {
-            prefs.camera360RdTrigger = it
-            Camera360Link.refresh()
-            invalidate()
-        }
-        line(c, 306f)
-        switchRow(c, 336f, "D 挡自动打开 360", prefs.camera360DTrigger) {
-            prefs.camera360DTrigger = it
-            Camera360Link.refresh()
-            invalidate()
-        }
-        line(c, 366f)
-        switchRow(c, 396f, "N/P 挡关闭 360", prefs.camera360NpClose) {
-            prefs.camera360NpClose = it
-            Camera360Link.refresh()
-            invalidate()
-        }
-        line(c, 426f)
-        chipRow(c, 456f, "视角延迟", listOf("100ms", "300ms", "800ms"), Prefs.CAMERA360_DELAYS.indexOf(prefs.camera360DelayMs)) { idx ->
+        section(c, "视角与延迟", 166f)
+        group(c, 186f, 350f)
+        chipRow(c, 216f, "视角延迟", listOf("100ms", "300ms", "800ms"), Prefs.CAMERA360_DELAYS.indexOf(prefs.camera360DelayMs)) { idx ->
             prefs.camera360DelayMs = Prefs.CAMERA360_DELAYS[idx]
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 486f)
-        viewCycleRow(c, 514f, "按键视角", prefs.camera360KeyView) { prefs.camera360KeyView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 556f, "倒车视角", prefs.camera360ReverseView) { prefs.camera360ReverseView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 598f, "R→D 视角", prefs.camera360RdView) { prefs.camera360RdView = it; Camera360Link.refresh(); invalidate() }
-        viewCycleRow(c, 640f, "默认视角（D 挡/车速/转向/车门）", prefs.camera360DView) { prefs.camera360DView = it; Camera360Link.refresh(); invalidate() }
+        line(c, 246f)
+        viewCycleRow(c, 274f, "按键视角", prefs.camera360KeyView) { prefs.camera360KeyView = it; Camera360Link.refresh(); invalidate() }
+        viewCycleRow(c, 316f, "默认视角（车速/转向/车门）", prefs.camera360DView) { prefs.camera360DView = it; Camera360Link.refresh(); invalidate() }
+        Ui.text(c, "挡位联动由原车自行处理，本桌面不接管挂挡/换挡；默认视角用于车速、转向灯与车门触发。", 460f, 382f, 18f, p.textFaint)
 
-        section(c, "碰撞预警 / 雷达（参考 L工具箱 / 车速事件）", 708f)
-        group(c, 728f, 904f)
-        switchRow(c, 758f, "碰撞预警（雷达）触发 360", prefs.camera360RadarOpen) {
+        section(c, "碰撞预警 / 雷达", 422f)
+        group(c, 442f, 618f)
+        switchRow(c, 472f, "碰撞预警（雷达）触发 360", prefs.camera360RadarOpen) {
             prefs.camera360RadarOpen = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 788f)
-        switchRow(c, 816f, "雷达消失自动关闭 360", prefs.camera360RadarAutoClose) {
+        line(c, 502f)
+        switchRow(c, 530f, "雷达消失自动关闭 360", prefs.camera360RadarAutoClose) {
             prefs.camera360RadarAutoClose = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 846f)
-        chipRow(c, 872f, "关闭延时", Prefs.CAMERA360_RADAR_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_RADAR_CLOSE_SECS.indexOf(prefs.camera360RadarCloseSec)) { idx ->
+        line(c, 560f)
+        chipRow(c, 586f, "关闭延时", Prefs.CAMERA360_RADAR_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_RADAR_CLOSE_SECS.indexOf(prefs.camera360RadarCloseSec)) { idx ->
             prefs.camera360RadarCloseSec = Prefs.CAMERA360_RADAR_CLOSE_SECS[idx]
             Camera360Link.refresh()
             invalidate()
         }
 
-        section(c, "车速事件（参考车速事件 E03 2.40）", 944f)
-        group(c, 964f, 1314f)
-        switchRow(c, 994f, "减速触发 360", prefs.camera360SpeedTrigger) {
+        section(c, "车速联动", 658f)
+        group(c, 678f, 1028f)
+        switchRow(c, 708f, "减速触发 360", prefs.camera360SpeedTrigger) {
             prefs.camera360SpeedTrigger = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1024f)
-        chipRow(c, 1052f, "触发速度", Prefs.CAMERA360_SPEED_OPTIONS.map { "$it km/h" }, Prefs.CAMERA360_SPEED_OPTIONS.indexOf(prefs.camera360SpeedKmh)) { idx ->
+        line(c, 738f)
+        chipRow(c, 766f, "触发速度", Prefs.CAMERA360_SPEED_OPTIONS.map { "$it km/h" }, Prefs.CAMERA360_SPEED_OPTIONS.indexOf(prefs.camera360SpeedKmh)) { idx ->
             prefs.camera360SpeedKmh = Prefs.CAMERA360_SPEED_OPTIONS[idx]
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1082f)
-        switchRow(c, 1110f, "减速触发后自动关闭 360", prefs.camera360SpeedAutoClose) {
+        line(c, 796f)
+        switchRow(c, 824f, "减速触发后自动关闭 360", prefs.camera360SpeedAutoClose) {
             prefs.camera360SpeedAutoClose = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1140f)
-        chipRow(c, 1168f, "自动关闭延时", Prefs.CAMERA360_SPEED_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_SPEED_CLOSE_SECS.indexOf(prefs.camera360SpeedCloseSec)) { idx ->
+        line(c, 854f)
+        chipRow(c, 882f, "自动关闭延时", Prefs.CAMERA360_SPEED_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_SPEED_CLOSE_SECS.indexOf(prefs.camera360SpeedCloseSec)) { idx ->
             prefs.camera360SpeedCloseSec = Prefs.CAMERA360_SPEED_CLOSE_SECS[idx]
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1198f)
-        chipRow(c, 1226f, "超速提醒", Prefs.CAMERA360_OVER_SPEED_OPTIONS.map { if (it == 0) "关闭" else "$it km/h" }, Prefs.CAMERA360_OVER_SPEED_OPTIONS.indexOf(prefs.camera360OverSpeedKmh)) { idx ->
+        line(c, 912f)
+        chipRow(c, 940f, "超速提醒", Prefs.CAMERA360_OVER_SPEED_OPTIONS.map { if (it == 0) "关闭" else "$it km/h" }, Prefs.CAMERA360_OVER_SPEED_OPTIONS.indexOf(prefs.camera360OverSpeedKmh)) { idx ->
             prefs.camera360OverSpeedKmh = Prefs.CAMERA360_OVER_SPEED_OPTIONS[idx]
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1256f)
-        chipRow(c, 1282f, "重复提醒间隔", Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN.map { "${it} 分钟" }, Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN.indexOf(prefs.camera360OverSpeedRepeatMin)) { idx ->
+        line(c, 970f)
+        chipRow(c, 996f, "重复提醒间隔", Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN.map { "${it} 分钟" }, Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN.indexOf(prefs.camera360OverSpeedRepeatMin)) { idx ->
             prefs.camera360OverSpeedRepeatMin = Prefs.CAMERA360_OVER_SPEED_REPEAT_MIN[idx]
             invalidate()
         }
 
-        section(c, "转向灯联动（左转/右转/双闪各自独立）", 1354f)
-        group(c, 1374f, 1670f)
-        switchRow(c, 1404f, "左转向灯触发 360", prefs.camera360TurnLeft) {
-            prefs.camera360TurnLeft = it
+        section(c, "转向灯联动", 1068f)
+        group(c, 1088f, 1326f)
+        switchRow(c, 1118f, "转向灯触发 360", prefs.camera360TurnTrigger) {
+            prefs.camera360TurnTrigger = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1434f)
-        switchRow(c, 1462f, "右转向灯触发 360", prefs.camera360TurnRight) {
-            prefs.camera360TurnRight = it
-            Camera360Link.refresh()
-            invalidate()
-        }
-        line(c, 1492f)
-        switchRow(c, 1520f, "双闪触发 360", prefs.camera360Hazard) {
+        line(c, 1148f)
+        switchRow(c, 1176f, "双闪触发 360", prefs.camera360Hazard) {
             prefs.camera360Hazard = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1550f)
-        switchRow(c, 1578f, "转向灯消失自动关闭 360", prefs.camera360TurnAutoClose) {
+        line(c, 1206f)
+        switchRow(c, 1234f, "转向灯消失自动关闭 360", prefs.camera360TurnAutoClose) {
             prefs.camera360TurnAutoClose = it
             Camera360Link.refresh()
             invalidate()
         }
-        line(c, 1608f)
-        chipRow(c, 1636f, "关闭延时", Prefs.CAMERA360_TURN_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_TURN_CLOSE_SECS.indexOf(prefs.camera360TurnCloseSec)) { idx ->
+        line(c, 1264f)
+        chipRow(c, 1292f, "关闭延时", Prefs.CAMERA360_TURN_CLOSE_SECS.map { "${it}s" }, Prefs.CAMERA360_TURN_CLOSE_SECS.indexOf(prefs.camera360TurnCloseSec)) { idx ->
             prefs.camera360TurnCloseSec = Prefs.CAMERA360_TURN_CLOSE_SECS[idx]
             Camera360Link.refresh()
             invalidate()
         }
 
-        section(c, "车门联动（参考车速事件 2.40 · 实车待验证）", 1710f)
-        group(c, 1730f, 1822f)
-        switchRow(c, 1760f, "车门打开显示 360", prefs.camera360DoorTrigger) {
+        section(c, "车门联动（实车待验证）", 1366f)
+        group(c, 1386f, 1478f)
+        switchRow(c, 1416f, "车门打开显示 360", prefs.camera360DoorTrigger) {
             prefs.camera360DoorTrigger = it
             Camera360Link.refresh()
             invalidate()
         }
 
-        section(c, "调试（模拟输入）", 1862f)
-        group(c, 1882f, 2312f)
-        chipRow(c, 1912f, "模拟挡位", listOf("P", "R", "N", "D"), listOf("P", "R", "N", "D").indexOf(prefs.camera360SimGear)) { idx ->
-            val gear = listOf("P", "R", "N", "D")[idx]
-            prefs.camera360SimGear = gear
-            Camera360Link.simulateGear(gear)
-            invalidate()
-        }
-        line(c, 1942f)
-        chipRow(c, 1970f, "模拟转向灯", Prefs.CAMERA360_TURN_LAMP_LABELS.asList(), Prefs.CAMERA360_TURN_LAMP_VALUES.indexOf(prefs.camera360SimTurnLamp)) { idx ->
+        section(c, "调试（模拟输入）", 1518f)
+        group(c, 1538f, 1910f)
+        chipRow(c, 1568f, "模拟转向灯", Prefs.CAMERA360_TURN_LAMP_LABELS.asList(), Prefs.CAMERA360_TURN_LAMP_VALUES.indexOf(prefs.camera360SimTurnLamp)) { idx ->
             prefs.camera360SimTurnLamp = Prefs.CAMERA360_TURN_LAMP_VALUES[idx]
             Camera360Link.simulateTurnLamp(prefs.camera360SimTurnLamp)
             invalidate()
         }
-        line(c, 2000f)
-        chipRow(c, 2028f, "模拟车速", Prefs.CAMERA360_SIM_SPEED_OPTIONS.map { if (it < 0) "关" else "$it km/h" }, Prefs.CAMERA360_SIM_SPEED_OPTIONS.indexOf(prefs.camera360SimSpeedKmh)) { idx ->
+        line(c, 1598f)
+        chipRow(c, 1626f, "模拟车速", Prefs.CAMERA360_SIM_SPEED_OPTIONS.map { if (it < 0) "关" else "$it km/h" }, Prefs.CAMERA360_SIM_SPEED_OPTIONS.indexOf(prefs.camera360SimSpeedKmh)) { idx ->
             prefs.camera360SimSpeedKmh = Prefs.CAMERA360_SIM_SPEED_OPTIONS[idx]
             Camera360Link.simulateSpeed(prefs.camera360SimSpeedKmh)
             invalidate()
         }
-        line(c, 2058f)
-        switchRow(c, 2086f, "模拟雷达触发", prefs.camera360SimRadar) {
+        line(c, 1656f)
+        switchRow(c, 1684f, "模拟雷达触发", prefs.camera360SimRadar) {
             prefs.camera360SimRadar = it
             Camera360Link.simulateRadar(it)
             invalidate()
         }
-        line(c, 2116f)
-        switchRow(c, 2144f, "模拟车门打开", prefs.camera360SimDoor) {
+        line(c, 1714f)
+        switchRow(c, 1742f, "模拟车门打开", prefs.camera360SimDoor) {
             prefs.camera360SimDoor = it
             Camera360Link.simulateDoor(it)
             invalidate()
         }
-        line(c, 2174f)
-        valueRow(c, 2200f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
-        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；实车车速/转向灯/雷达/车门信号待真机验证，可用模拟输入测试。", 460f, 2266f, 18f, p.textFaint)
-        Ui.text(c, "超速提醒以 Toast 提示；重复间隔内不重复提醒，速度回落后重新计数；雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360。", 460f, 2296f, 18f, p.textFaint)
+        line(c, 1772f)
+        valueRow(c, 1798f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
+        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；实车车速/转向灯/雷达/车门信号待真机验证，可用模拟输入测试。", 460f, 1864f, 18f, p.textFaint)
+        Ui.text(c, "超速提醒以 Toast 提示；重复间隔内不重复提醒，速度回落后重新计数；雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360。", 460f, 1894f, 18f, p.textFaint)
     }
 
     private fun viewCycleRow(c: Canvas, y: Float, label: String, value: Int, onChange: (Int) -> Unit) {
@@ -1684,7 +1646,7 @@ class SettingsCenter(
             invalidate()
         }))
         Ui.text(c, "按钮 / 开关 / 选中态 / 进度条 / 高亮同步应用主题色；日/夜背景随主题模式切换。", 460f, 632f, 18f, p.textFaint)
-        Ui.text(c, "预设参考溯璃项目：溯璃紫 #7C3AED、品牌蓝 #2563EB；青碧为当前默认强调色。", 460f, 664f, 18f, p.textFaint)
+        Ui.text(c, "预设强调色：溯璃紫 #7C3AED、品牌蓝 #2563EB；青碧为当前默认强调色。", 460f, 664f, 18f, p.textFaint)
     }
 
     private fun drawAbout(c: Canvas) {
@@ -2576,7 +2538,7 @@ class SettingsCenter(
 
     private fun drawAutoHvac(c: Canvas) {
         val p = Skin.pal
-        section(c, "自动切换内外循环（参考车速事件 2.40 · 实车待验证）", 166f)
+        section(c, "自动切换内外循环（实车待验证）", 166f)
         group(c, 186f, 486f)
         switchRow(c, 220f, "空调开启时自动切换内外循环", prefs.autoRecircEnabled) {
             prefs.autoRecircEnabled = it
@@ -2595,7 +2557,7 @@ class SettingsCenter(
         line(c, 390f)
         valueRow(c, 420f, "车控状态", if (VehicleBridge.isReal) "车控已连接（实车待验证）" else "未连接车控（模拟器不写入）")
         Ui.text(c, "逻辑：空调电源为开时先内循环，达到内循环时长切外循环，达到外循环时长切回内循环；空调关闭后重置。", 460f, 534f, 18f, p.textFaint)
-        Ui.text(c, "参考车速事件 2.40 AUTO_RECIRC（内 30 分 / 外 5 分）；模拟器无车控句柄时不写入，不伪造成功。", 460f, 566f, 18f, p.textFaint)
+        Ui.text(c, "内循环达到设定时长后切换外循环，再按外循环时长切回；模拟器无车控句柄时不写入，不伪造成功。", 460f, 566f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 原厂设置

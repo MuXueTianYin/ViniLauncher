@@ -1,6 +1,8 @@
 # E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40 · 解析记录
 
 > 本地研究资料；APK 不入库。E03Tools 未加固可直接反编译；LTools 与车速事件E03 为 360 加固（静态仅得壳类），基于 Manifest、资源（`xml/*_preferences.xml`、`arrays.xml`、layout、strings）、assets 与运行观察整理。本轮落地取舍见文末与 `docs/evidence/v0.23.0/00-verify-v0230.txt`。
+>
+> 反编译产物归档：同目录 `jadx-output.zip`（12,946,506 B，2770 条目）含 `e03tools/`、`ltools/`、`speed240/` 三组 `sources/`、`resources/` 与 `manifest-tree.txt`。
 
 ## 1. E03Tools 1.5.4（`com.ecarx.e03tool`）
 
@@ -70,3 +72,9 @@
 - **采纳**：360 全套独立开关（挡位独立、雷达/碰撞预警、左/右/双闪分别触发、转向灯消失自动关闭、减速触发+自动关闭、车门联动、超速提醒、模拟输入）；自动切换内外循环；启停持续守护（禁用自动启停）；开机启动指定应用（与 E03Tools 合并为开机启动应用列表）。
 - **不采纳**：方向盘转角触发（缺实车角度信号与灵敏度标定）、多媒体键切视角、RESET 键/模式旋钮/长按兼容、车窗/天窗/座椅/后视镜/LKA/转向助力/自动亮度/主题/隐藏状态栏/解除高德限制/修复权限（与本桌面一键申请/环境优化重复）、加速计时、壁纸/开机动画、快马市场/网盘/本地安装 UI。
 - 理由：车控类功能需实车 eCarX 信号验证且涉及车窗/座椅/转向等安全面，避免引入不可控 Bug；本轮仅落地经确认的低风险 3 项并全部加独立开关与「实车待验证」标注。
+
+### 3.4 v0.23.1 反馈调整
+
+- **移除挡位联动**：倒档 / R→D / D 挡 / N·P 挡关闭及倒车视角 / R→D 视角 / 模拟挡位价值有限且可能与原车 360 冲突，改由原车自行处理（对应 `camera360_reverse_trigger / rd_trigger / d_trigger / np_close_v2 / reverse_view_v2 / rd_view_v2 / sim_gear` 已移除）。
+- **左右转向灯合并**：左/右转向灯共用一个 `camera360_turn_trigger` 开关；双闪仍独立 `camera360_hazard`。旧 `camera360_turnlamp_trigger` 与 `camera360_turn_left/right` 任一开启迁移为 `camera360_turn_trigger=true`。
+- **界面不展示参考来源**：设置页标题/说明中的 E03Tools、L工具箱、车速事件、HYWebview 等参考标注已移除，仅保留在文档与代码注释。详见 `docs/evidence/v0.23.1/00-verify-v0231.txt`。

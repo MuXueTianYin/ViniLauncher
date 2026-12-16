@@ -131,24 +131,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("session_bridge_enabled", false)
         set(value) { sp.edit().putBoolean("session_bridge_enabled", value).apply() }
 
-    /** 旧版总开关（仅用于 v0.23 迁移旧配置，不再作为运行时总闸）。 */
-    var camera360Enabled: Boolean
-        get() = sp.getBoolean("camera360_enabled_v2", false)
-        set(value) { sp.edit().putBoolean("camera360_enabled_v2", value).apply() }
-
-    /** v0.23.0：360 每个增强功能独立开关（不再由总开关一票控制）。 */
-    var camera360ReverseTrigger: Boolean
-        get() = sp.getBoolean("camera360_reverse_trigger", false)
-        set(value) { sp.edit().putBoolean("camera360_reverse_trigger", value).apply() }
-
-    var camera360RdTrigger: Boolean
-        get() = sp.getBoolean("camera360_rd_trigger", false)
-        set(value) { sp.edit().putBoolean("camera360_rd_trigger", value).apply() }
-
-    var camera360DTrigger: Boolean
-        get() = sp.getBoolean("camera360_d_trigger", false)
-        set(value) { sp.edit().putBoolean("camera360_d_trigger", value).apply() }
-
+    /** v0.23.0：360 每个增强功能独立开关（不再由总开关一票控制；挡位联动已移除，避免与原车 360 冲突）。 */
     var camera360DelayMs: Int
         get() = sp.getInt("camera360_view_delay_ms", 300).let { if (it in CAMERA360_DELAYS) it else 300 }
         set(value) { sp.edit().putInt("camera360_view_delay_ms", if (value in CAMERA360_DELAYS) value else 300).apply() }
@@ -157,29 +140,13 @@ class Prefs(context: Context) {
         get() = sp.getInt("camera360_key_view_v2", -1).coerceIn(-1, 9)
         set(value) { sp.edit().putInt("camera360_key_view_v2", value.coerceIn(-1, 9)).apply() }
 
-    var camera360ReverseView: Int
-        get() = sp.getInt("camera360_reverse_view_v2", -1).coerceIn(-1, 9)
-        set(value) { sp.edit().putInt("camera360_reverse_view_v2", value.coerceIn(-1, 9)).apply() }
-
-    var camera360RdView: Int
-        get() = sp.getInt("camera360_rd_view_v2", -1).coerceIn(-1, 9)
-        set(value) { sp.edit().putInt("camera360_rd_view_v2", value.coerceIn(-1, 9)).apply() }
-
     var camera360DView: Int
         get() = sp.getInt("camera360_d_view_v2", -1).coerceIn(-1, 9)
         set(value) { sp.edit().putInt("camera360_d_view_v2", value.coerceIn(-1, 9)).apply() }
 
-    var camera360NpClose: Boolean
-        get() = sp.getBoolean("camera360_np_close_v2", false)
-        set(value) { sp.edit().putBoolean("camera360_np_close_v2", value).apply() }
-
     var camera360RadarOpen: Boolean
         get() = sp.getBoolean("camera360_radar_open", false)
         set(value) { sp.edit().putBoolean("camera360_radar_open", value).apply() }
-
-    var camera360SimGear: String
-        get() = sp.getString("camera360_sim_gear", "P") ?: "P"
-        set(value) { sp.edit().putString("camera360_sim_gear", value).apply() }
 
     var camera360SimRadar: Boolean
         get() = sp.getBoolean("camera360_sim_radar", false)
@@ -202,14 +169,10 @@ class Prefs(context: Context) {
         get() = sp.getInt("camera360_speed_close_sec", 5).let { if (it in CAMERA360_SPEED_CLOSE_SECS) it else 5 }
         set(value) { sp.edit().putInt("camera360_speed_close_sec", value).apply() }
 
-    /** 转向灯触发：左转向灯 / 右转向灯 / 双闪各自独立开关。 */
-    var camera360TurnLeft: Boolean
-        get() = sp.getBoolean("camera360_turn_left", false)
-        set(value) { sp.edit().putBoolean("camera360_turn_left", value).apply() }
-
-    var camera360TurnRight: Boolean
-        get() = sp.getBoolean("camera360_turn_right", false)
-        set(value) { sp.edit().putBoolean("camera360_turn_right", value).apply() }
+    /** 转向灯（左/右）触发 360；双闪使用单独开关。 */
+    var camera360TurnTrigger: Boolean
+        get() = sp.getBoolean("camera360_turn_trigger", false)
+        set(value) { sp.edit().putBoolean("camera360_turn_trigger", value).apply() }
 
     var camera360Hazard: Boolean
         get() = sp.getBoolean("camera360_hazard", false)
@@ -259,21 +222,27 @@ class Prefs(context: Context) {
         get() = sp.getString("camera360_sim_turnlamp", "off")?.takeIf { it in CAMERA360_TURN_LAMP_VALUES } ?: "off"
         set(value) { sp.edit().putString("camera360_sim_turnlamp", value).apply() }
 
-    /** 旧 v0.22 单开关迁移到独立开关：首次升级时把旧总开关开启的配置映射到独立项。 */
+    /** 旧配置迁移：旧总开关 → 雷达触发；旧转向灯（单开关 / v0.23 左·右独立）→ 转向灯触发。 */
     fun migrateCamera360Legacy() {
-        if (sp.getBoolean("camera360_independent_v2", false)) return
         val edit = sp.edit()
-        if (sp.getBoolean("camera360_enabled_v2", false)) {
-            if (!sp.contains("camera360_reverse_trigger")) edit.putBoolean("camera360_reverse_trigger", true)
-            if (!sp.contains("camera360_rd_trigger")) edit.putBoolean("camera360_rd_trigger", true)
-            if (!sp.contains("camera360_d_trigger")) edit.putBoolean("camera360_d_trigger", true)
-            if (!sp.contains("camera360_radar_open")) edit.putBoolean("camera360_radar_open", true)
+        var dirty = false
+        if (!sp.getBoolean("camera360_independent_v2", false)) {
+            if (sp.getBoolean("camera360_enabled_v2", false) && !sp.contains("camera360_radar_open")) {
+                edit.putBoolean("camera360_radar_open", true)
+                dirty = true
+            }
+            edit.putBoolean("camera360_independent_v2", true)
+            dirty = true
         }
-        if (sp.getBoolean("camera360_turnlamp_trigger", false)) {
-            edit.putBoolean("camera360_turn_left", true)
-            edit.putBoolean("camera360_turn_right", true)
+        if (!sp.contains("camera360_turn_trigger") &&
+            (sp.getBoolean("camera360_turnlamp_trigger", false) ||
+                sp.getBoolean("camera360_turn_left", false) ||
+                sp.getBoolean("camera360_turn_right", false))
+        ) {
+            edit.putBoolean("camera360_turn_trigger", true)
+            dirty = true
         }
-        edit.putBoolean("camera360_independent_v2", true).apply()
+        if (dirty) edit.apply()
     }
 
     // ---------------------------------------------------------------- 按键接管 / 应用启动 / 仪表投屏 / 空调联动
