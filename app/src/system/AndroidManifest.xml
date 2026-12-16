@@ -9,9 +9,12 @@
     <uses-permission android:name="android.permission.NETWORK_SETTINGS" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REBOOT" />
-    <!-- 第二页内嵌高德（ActivityView + VirtualDisplay 触摸转发） -->
+    <!-- 第二页内嵌分屏（VirtualDisplay + 触摸转发） -->
     <uses-permission android:name="android.permission.INJECT_EVENTS" />
     <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW" />
+    <!-- 虚拟屏标记为 trusted：应用在内嵌虚拟屏内跳转自身 Activity（如 B 站启动页 → 首页）
+         不会被 ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay 拒绝 -->
+    <uses-permission android:name="android.permission.ADD_TRUSTED_DISPLAY" />
     <!-- 强制隐藏系统状态栏（StatusBarManager.disable） -->
     <uses-permission android:name="android.permission.STATUS_BAR_SERVICE" />
     <uses-permission android:name="android.permission.STATUS_BAR" />

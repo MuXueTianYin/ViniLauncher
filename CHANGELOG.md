@@ -2,6 +2,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.16.0] - 2026-12-16
+
+第二页右侧音乐卡可切换为内嵌应用（如哔哩哔哩），复用左侧高德同一套 `MapEmbed`（VirtualDisplay + TextureView + 触摸注入）技术；补齐右侧头栏/选择器/设置行交互，并修复切换回音乐卡时内嵌任务被搬回主屏、虚拟屏 trusted 后 MuMu 宿主误开标签页的问题。
+
+### 新增/变更
+
+- **右侧面板双模式（`Prefs.rightPanelPkg` / `NavPage` / `LauncherView` / `SettingsCenter`）**：
+  - `Prefs.rightPanelPkg`（key `right_panel_pkg`，空串=默认音乐卡；非空=右侧内嵌该包名）。
+  - 音乐卡右上角新增「切换应用」胶囊（图标+文字，来源行自动缩短避让）；点击复用 `DrawerPage` 打开「选择右侧应用」，清空项为「音乐卡（默认）」，列表排除本桌面与左侧分屏应用。
+  - 应用模式右侧卡顶部保留 72 设计像素头栏：应用图标+名称 +「切换」+「音乐」；内嵌区 `NavPage.mediaEmbedRect()`（内缩 20）交给 `LauncherView.rightEmbed` 第二个 `MapEmbed`；加载/失败/占用占位由 `NavPage` 绘制，失败按钮按原因切换「全屏打开 / 重启到分屏 / 重试 / 重新选择」。
+  - 左右选到同一应用时左侧优先，右侧自动恢复音乐卡并提示；右侧应用卸载后显示未安装占位，点「重新选择」回选择器。
+  - 设置中心「分屏与画中画」新增「右侧应用」行（状态+「恢复音乐卡/选择应用」），原行更名「分屏应用（左）」「左侧自动选择」；「分屏控制·重新加载」同时重载左右两侧。
+- **MapEmbed 复用与必要通用化**：
+  - `SplitLaunchPolicy.orientationReady(width,height,rotation,wantLandscape)`：左卡横屏、右侧竖卡竖屏（`371×627 rot=0`）；`landscapeReady` 保持兼容。
+  - API 31+ 虚拟屏使用 `VIRTUAL_DISPLAY_FLAG_TRUSTED`（system 清单声明并授予 `ADD_TRUSTED_DISPLAY`）：Android 12 上否则 `ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay` 会拒绝 B 站等应用在虚拟屏内启动下一个 Activity（Splash→Home 实测 Permission Denial）；低版本维持原行为。
+  - `MapEmbed` 新增 `removeTasksOnOwnDisplay()`：释放虚拟屏前先清理该虚拟屏上的任务（AMS.removeTask），修复切回音乐卡/换应用时 B 站任务被系统搬回主屏全屏盖住桌面。
+  - 焦点回收：出画面后 200/900/1800/2800ms 回收、触摸结束 180/650/1500ms 回收、分屏页体检兜底（B 站首页启动后会短暂抢焦点）；主屏焦点/输入路由保持桌面。
+  - MuMu 模拟器兼容：通过其 `nemuinit` 服务的 shell 通道关闭被虚拟屏任务误开的宿主标签页（仅内嵌任务，失败静默，真机无该服务自动跳过）。
+- 版本：`0.15.0`（15）→ `0.16.0`（16）。
+
+### 验证
+
+- 62 条 JVM 单测（10 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 全部成功；system 包 4,048,609 B、SHA-256 `857d0e28…0f5a13`，`userId=1000` / `0.16.0-system`。
+- MuMu Android 12 `emulator-5560`：左高德 + 右 B 站双内嵌出画面（258ms / 252ms），右卡点「热门」、上滑、点视频卡在右卡内打开播放页；触摸注入生效；点「音乐」清理任务并恢复音乐卡，不弹主屏；设置选择/恢复音乐卡/冲突处理/持久化/分隔条拖动 resize 通过。
+- 证据：`docs/evidence/v0.16.0/00-verify-v0160.txt` + 5 张截图。
+
 ## [0.15.0] - 2026-12-16
 
 修复两条用户反馈：应用列表"假"（新下载应用不显示、搜索不可用）；高德分屏启动 `SecurityException ... uid=10043 with launchDisplayId` 失败（确认是 debug 普通签名包缺少系统权限）。

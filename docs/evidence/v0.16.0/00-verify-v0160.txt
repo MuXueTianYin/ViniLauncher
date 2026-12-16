@@ -1,0 +1,63 @@
+e03-launcher v0.16.0 验收记录 2026-12-16
+
+== 需求 ==
+「这个分屏音乐这里也做成可以选择其他应用，比如 b 站，参考高德这样做，还有这个 ui 要设计好，请你作为一名专业的 ui 设计师设计交互逻辑」
+补充约束：第二个分屏复用高德同一套技术（MapEmbed：VirtualDisplay + TextureView + InputManager 注入/转发），不另起一套方案；修复切换回音乐卡时内嵌任务被系统搬回主屏全屏盖住桌面，以及 MuMu 宿主被虚拟屏任务误触发新标签页的问题。
+
+== 自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 62 条 / 10 个测试类，failures=0 errors=0
+（新增 splitLaunch_orientationReadySupportsPortraitRightPane：竖屏右侧容器 371×670 rot=0 判据）
+版本：versionCode=16 versionName=0.16.0（system 变体 0.16.0-system）
+产物：
+- app-debug.apk    4881596 B  sha256=c6b00d236160438b1daf0570fb20ec11b642f9c84b219eab2b868f6b7678ef49
+- app-release.apk  4048161 B  sha256=4e2217b5247eee94ba3e20d50ad8c11746551d0b29af9c3b3f2b95f9ca053579
+- app-system.apk   4048609 B  sha256=857d0e28a06cc6c2e9619be5a6f36309e13d99f5f1a7ebced5ba671e0adf5a13
+  sharedUserId=android.uid.system；合并清单含 INTERNAL_SYSTEM_WINDOW、INJECT_EVENTS、ADD_TRUSTED_DISPLAY
+
+== 实现（复用同一套 MapEmbed 技术） ==
+- 右侧面板两种模式：Prefs.rightPanelPkg 空串=默认音乐卡；非空=第二个 MapEmbed 实例 rightEmbed 内嵌该应用。
+- 左侧高德 MapEmbed 保持原 VirtualDisplay 流程；为支持右侧竖卡仅做两处必要通用化：
+  1) SplitLaunchPolicy.orientationReady(width,height,rotation,wantLandscape)：左卡横屏、右卡竖屏（371×627 rot=0）；landscapeReady 保留兼容。
+  2) API 31+ 虚拟屏带 VIRTUAL_DISPLAY_FLAG_TRUSTED（需 ADD_TRUSTED_DISPLAY，system 清单声明并授权），否则 Android 12 的
+     ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay 会拒绝 B 站等应用在虚拟屏内启动自己的下一个 Activity
+     （实测 B 站 Splash→HomeV2Activity 在非受信虚拟屏报 Permission Denial: ... with launchDisplayId=...）；低版本不加该标记。
+- 交互：音乐卡右上角「切换应用」胶囊 → 复用 DrawerPage 选择器（标题「选择右侧应用」，清空项「音乐卡（默认）」，列表排除本桌面和左侧分屏应用）；
+  应用模式右卡保留 72 设计像素头栏：应用图标+名称 +「切换」+「音乐」；内嵌区/加载失败占位在 NavPage 绘制；失败主按钮按原因显示
+  全屏打开 / 重启到分屏 / 重试 / 重新选择；左右选到同一应用时右侧自动退回音乐卡并提示。
+- 设置中心 → 布局与显示 → 分屏与画中画：新增「右侧应用」行（音乐卡（默认）/应用名 + 恢复音乐卡/选择应用），原「分屏应用」更名
+  「分屏应用（左）」，「自动选择」更名「左侧自动选择」；「分屏控制·重新加载」同时重载左右两侧。
+- 修复：
+  1) 释放虚拟屏前清理落在该虚拟屏上的任务（MapEmbed.removeTasksOnOwnDisplay → AMS.removeTask），切回音乐卡/换应用不再把 B 站
+     任务搬到主屏全屏盖住桌面（实测：释放虚拟屏前清理任务 display=26 taskId=655 removed=true；topDisplayFocusedRootTask 保持桌面）。
+  2) 内嵌应用（B 站）首帧后才启动首页并抢焦点：出画面后 200/900/1800/2800ms 多次回收焦点 + 触摸结束后 180/650/1500ms 回收 +
+     分屏页体检周期兜底；实测 topDisplayFocusedRootTask=com.e03.launcher、FocusedDisplayId=0。
+  3) MuMu 模拟器兼容：trusted 虚拟屏任务恢复焦点会让 MuMu 宿主误开顶部标签页（高德/B 站）；MapEmbed 通过 MuMu 的 nemuinit
+     服务向其 shell 通道发送 player/tab close（仅内嵌任务，失败静默，真机无该服务自动跳过），实测日志
+     「已通知 MuMu 宿主关闭内嵌标签页 taskId=657 display=27 / taskId=658 display=28」，不再残留高德/哔哩哔哩标签页。
+
+== MuMu 实测（emulator-5560，Android 12 API 32，1600×900@240dpi，system 0.16.0-system uid=1000） ==
+1) 右侧选 B 站（com.bilibili.bilithings 2.10.2）：右卡出现头栏「哔哩哔哩 [切换][音乐]」，下方内嵌 B 站首页（01 截图）；
+   左侧高德同期内嵌出画面（高德 258ms、B 站 252ms）；双虚拟屏 display=27（1123×670）/28（367×627），rot=0。
+2) 触摸：右卡内点击「热门」标签、上滑列表生效（InputManager 注入 uid 1000）；点击视频卡片在右卡内打开 VideoPlayActivity（02 截图）；
+   主屏焦点保持桌面（topDisplayFocusedRootTask=Task{... com.e03.launcher}），FocusedDisplayId=0。
+3) 点右卡头栏「音乐」：MapEmbed 释放虚拟屏前清理 B 站任务（removed=true），右侧恢复音乐卡（右上角「切换应用」胶囊），
+   不会出现 B 站整页弹到主屏；左侧高德保持显示（03 截图）。
+4) 选择器：「切换应用」/「切换」打开「选择右侧应用」，显示「音乐卡（默认）」与 15 个应用（排除本桌面与左侧高德），04 截图。
+5) 设置中心「分屏与画中画」：右侧应用显示「哔哩哔哩」并出现「恢复音乐卡」「选择应用」，原左侧行更名，两段提示与系统画中画排版正常（05 截图）。
+   从设置选择 B 站后返回设置页并 toast「右侧应用已设为：哔哩哔哩」；恢复音乐卡/左右冲突（左改选 B 站 → 右自动恢复音乐卡）日志验证通过。
+6) 持久化：重启桌面后右侧自动恢复内嵌 B 站（right_panel_pkg=com.bilibili.bilithings）；把分隔条从 0.74 拖到 0.697 再拖回 0.743，
+   左右虚拟屏同步 resize 且画面正常（日志「第二页分屏比例 ratio=0.6969476 map=1261x804 right=526x752」「ratio=0.7427516 map=1347x804 right=440x752」）。
+7) 回归：左侧高德内嵌/触摸/拖动地图与 v0.15 一致；第二页拖动地图仍正常；收起/展开、返回首页再进分屏页右卡恢复。
+
+== 证据截图 ==
+01-system-right-bili-and-left-amap.png   system 包分屏页：左高德内嵌 + 右 B 站内嵌（头栏 切换/音乐）
+02-right-bili-video-in-card.png          右卡内点开 B 站视频播放页（trusted 虚拟屏允许应用内 Activity 跳转）
+03-restore-music-card.png                 点「音乐」后恢复音乐卡（切换应用胶囊），B 站任务被清理，主屏未被覆盖
+04-right-app-picker.png                   右侧应用选择器（选择右侧应用 / 音乐卡（默认））
+05-settings-split-right-app.png           设置中心 分屏与画中画：右侧应用=哔哩哔哩，恢复音乐卡/选择应用
+
+== 备注 ==
+- 本机 5560 最终保留安装 app-system.apk（0.16.0-system，uid 1000），右侧已配置哔哩哔哩，左高德自动。
+- MuMu 标签页清理仅在其 nemuinit 服务存在时生效；真车无 MuMu 宿主，不影响功能。若后续换成不受信的虚拟屏，B 站在 Android 12 上会因
+  isCallerAllowedToLaunchOnDisplay 被拒（Splash→Home Permission Denial），因此 API 31+ 的 trusted 标记是 B 站内嵌可用的必要条件。

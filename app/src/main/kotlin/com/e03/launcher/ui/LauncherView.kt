@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.ImageDecoder
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Handler
@@ -124,6 +125,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private lateinit var scene: ScenePage
     private lateinit var nav: NavPage
     private lateinit var mapEmbed: MapEmbed
+    private lateinit var rightEmbed: MapEmbed
     private val status = ShellStatusBar(context, state)
     private val dots: PageDotsView
     private lateinit var dock: DockBarView
@@ -156,7 +158,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
             if (hostForeground) {
                 status.invalidate()
                 if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
-                if (page == PAGE_NAV && overlay == null) mapEmbed.healthTick()
+                if (page == PAGE_NAV && overlay == null) {
+                    mapEmbed.healthTick()
+                    rightEmbed.healthTick()
+                }
                 dock.invalidate()
             }
             overlayDock?.invalidate()
@@ -220,6 +225,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
             onPickSplitApp = { openSplitAppPicker(fromSettings = false) }
+            onPickRightApp = { openRightAppPicker(fromSettings = false) }
+            onExitRightApp = { clearRightPanel() }
+            onRetryRight = { retryRightPanel() }
             onRetrySplit = {
                 if (!MapEmbed.canSplit(context)) {
                     val pkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
@@ -270,7 +278,36 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 nav.invalidate()
             }
         }
+        rightEmbed = MapEmbed(context).also { embed ->
+            val r = nav.mediaEmbedRect()
+            addChild(embed, r.left.toInt(), r.top.toInt(), r.width().toInt(), r.height().toInt())
+            embed.visibility = View.GONE
+            embed.onReady = {
+                nav.rightEmbedded = true
+                nav.rightFailed = false
+                nav.rightFailReason = ""
+                nav.invalidate()
+                embed.alpha = 1f
+            }
+            embed.onLoading = {
+                nav.rightEmbedded = false
+                nav.rightFailed = false
+                nav.rightFailReason = ""
+                embed.alpha = 0f
+                nav.invalidate()
+            }
+            embed.onFailed = { reason ->
+                nav.rightEmbedded = false
+                nav.rightFailed = true
+                nav.rightOccupied = embed.occupied
+                nav.rightFailReason = reason
+                if (page == PAGE_NAV) embed.visibility = View.GONE
+                embed.alpha = 1f
+                nav.invalidate()
+            }
+        }
         refreshSplitTarget()
+        refreshRightPanelTarget()
 
         status.apply {
             onSettings = { openSettings() }
@@ -405,6 +442,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "page" to page,
             "overlay" to (overlay != null),
             "embed" to if (::mapEmbed.isInitialized) mapEmbed.diagnosticSummary() else "init",
+            "rightEmbed" to if (::rightEmbed.isInitialized) rightEmbed.diagnosticSummary() else "init",
         )
         hidePersistentDock()
         if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
@@ -451,6 +489,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         pendingAfterLauncherFront = null
         pending?.invoke()
         mapEmbed.onHostResumed()
+        rightEmbed.onHostResumed()
         schedulePrewarm()
     }
 
@@ -508,8 +547,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** Activity.onStop：离开桌面（其他应用前台）时挂出常驻 Dock 悬浮窗。 */
     fun onLauncherStopped() {
         hostForeground = false
-        Logx.i(LogTags.APP, "桌面退到后台", "page" to page, "embed" to mapEmbed.diagnosticSummary())
+        Logx.i(
+            LogTags.APP, "桌面退到后台", "page" to page,
+            "embed" to mapEmbed.diagnosticSummary(),
+            "rightEmbed" to rightEmbed.diagnosticSummary(),
+        )
         mapEmbed.onHostStopped()
+        rightEmbed.onHostStopped()
         if (prefs.persistentDock) showPersistentDock()
     }
 
@@ -865,6 +909,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "hostForeground" to hostForeground,
             "overlay" to (overlay != null),
             "embed" to mapEmbed.diagnosticSummary(),
+            "rightEmbed" to rightEmbed.diagnosticSummary(),
         )
         val outgoing = pageView(page)
         val incoming = pageView(next)
@@ -911,11 +956,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
         view.animate().cancel()
         if (immediate) {
             content.removeView(view)
-            if (page == PAGE_NAV) mapEmbed.post { mapEmbed.ensureAlive() }
+            if (page == PAGE_NAV) {
+                mapEmbed.post { mapEmbed.ensureAlive() }
+                rightEmbed.post { rightEmbed.ensureAlive() }
+            }
         } else {
             view.animate().alpha(0f).setDuration(120L).withEndAction {
                 content.removeView(view)
-                if (page == PAGE_NAV) mapEmbed.post { mapEmbed.ensureAlive() }
+                if (page == PAGE_NAV) {
+                    mapEmbed.post { mapEmbed.ensureAlive() }
+                    rightEmbed.post { rightEmbed.ensureAlive() }
+                }
             }.start()
         }
     }
@@ -947,6 +998,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun refreshSplitTarget(restart: Boolean = false, reclaim: Boolean = false) {
         val pref = prefs.splitAppPkg
         val pkg = SplitScreen.resolvePackage(context, pref)
+        // 左右不可同时内嵌同一个应用：左侧优先，右侧自动回到音乐卡
+        if (pkg != null && prefs.rightPanelPkg.trim() == pkg) {
+            prefs.rightPanelPkg = ""
+            toast("「${SplitScreen.label(context, pkg)}」已用于左侧分屏，右侧恢复音乐卡")
+            Logx.i(LogTags.NAV_UI, "左右分屏应用冲突，右侧恢复音乐卡", "pkg" to pkg)
+            refreshRightPanelTarget()
+        }
         val explicitMissing = pref.isNotBlank() && !SplitScreen.isOff(pref) && pkg == null
         val label = when {
             pkg != null -> SplitScreen.label(context, pkg)
@@ -980,6 +1038,73 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "pkg" to (pkg ?: "none"),
             "label" to label,
             "missing" to explicitMissing,
+            "rightPkg" to prefs.rightPanelPkg.ifEmpty { "none" },
+        )
+    }
+
+    /** 右侧面板：空偏好 = 默认音乐卡；非空 = 第二个内嵌应用（如哔哩哔哩），与左侧同包时自动退回音乐卡。 */
+    private fun refreshRightPanelTarget(restart: Boolean = false, reclaim: Boolean = false) {
+        var pref = prefs.rightPanelPkg.trim()
+        val leftPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
+        if (pref.isNotEmpty() && pref == leftPkg) {
+            prefs.rightPanelPkg = ""
+            pref = ""
+            toast("「${SplitScreen.label(context, leftPkg)}」已用于左侧分屏，右侧恢复音乐卡")
+            Logx.i(LogTags.NAV_UI, "右侧应用与左侧分屏冲突，恢复音乐卡", "pkg" to leftPkg)
+        }
+        if (pref.isEmpty()) {
+            nav.rightAppPkg = ""
+            nav.rightAppLabel = ""
+            nav.rightAppIcon = null
+            nav.rightEmbedded = false
+            nav.rightFailed = false
+            nav.rightOccupied = false
+            nav.rightFailReason = ""
+            nav.invalidate()
+            rightEmbed.alpha = 0f
+            rightEmbed.setTarget(null, true)
+            rightEmbed.visibility = View.GONE
+            Logx.i(LogTags.NAV_UI, "右侧面板配置", "mode" to "music", "pkg" to "none")
+            return
+        }
+        val installed = runCatching { context.packageManager.getPackageInfo(pref, 0) }.isSuccess
+        val label = SplitScreen.label(context, pref)
+        nav.rightAppPkg = pref
+        nav.rightAppLabel = label
+        nav.rightAppIcon = if (installed) runCatching { context.packageManager.getApplicationIcon(pref) }.getOrNull() else null
+        nav.rightEmbedded = false
+        nav.rightOccupied = false
+        nav.rightFailReason = ""
+        if (!installed) {
+            nav.rightFailed = true
+            rightEmbed.alpha = 0f
+            rightEmbed.setTarget(null, true)
+            rightEmbed.visibility = View.GONE
+            nav.invalidate()
+            Logx.i(LogTags.NAV_UI, "右侧面板配置", "mode" to "app", "pkg" to pref, "label" to label, "missing" to true)
+            return
+        }
+        nav.rightFailed = false
+        nav.invalidate()
+        rightEmbed.alpha = 0f
+        rightEmbed.setTarget(pref, restart, reclaim)
+        if (rightEmbed.failed) {
+            nav.rightFailed = true
+            nav.rightOccupied = rightEmbed.occupied
+            nav.rightFailReason = rightEmbed.failReason
+        }
+        val show = page == PAGE_NAV && rightEmbed.available && !rightEmbed.failed
+        rightEmbed.visibility = if (show) View.VISIBLE else View.GONE
+        rightEmbed.alpha = 0f
+        Logx.i(
+            LogTags.NAV_UI,
+            "右侧面板配置",
+            "mode" to "app",
+            "pkg" to pref,
+            "label" to label,
+            "available" to rightEmbed.available,
+            "failed" to rightEmbed.failed,
+            "embed" to rightEmbed.diagnosticSummary(),
         )
     }
 
@@ -988,10 +1113,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val show = page == PAGE_NAV && mapEmbed.available && !mapEmbed.failed
         mapEmbed.visibility = if (show) View.VISIBLE else View.GONE
         mapEmbed.alpha = if (show && nav.mapEmbedded) 1f else 0f
+        val showRight = page == PAGE_NAV && rightEmbed.available && !rightEmbed.failed
+        rightEmbed.visibility = if (showRight) View.VISIBLE else View.GONE
+        rightEmbed.alpha = if (showRight && nav.rightEmbedded) 1f else 0f
     }
 
     private fun reloadSplitApp() {
         refreshSplitTarget(restart = true)
+        refreshRightPanelTarget(restart = true)
     }
 
     /** 选择分屏应用（复用全部应用选择器）；[fromSettings] 为 true 时选完后回到设置页。 */
@@ -1018,6 +1147,72 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 },
             ),
         )
+    }
+
+    /** 选择右侧内嵌应用（排除本桌面与当前左侧分屏应用）；选「音乐卡（默认）」恢复音乐卡。 */
+    private fun openRightAppPicker(fromSettings: Boolean) {
+        val leftPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg)
+        val apps = installedApps().filter { it.pkg != context.packageName && it.pkg != leftPkg }
+        showOverlay(
+            DrawerPage(
+                context,
+                apps,
+                onOpenApp = {},
+                onClose = {
+                    closeOverlay(immediate = true)
+                    if (fromSettings) openSettings(initialKey = "dualpip")
+                },
+                pickTitle = "选择右侧应用",
+                showClear = true,
+                clearLabel = "音乐卡（默认）",
+                onPick = { app ->
+                    closeOverlay(immediate = true)
+                    if (app == null) {
+                        prefs.rightPanelPkg = ""
+                        refreshRightPanelTarget()
+                        toast("右侧已恢复音乐卡")
+                    } else {
+                        prefs.rightPanelPkg = app.pkg
+                        refreshRightPanelTarget(restart = true)
+                        toast("右侧应用已设为：${app.label}")
+                    }
+                    if (fromSettings) openSettings(initialKey = "dualpip")
+                },
+            ),
+        )
+    }
+
+    /** 右侧应用模式头栏「音乐」：关闭右侧内嵌应用，恢复默认音乐卡。 */
+    private fun clearRightPanel() {
+        if (prefs.rightPanelPkg.isBlank()) return
+        prefs.rightPanelPkg = ""
+        refreshRightPanelTarget()
+        toast("右侧已恢复音乐卡")
+    }
+
+    /** 右侧应用失败占位主按钮：未安装 → 重新选择；普通签名包 → 全屏打开；占用 → 回收重试；其它 → 重试。 */
+    private fun retryRightPanel() {
+        val pkg = prefs.rightPanelPkg.trim()
+        if (pkg.isEmpty()) return
+        val missing = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isFailure
+        if (missing) {
+            openRightAppPicker(fromSettings = false)
+            return
+        }
+        if (!MapEmbed.canSplit(context)) {
+            if (!launchFullScreen(pkg, "右侧应用")) toast("无法全屏打开「${SplitScreen.label(context, pkg)}」")
+            return
+        }
+        refreshRightPanelTarget(restart = true, reclaim = nav.rightOccupied)
+    }
+
+    /** 普通签名包无法启动虚拟屏时，把应用退回主屏全屏打开。 */
+    private fun launchFullScreen(pkg: String, source: String): Boolean {
+        val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: return false
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        val ok = runCatching { context.startActivity(launch) }.isSuccess
+        if (ok) Logx.i(LogTags.NAV_UI, "分屏不可用，改为全屏打开", "source" to source, "pkg" to pkg)
+        return ok
     }
 
     /** 首页 / 分屏页音乐卡的「来源 ⌄」：直接弹出来源/播放器选择器，选中即切换并拉起已安装播放器。 */
@@ -1069,6 +1264,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
     fun openSplit() {
         closeOverlay(immediate = true)
         if (mapEmbed.failed || !mapEmbed.available) refreshSplitTarget(restart = true)
+        if (prefs.rightPanelPkg.isNotBlank() && (rightEmbed.failed || !rightEmbed.available)) {
+            refreshRightPanelTarget(restart = true)
+        }
         showPage(PAGE_NAV)
     }
 
@@ -1117,28 +1315,41 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
-    /** 第二页拖动分隔条：实时调整地图卡与内嵌高德尺寸，松手保存比例并一次性 resize 虚拟屏。 */
+    /** 第二页拖动分隔条：实时调整左侧地图卡与右侧卡内嵌视图尺寸，松手保存比例并一次性 resize 虚拟屏。 */
     private fun onNavSplitChanged(ratio: Float, final: Boolean) {
-        val lp = mapEmbed.layoutParams as? LayoutParams
-        val inner = nav.mapInnerRect()
+        layoutEmbedTo(mapEmbed, nav.mapInnerRect())
+        layoutEmbedTo(rightEmbed, nav.mediaEmbedRect())
+        val mapRect = nav.mapInnerRect()
+        val rightRect = nav.mediaEmbedRect()
+        if (final) {
+            prefs.navSplitRatio = ratio
+            mapEmbed.endPreviewResize()
+            rightEmbed.endPreviewResize()
+            Logx.i(
+                LogTags.NAV_UI, "第二页分屏比例",
+                "ratio" to ratio,
+                "map" to "${mapRect.width().toInt()}x${mapRect.height().toInt()}",
+                "right" to "${rightRect.width().toInt()}x${rightRect.height().toInt()}",
+            )
+        } else {
+            mapEmbed.beginPreviewResize()
+            rightEmbed.beginPreviewResize()
+        }
+    }
+
+    /** 把内嵌视图贴到指定设计坐标矩形（与 [addChild] 一致：top|start + margin）。 */
+    private fun layoutEmbedTo(embed: MapEmbed, inner: RectF) {
+        val lp = embed.layoutParams as? LayoutParams ?: return
         val l = inner.left.toInt()
         val t = inner.top.toInt()
         val w = inner.width().toInt()
         val h = inner.height().toInt()
-        if (lp != null && (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h)) {
-            lp.leftMargin = l
-            lp.topMargin = t
-            lp.width = w
-            lp.height = h
-            mapEmbed.layoutParams = lp
-        }
-        if (final) {
-            prefs.navSplitRatio = ratio
-            mapEmbed.endPreviewResize()
-            Logx.i(LogTags.NAV_UI, "第二页分屏比例", "ratio" to ratio, "map" to "${w}x$h")
-        } else {
-            mapEmbed.beginPreviewResize()
-        }
+        if (lp.leftMargin == l && lp.topMargin == t && lp.width == w && lp.height == h) return
+        lp.leftMargin = l
+        lp.topMargin = t
+        lp.width = w
+        lp.height = h
+        embed.layoutParams = lp
     }
 
     private fun seekMedia(positionMs: Long) {
@@ -1237,6 +1448,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPickGif = { night -> (context as? MainActivity)?.startGifWallpaperImport(night) },
             onPickSplitApp = { openSplitAppPicker(fromSettings = true) },
             onSplitAppChanged = { refreshSplitTarget(restart = true) },
+            onPickRightApp = { openRightAppPicker(fromSettings = true) },
+            onRightAppChanged = { refreshRightPanelTarget(restart = true) },
             onReloadSplit = { reloadSplitApp() },
             onReprobe = { refreshPlatform() },
             onClose = { closeOverlay() },

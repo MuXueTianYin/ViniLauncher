@@ -94,6 +94,15 @@ class WallpaperAndSplitTest {
     }
 
     @Test
+    fun splitLaunch_orientationReadySupportsPortraitRightPane() {
+        assertTrue(SplitLaunchPolicy.orientationReady(371, 670, 0, wantLandscape = false))
+        assertFalse(SplitLaunchPolicy.orientationReady(670, 371, 0, wantLandscape = false))
+        assertTrue(SplitLaunchPolicy.orientationReady(1118, 670, 0, wantLandscape = true))
+        assertFalse(SplitLaunchPolicy.orientationReady(1118, 670, 1, wantLandscape = true))
+        assertFalse(SplitLaunchPolicy.orientationReady(0, 670, 0, wantLandscape = false))
+    }
+
+    @Test
     fun explicitRestart_requiresKnownMainDisplayTask() {
         assertTrue(SplitLaunchPolicy.canReclaim(405, 0))
         assertFalse(SplitLaunchPolicy.canReclaim(405, 7))

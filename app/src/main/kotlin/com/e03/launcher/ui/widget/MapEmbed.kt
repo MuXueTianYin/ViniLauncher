@@ -56,6 +56,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     companion object {
         private const val FLAG_PUBLIC = 1
         private const val FLAG_OWN_CONTENT_ONLY = 8
+        // DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED（API 31+ 隐藏常量 1<<10，需要 ADD_TRUSTED_DISPLAY）
+        private const val FLAG_TRUSTED = 1 shl 10
         private const val BLACK_TIMEOUT_MS = 6000L
         private const val WATCHDOG_EXTEND_MS = 5000L
         private const val WATCHDOG_MAX_EXTENDS = 3
@@ -76,11 +78,16 @@ class MapEmbed(context: Context) : FrameLayout(context) {
          * 触摸转发需要 INJECT_EVENTS（见 src/system/AndroidManifest.xml）。
          * 普通 debug/release 包没有这些权限，提前判定并把应用入口退回全屏打开，避免每次触发 SecurityException。
          */
-        fun canSplit(context: Context): Boolean =
-            context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                context.checkSelfPermission("android.permission.INJECT_EVENTS") ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
+        fun canSplit(context: Context): Boolean {
+            val granted = android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") != granted) return false
+            if (context.checkSelfPermission("android.permission.INJECT_EVENTS") != granted) return false
+            // API 31+ 虚拟屏带 trusted 标记，需要 ADD_TRUSTED_DISPLAY；低版本没有该权限与概念
+            if (Build.VERSION.SDK_INT >= 31 &&
+                context.checkSelfPermission("android.permission.ADD_TRUSTED_DISPLAY") != granted
+            ) return false
+            return true
+        }
     }
 
     var available: Boolean = false
@@ -147,6 +154,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var lockPending = false
     private var lockWaits = 0
     private var rotationRetried = false
+    private var muMuTabLogAt = 0L
 
     // 后台预热（离屏 ImageReader Surface）
     private var prewarmMode = false
@@ -159,6 +167,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private var mainDisplayListener: DisplayManager.DisplayListener? = null
     private val prewarmCheck = Runnable { checkPrewarm() }
     private val restoreFocus = Runnable { restoreLauncherFocus() }
+    private val muMuTabClean = Runnable { closeNemuTabsOnMuMu() }
 
     /** 设计坐标 → 实际屏幕像素的缩放（与 LauncherView 的 content 缩放一致）。 */
     private fun screenScale(): Float {
@@ -270,8 +279,15 @@ class MapEmbed(context: Context) : FrameLayout(context) {
                     )
                     val output = textureSurface
                     post { if (output === textureSurface && framesSeen && showingMap()) onReady?.invoke() }
-                    // 出画面后系统输入焦点可能切到虚拟屏，拉回主屏桌面
+                    // 出画面后系统输入焦点可能切到虚拟屏，拉回主屏桌面；
+                    // 部分应用（B 站）首帧后才启动首页并把焦点抢走，分多次延后回收
                     handler.postDelayed(restoreFocus, 200L)
+                    handler.postDelayed(restoreFocus, 900L)
+                    handler.postDelayed(restoreFocus, 1800L)
+                    handler.postDelayed(restoreFocus, 2800L)
+                    handler.post(muMuTabClean)
+                    handler.postDelayed(muMuTabClean, 900L)
+                    handler.postDelayed(muMuTabClean, 1900L)
                 }
             }
         }
@@ -728,10 +744,17 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             embeddedStartAt = createStart
             surfaceAttachAt = createStart
         }
+        // API 31+ 虚拟屏加 trusted 标记：内嵌应用（B 站等）在虚拟屏内启动自己的下一个 Activity 时
+        // 不再被 isCallerAllowedToLaunchOnDisplay 拦截；低版本没有该标记。
+        val displayFlags = if (Build.VERSION.SDK_INT >= 31) {
+            FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_TRUSTED
+        } else {
+            FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY
+        }
         val vd = runCatching {
             dm.createVirtualDisplay(
                 "E03 分屏", pw, ph, dpi,
-                surface, FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY,
+                surface, displayFlags,
             )
         }.onFailure {
             Logx.w(
@@ -759,13 +782,13 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         if (!offscreen) applyTextureTransform()
         Logx.i(
             LogTags.NAV_UI,
-            if (offscreen) "分屏预热虚拟屏就绪" else "高德嵌入虚拟屏就绪",
+            if (offscreen) "分屏预热虚拟屏就绪" else "分屏嵌入虚拟屏就绪",
             "pkg" to appPkg, "display" to displayId, "size" to "${pw}x$ph", "density" to dpi,
             "view" to "${viewW}x$viewH", "createMs" to createMs, "offscreen" to offscreen,
             "vd" to virtualDisplaySnapshot(), "mainDisplay" to mainDisplaySnapshot(),
         )
-        // 高德声明 screenOrientation=user，先锁定虚拟屏方向，避免启动时转为竖屏。
-        // 保留 WM 的显示信息更新，否则旋转监听仍读到建屏时的横屏尺寸。
+        // 先锁定虚拟屏方向（rotation=0，保持建屏宽高比例）：左卡横屏容器、右侧竖卡容器都适用。
+        // 保留 WM 的显示信息更新，否则旋转监听仍读到建屏时的尺寸。
         val id = displayId
         lockPending = true
         Thread({
@@ -784,9 +807,9 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }, "e03-pip-lock").apply { isDaemon = true }.start()
         createInputForwarder(displayId)
         startRotationWatcher()
-        // 虚拟屏刚创建时 WMS 会先按主屏方向给一帧竖屏配置（670x1118），异步切回横屏后再启动应用，
-        // 否则 MuMu 的标签页/任务监听会拿到竖屏配置把窗口转 90°（冷启动首次打开必现）
-        waitLandscapeThenLaunch(displayId)
+        // 虚拟屏刚创建时 WMS 会先按主屏方向给一帧默认配置，等旋转回 0° 且宽高比与容器一致后再启动应用，
+        // 否则 MuMu 的标签页/任务监听会拿到错误方向配置把窗口转 90°（冷启动首次打开必现）
+        waitOrientationThenLaunch(displayId)
         Logx.d(LogTags.NAV_UI, "分屏嵌入建屏准备完成", "setupMs" to (SystemClock.uptimeMillis() - setupStart), "offscreen" to offscreen)
     }
 
@@ -797,11 +820,11 @@ class MapEmbed(context: Context) : FrameLayout(context) {
     private val launchPoll = Runnable { pollLaunch() }
     private var rotationListener: DisplayManager.DisplayListener? = null
 
-    private fun waitLandscapeThenLaunch(id: Int) {
+    private fun waitOrientationThenLaunch(id: Int) {
         launchPendingId = id
         launchWaits = 0
         lockWaits = 0
-        // 给 WMS 约 180ms 把虚拟屏方向配置从创建初的竖屏翻转处理成横屏，再启动应用
+        // 给 WMS 约 180ms 把虚拟屏方向配置从创建初的默认方向翻转处理成容器方向，再启动应用
         handler.postDelayed(launchPoll, 180L)
     }
 
@@ -823,39 +846,42 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         }
         val dm = android.util.DisplayMetrics()
         val rotation = runCatching { virtualDisplay!!.display.rotation }.getOrDefault(-1)
-        val landscape = runCatching {
+        // 容器比高宽 → 横屏（左卡高德）；容器比宽高 → 竖屏（右侧 B 站等竖屏应用）
+        val wantLandscape = lastVW >= lastVH
+        val orientationOk = runCatching {
             val d = virtualDisplay!!.display
             @Suppress("DEPRECATION")
             d.getRealMetrics(dm)
-            d.isValid && SplitLaunchPolicy.landscapeReady(dm.widthPixels, dm.heightPixels, rotation)
+            d.isValid && SplitLaunchPolicy.orientationReady(dm.widthPixels, dm.heightPixels, rotation, wantLandscape)
         }.getOrDefault(false)
         // 方向没归零时持续补救（忽略方向请求 + 冻结虚拟屏旋转到 0°），最多多等约 1.2s
-        if (!landscape && launchWaits == 5) {
+        if (!orientationOk && launchWaits == 5) {
             lockDisplayOrientation(id)
             lockDisplayRotation(id)
         }
         val maxWaits = if (rotation == android.view.Surface.ROTATION_0) 25 else 60
-        if (landscape || launchWaits >= maxWaits) {
+        if (orientationOk || launchWaits >= maxWaits) {
             launchPendingId = -1
             Logx.i(
                 LogTags.NAV_UI,
                 "分屏嵌入启动时机",
                 "waits" to launchWaits,
-                "landscape" to landscape,
+                "orientationOk" to orientationOk,
+                "wantLandscape" to wantLandscape,
                 "rotation" to rotation,
                 "real" to "${dm.widthPixels}x${dm.heightPixels}",
                 "vd" to virtualDisplaySnapshot(),
                 "mainDisplay" to mainDisplaySnapshot(),
                 "offscreen" to prewarmMode,
             )
-            if (landscape) launch(id) else failCreate("分屏未能切换到横屏，请重试", prewarmMode)
+            if (orientationOk) launch(id) else failCreate("分屏方向未就绪，请重试", prewarmMode)
             return
         }
         launchWaits++
         handler.postDelayed(launchPoll, 20L)
     }
 
-    /** 虚拟屏忽略 Activity 方向请求：避免高德启动瞬间把虚拟屏转成竖屏/触发外层窗口旋转。 */
+    /** 虚拟屏忽略 Activity 方向请求：避免应用启动瞬间把虚拟屏转成其它方向/触发外层窗口旋转。 */
     private fun lockDisplayOrientation(id: Int) {
         for ((svc, m) in PipApi.ignoreOrientation) {
             if (m.parameterTypes.size != 2) continue
@@ -1154,7 +1180,8 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             }
             SplitLaunchPolicy.Action.START_NEW -> Unit
         }
-        val intent = buildLaunchIntent(multipleTask = !singleTask) ?: run {
+        val multipleTask = !singleTask
+        val intent = buildLaunchIntent(multipleTask = multipleTask) ?: run {
             if (prewarmMode) quietPrewarmFail("无法构建启动 Intent") else fail("无法启动「${appLabel.ifEmpty { appPkg }}」")
             return
         }
@@ -1163,7 +1190,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         if (ok) {
             Logx.i(
                 LogTags.NAV_UI, "分屏嵌入已启动",
-                "pkg" to appPkg, "display" to displayId, "multipleTask" to !singleTask,
+                "pkg" to appPkg, "display" to displayId, "multipleTask" to multipleTask,
                 "mode" to if (prewarmMode) "prewarm" else "normal",
                 "tasksBefore" to taskSnapshot(existing), "mainDisplay" to mainDisplaySnapshot(),
             )
@@ -1187,7 +1214,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         injectMethod = PipApi.injectInputEvent?.also { it.isAccessible = true }
         setDisplayIdMethod = PipApi.setDisplayId?.also { it.isAccessible = true }
         Logx.i(
-            LogTags.NAV_UI, "高德嵌入触摸通道", "display" to id,
+            LogTags.NAV_UI, "分屏嵌入触摸通道", "display" to id,
             "forwarder" to (forwardMethod != null), "inject" to (injectMethod != null && setDisplayIdMethod != null),
             "vd" to "${vdW}x$vdH",
         )
@@ -1213,7 +1240,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val ok = result.getOrDefault(false)
         if (!ok && event.actionMasked == MotionEvent.ACTION_DOWN) {
             Logx.w(
-                LogTags.NAV_UI, "高德嵌入触摸失败",
+                LogTags.NAV_UI, "分屏嵌入触摸失败",
                 "channel" to (forward?.name ?: "injectInputEvent"), "display" to displayId,
                 "x" to event.x, "y" to event.y, "scaledX" to copy.x, "scaledY" to copy.y,
                 "view" to "${texture.width}x${texture.height}", "vd" to "${vdW}x$vdH",
@@ -1225,6 +1252,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         // 手势结束前不抢焦点，避免拖动或缩放途中被切走。
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             handler.postDelayed(restoreFocus, 180L)
+            handler.postDelayed(restoreFocus, 650L)
+            handler.postDelayed(restoreFocus, 1500L)
+            handler.postDelayed(muMuTabClean, 350L)
+            handler.postDelayed(muMuTabClean, 1200L)
         }
         return true
     }
@@ -1329,11 +1360,71 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         )
     }
 
+    /**
+     * 释放虚拟屏前先把落在本虚拟屏上的任务清掉，否则系统会把它们搬回主屏（B 站切回音乐卡时
+     * 曾整页弹到主屏盖住桌面）。只清理 displayId 等于本虚拟屏的任务，不碰其它屏任务。
+     */
+    private fun removeTasksOnOwnDisplay() {
+        val id = displayId
+        if (id <= 0 || virtualDisplay == null) return
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        @Suppress("DEPRECATION")
+        val raw = runCatching { am.getRunningTasks(80) }.getOrNull() ?: return
+        for (t in raw) {
+            val taskId = PipApi.taskId?.let { runCatching { it.getInt(t) }.getOrNull() }
+                ?: PipApi.taskPublicId?.let { runCatching { it.getInt(t) }.getOrNull() } ?: continue
+            val disp = PipApi.taskDisplay?.let { runCatching { it.getInt(t) }.getOrNull() }?.takeIf { it >= 0 }
+                ?: stackDisplayFor(taskId)
+            if (disp != id) continue
+            val removed = removeTaskById(taskId, "释放虚拟屏清理任务")
+            Logx.i(LogTags.NAV_UI, "释放虚拟屏前清理任务", "display" to id, "taskId" to taskId, "removed" to removed)
+        }
+    }
+
+    /**
+     * 仅 MuMu 模拟器兼容：虚拟屏为 trusted 后，内嵌应用恢复焦点会触发 MuMu 宿主把虚拟屏任务当成
+     * 浏览器标签页打开（E03/NavUI 日志外可见顶部标签）；这里通过 MuMu 的 nemuinit 服务通知宿主
+     * 关闭对应标签页，任务本身不受影响。真机/车机没有 nemuinit 服务时自动跳过。
+     */
+    private fun closeNemuTabsOnMuMu() {
+        val id = displayId
+        if (id <= 0) return
+        val tasks = runningAppTasks().filter { isOnOurDisplay(it) == true }
+        if (tasks.isEmpty()) return
+        val binder = runCatching {
+            val sm = Class.forName("android.os.ServiceManager")
+            sm.getMethod("getService", String::class.java).invoke(null, "nemuinit") as? android.os.IBinder
+        }.getOrNull() ?: return
+        for (t in tasks) {
+            val json = "{\"uri\":\"player/tab\",\"need_response\":false,\"params\":{\"id\":\"task:${t.taskId}\",\"action\":\"close\"}}"
+            val data = android.os.Parcel.obtain()
+            val reply = android.os.Parcel.obtain()
+            try {
+                data.writeInterfaceToken("android.INemuInit")
+                data.writeString("shell")
+                data.writeString(json)
+                val ok = binder.transact(1, data, reply, 0)
+                val now = SystemClock.uptimeMillis()
+                if (ok && now - muMuTabLogAt > 10000L) {
+                    muMuTabLogAt = now
+                    Logx.i(LogTags.NAV_UI, "已通知 MuMu 宿主关闭内嵌标签页", "taskId" to t.taskId, "display" to id)
+                }
+            } catch (_: Throwable) {
+                // 模拟器版本差异：失败不影响内嵌功能
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+    }
+
     private fun releaseDisplay() {
         if (displayId > 0 || prewarmMode) {
             Logx.d(LogTags.NAV_UI, "分屏嵌入释放虚拟屏", "pkg" to appPkg, "display" to displayId, "prewarm" to prewarmMode)
         }
+        removeTasksOnOwnDisplay()
         handler.removeCallbacks(restoreFocus)
+        handler.removeCallbacks(muMuTabClean)
         stopRotationWatcher()
         if (displayId > 0) unfreezeDisplayRotation(displayId)
         handler.removeCallbacks(launchPoll)
@@ -1456,6 +1547,10 @@ class MapEmbed(context: Context) : FrameLayout(context) {
         val now = SystemClock.uptimeMillis()
         if (now - lastHealthTickAt < HEALTH_INTERVAL_MS) return
         lastHealthTickAt = now
+        // 内嵌应用启动自己的首页/详情页时可能把系统输入焦点拉回虚拟屏，周期兜底拉回主屏桌面
+        restoreLauncherFocus()
+        // MuMu 模拟器会把虚拟屏上应用获得焦点误当作新标签页通知宿主；保持关闭宿主标签页
+        closeNemuTabsOnMuMu()
         if (displayId <= 0 || prewarmMode || textureSurface?.isValid != true) {
             ensureAlive()
             return
@@ -1513,7 +1608,7 @@ class MapEmbed(context: Context) : FrameLayout(context) {
             "tasks" to taskSnapshot(runningAppTasks()), "mainDisplay" to mainDisplaySnapshot(),
         )
         onLoading?.invoke()
-        waitLandscapeThenLaunch(displayId)
+        waitOrientationThenLaunch(displayId)
     }
 
     /** VirtualDisplay 输出面丢失/绑的是旧 Surface → 重新绑定（不重启应用）。 */

@@ -85,6 +85,8 @@ class SettingsCenter(
     private val onPickGif: (Boolean) -> Unit = {},
     private val onPickSplitApp: () -> Unit = {},
     private val onSplitAppChanged: () -> Unit = {},
+    private val onPickRightApp: () -> Unit = {},
+    private val onRightAppChanged: () -> Unit = {},
     private val onReloadSplit: () -> Unit = {},
     private val onReprobe: () -> Unit,
     private val onClose: () -> Unit,
@@ -997,20 +999,38 @@ class SettingsCenter(
             missing -> "未安装：${SplitScreen.label(context, pref).ifEmpty { pref }}"
             else -> "未检测到可用应用（自动）"
         }
+        val rightPref = prefs.rightPanelPkg.trim()
+        val rightInstalled = rightPref.isNotEmpty() &&
+            runCatching { context.packageManager.getPackageInfo(rightPref, 0) }.isSuccess
+        val rightStatus = when {
+            rightPref.isEmpty() -> "音乐卡（默认）"
+            rightInstalled -> SplitScreen.label(context, rightPref)
+            else -> "未安装：${SplitScreen.label(context, rightPref).ifEmpty { rightPref }}"
+        }
         section(c, "桌面分屏", 166f)
-        group(c, 186f, 402f)
-        actionRow(c, 222f, "分屏应用", current, listOf("选择应用" to onPickSplitApp))
+        group(c, 186f, 474f)
+        actionRow(c, 222f, "分屏应用（左）", current, listOf("选择应用" to onPickSplitApp))
         line(c, 258f)
-        actionRow(c, 294f, "自动选择", "优先使用高德地图", listOf("恢复自动" to {
+        actionRow(c, 294f, "右侧应用", rightStatus, buildList {
+            if (rightPref.isNotEmpty()) add("恢复音乐卡" to {
+                prefs.rightPanelPkg = ""
+                onRightAppChanged()
+                toast("右侧已恢复音乐卡")
+                invalidate()
+            })
+            add("选择应用" to onPickRightApp)
+        })
+        line(c, 330f)
+        actionRow(c, 366f, "左侧自动选择", "优先使用高德地图", listOf("恢复自动" to {
             prefs.splitAppPkg = SplitScreen.AUTO
             onSplitAppChanged()
             toast("分屏应用：自动（优先高德）")
             invalidate()
         }))
-        line(c, 330f)
+        line(c, 402f)
         actionRow(
             c,
-            366f,
+            438f,
             "分屏控制",
             if (off) "已关闭，选择应用或恢复自动即可开启" else "",
             buildList {
@@ -1026,12 +1046,13 @@ class SettingsCenter(
                 })
             },
         )
-        Ui.text(c, "在桌面第二页使用分屏，需安装 system 版。部分应用仅支持主屏，可在分屏页重试或更换应用。", 460f, 436f, 18f, p.textDim)
+        Ui.text(c, "在桌面第二页使用分屏，需安装 system 版。部分应用仅支持主屏，可在分屏页重试或更换应用。", 460f, 512f, 18f, p.textDim)
+        Ui.text(c, "右侧默认显示音乐卡，可为 B 站等应用开启内嵌分屏；左右不可选择同一个应用。", 460f, 542f, 18f, p.textDim)
 
-        section(c, "系统画中画", 494f)
-        group(c, 514f, 586f)
-        actionRow(c, 550f, "画中画权限", "由 Android 管理，与桌面分屏相互独立", listOf("打开设置" to { openPiPSettings() }))
-        Ui.text(c, "若车机没有画中画设置页，将尝试打开应用详情或系统设置。", 460f, 620f, 18f, p.textDim)
+        section(c, "系统画中画", 586f)
+        group(c, 606f, 678f)
+        actionRow(c, 642f, "画中画权限", "由 Android 管理，与桌面分屏相互独立", listOf("打开设置" to { openPiPSettings() }))
+        Ui.text(c, "若车机没有画中画设置页，将尝试打开应用详情或系统设置。", 460f, 710f, 18f, p.textDim)
     }
 
     private fun openPiPSettings() {
