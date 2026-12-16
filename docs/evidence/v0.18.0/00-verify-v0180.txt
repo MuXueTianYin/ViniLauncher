@@ -1,0 +1,47 @@
+e03-launcher v0.18.0 验收记录 2026-12-16
+
+== 问题与决定（人工确认） ==
+反馈：加入「右侧可切换第二个分屏（B 站等）」后出现：
+1) 高德启动会横屏（虚拟屏 trusted / 多次焦点回收 / 任务清理 / 第二 MapEmbed 等 v0.16.0 逻辑引入）；
+2) 网易云音乐车机版不会开机启动播放音乐（v0.16.0 在启动即初始化 rightEmbed、周期 closeNemuTabsOnMuMu 等副作用）。
+人工确认结论：只回退 v0.16.0 右侧分屏功能，保留 v0.15.0 应用列表实时刷新/搜索修复与 v0.17.0 卡片加长 + 高德 6px 细边框；
+「添加的系统权限」只保留清单权限声明（app/src/system/AndroidManifest.xml 的 ADD_TRUSTED_DISPLAY），MapEmbed 虚拟屏恢复 v0.14/v0.15 原样（不加 FLAG_TRUSTED）。
+
+== 代码回退（git revert --no-commit aafa045 + 人工解决冲突） ==
+- core/Prefs.kt：移除 rightPanelPkg / right_panel_pkg。
+- core/SplitScreen.kt：移除 orientationReady，landscapeReady 恢复原实现。
+- ui/widget/MapEmbed.kt：恢复 landscapeReady 判定与 waitLandscapeThenLaunch；移除 FLAG_TRUSTED；移除 removeTasksOnOwnDisplay、MuMu nemuinit 标签页关闭、多次延后焦点回收、healthTick 焦点/标签页清理；保留 v0.15 的 canSplit / launchFailureDetail / system 提示。
+- ui/LauncherView.kt：移除 rightEmbed 全部初始化/生命周期/布局/选择器/冲突回调/设置回调；恢复 onNavSplitChanged 原逻辑；保留 v0.15 动态应用列表、包变化广播、分屏权限预检与全屏降级。
+- ui/pages/NavPage.kt：移除 rightApp* 字段/头栏/占用占位/切换胶囊/触摸分支；保留 v0.15 失败提示与 v0.17 卡片几何（CARD_TOP=84、CARD_BOTTOM=976、MAP_INNER_PAD=6、音乐卡新纵向排版）。
+- ui/pages/SettingsCenter.kt：移除 onPickRightApp/onRightAppChanged 与「右侧应用」行，恢复三行「分屏应用 / 自动选择 / 分屏控制」。
+- src/system/AndroidManifest.xml：仅保留 ADD_TRUSTED_DISPLAY 权限声明（注释标明当前未使用 trusted 虚拟屏），其余恢复原样。
+- test/WallpaperAndSplitTest.kt：移除 orientationReady 竖屏用例，保留 landscapeReady 原用例。
+- 版本：0.17.0(17) → 0.18.0(18)。
+
+== 自动化 ==
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem -q
+exit=0；JVM 单测 61 条 / 10 个测试类，failures=0 errors=0
+产物：
+- app-debug.apk    4682516 B  sha256=ac362e6104c060387da2c75c1d48f5ff7434193ad567a86d20c15ed1bc33852d
+- app-release.apk  4024789 B  sha256=3bcf1b96929ea6441ae40d67b473b4fcc351248d7237514a7e60581506eefc68
+- app-system.apk   4025241 B  sha256=e7c3cab66e3c6b3826237f8fa7a3732ab56bc76947b461caf94864cd382ac75e
+  dumpsys package: versionName=0.18.0-system、userId=1000
+
+== MuMu 实测（emulator-5560，Android 12 API 32，1600×900@240dpi，system 0.18.0-system uid=1000） ==
+1) 开机自动播放回归：force-stop 桌面与 com.netease.cloudmusic.iot 后启动桌面（onResume 首次），日志
+   「E03/App 桌面回到前台 page=0 ... embed=... display=-1 ...」
+   「E03/Media 启动默认播放器 from=netease ok=true」
+   topResumedActivity = com.netease.cloudmusic.iot/com.netease.cloudmusic.activity.CloudMusicRNActivity，确认默认音乐播放器（网易云车机版）随桌面启动被拉起并收到播放指令。
+2) 高德分屏方向/画面回归：进入第二页，日志
+   「高德嵌入虚拟屏就绪 pkg=com.autonavi.amapauto display=3 size=1146x733 density=200 view=1375x880 ... vd=id=3,rot=0,real=1146x733 ... mainDisplay=rot=1,real=1600x900」
+   「分屏嵌入启动时机 waits=0 landscape=true rotation=0 real=1146x733 ...」
+   「分屏嵌入已出画面 pkg=com.autonavi.amapauto display=3 elapsedMs=247 attachMs=247 view=1375x880 ...」
+   topDisplayFocusedRootTask 保持桌面（com.e03.launcher）；虚拟屏 rot=0 横屏布局正常，无横屏/旋转异常；左高德画面充满卡片（仅 6px 细边框）。
+3) 第二页 UI：右侧恢复为音乐卡（来源行/封面/歌词/进度条/控制键/底部提示，v0.17 新高度排版，无「切换应用」胶囊、无应用头栏）；左侧高德正常内嵌（01 截图）。
+4) 设置中心「分屏与画中画」：恢复三行「分屏应用 / 自动选择 / 分屏控制」与系统画中画，无「右侧应用」行（02 截图）。
+5) 触摸：左卡高德内滑动后主屏焦点保持桌面任务。
+6) 注：模拟器 prefs 中遗留的 right_panel_pkg 键旧代码不再读取，无影响；真车覆盖安装 0.18.0-system 后同样忽略。
+
+== 证据截图 ==
+01-nav-amap-music-restored.png   第二页：左高德内嵌（6px 细边框）+ 右音乐卡（无右侧应用切换入口）
+02-settings-split-restored.png   设置·分屏与画中画：恢复原三行布局

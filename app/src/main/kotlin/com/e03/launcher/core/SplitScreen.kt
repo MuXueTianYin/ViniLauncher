@@ -67,14 +67,8 @@ object SplitScreen {
 object SplitLaunchPolicy {
     enum class Action { REUSE_OWN, START_NEW, OCCUPIED, RECLAIM_AND_START, ABORT_PREWARM }
 
-    /** 按容器方向判断虚拟屏方向是否就绪（rotation 必须为 0）；左卡横屏、右侧竖卡均适用。 */
-    fun orientationReady(width: Int, height: Int, rotation: Int, wantLandscape: Boolean): Boolean {
-        if (width <= 0 || height <= 0 || rotation != 0) return false
-        return if (wantLandscape) width > height else height > width
-    }
-
     fun landscapeReady(width: Int, height: Int, rotation: Int) =
-        orientationReady(width, height, rotation, wantLandscape = true)
+        height > 0 && width > height && rotation == 0
 
     fun canReclaim(taskId: Int, displayId: Int) = taskId > 0 && displayId == 0
 

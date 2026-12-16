@@ -5,12 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import com.e03.launcher.core.DeskState
-import com.e03.launcher.core.Palette
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
@@ -22,8 +20,6 @@ import kotlin.math.min
  * 第二页：导航 + 媒体（对照 cardesk s02 设计：左大地图卡内嵌指令浮层与车道提示，右音乐播放器大卡）。
  * v0.8.0：外边距收窄到 20、卡间 12；左右卡宽度由可拖动分隔条决定（[splitRatio] 持久化），
  * 音乐卡按实际宽度响应式排版，进度条支持点按/拖动 seek。
- * v0.16.0：右侧卡可从「音乐卡」切换为「内嵌应用」（如哔哩哔哩），顶栏保留应用图标/名称与
- * 「切换」「音乐」胶囊，内嵌区由宿主 second [MapEmbed] 覆盖渲染，加载/失败占位由本视图绘制。
  */
 class NavPage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
@@ -37,51 +33,6 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
     /** 分屏占位：点击选择分屏应用 / 重试。 */
     var onPickSplitApp: (() -> Unit)? = null
     var onRetrySplit: (() -> Unit)? = null
-    /** 右侧面板：音乐卡「切换应用」/ 应用模式头栏「切换」。 */
-    var onPickRightApp: (() -> Unit)? = null
-    /** 应用模式头栏「音乐」：恢复默认音乐卡。 */
-    var onExitRightApp: (() -> Unit)? = null
-    /** 右侧应用加载失败占位主按钮（重试 / 全屏打开 / 重启到分屏 / 重新选择）。 */
-    var onRetryRight: (() -> Unit)? = null
-
-    /** 右侧内嵌应用模式（非空包名即应用模式；空串 = 默认音乐卡）。 */
-    var rightAppPkg: String = ""
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-    var rightAppLabel: String = ""
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-    var rightAppIcon: Drawable? = null
-        set(value) {
-            if (field === value) return
-            field = value
-            invalidate()
-        }
-    var rightEmbedded: Boolean = false
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-    var rightFailed: Boolean = false
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-    var rightOccupied: Boolean = false
-    var rightFailReason: String = ""
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
 
     /** 内嵌分屏应用已真正出画面后不再画占位。 */
     var mapEmbedded: Boolean = false
@@ -159,12 +110,6 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
     fun mediaCardRect(): RectF {
         val m = mapCardRect()
         return Ui.rect(m.right + GAP, CARD_TOP, WIDTH - MARGIN, CARD_BOTTOM)
-    }
-
-    /** 右侧内嵌应用区域：顶栏（72）保留给图标/名称/切换按钮，其余内缩 20 与左侧地图卡对齐。 */
-    fun mediaEmbedRect(): RectF {
-        val card = mediaCardRect()
-        return Ui.rect(card.left + INNER_PAD, card.top + MEDIA_HEADER_H, card.right - INNER_PAD, card.bottom - INNER_PAD)
     }
 
     fun dividerCenterX(): Float = mapCardRect().right + GAP / 2f
@@ -299,210 +244,32 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         }
     }
 
-    // ---------------------------------------------------------------- 右侧面板：音乐卡 / 内嵌应用
-
-    /** 音乐卡右上角「切换应用」胶囊（图标 + 文字），右侧与来源行对齐。 */
-    private fun musicSwitchRect(card: RectF): RectF {
-        val compact = card.width() < COMPACT_WIDTH
-        val pad = if (compact) 22f else 24f
-        val size = if (compact) 17f else 18f
-        val w = 34f + Ui.textWidth("切换应用", size, bold = true) + 12f
-        val cy = card.top + 52f
-        return Ui.rect(card.right - pad - w, cy - 19f, card.right - pad, cy + 19f)
-    }
-
-    /** 来源文字最大宽度：给右侧「切换应用」胶囊留位，避免两者重叠。 */
-    private fun sourceTextMaxW(card: RectF, compact: Boolean): Float {
-        val pad = if (compact) 22f else 24f
-        val textStart = card.left + pad + 26f
-        return (musicSwitchRect(card).left - 12f - textStart - 26f).coerceAtLeast(60f)
-    }
-
-    /** 应用模式头栏右侧「音乐」胶囊：一键恢复音乐卡。 */
-    private fun headerMusicRect(card: RectF): RectF {
-        val cy = card.top + MEDIA_HEADER_H / 2f
-        val right = card.right - INNER_PAD
-        return Ui.rect(right - 66f, cy - 20f, right, cy + 20f)
-    }
-
-    /** 应用模式头栏「切换」胶囊：重新选择右侧应用。 */
-    private fun headerSwitchRect(card: RectF): RectF {
-        val cy = card.top + MEDIA_HEADER_H / 2f
-        val right = headerMusicRect(card).left - 8f
-        return Ui.rect(right - 66f, cy - 20f, right, cy + 20f)
-    }
-
-    /** 右侧应用失败占位的主按钮（重试 / 全屏打开 / 重启到分屏 / 重新选择）。 */
-    private fun rightActionRect(card: RectF): RectF {
-        val inner = mediaEmbedRect()
-        val cy = inner.top + 566f
-        return Ui.rect(inner.centerX() - 104f, cy - 28f, inner.centerX() + 104f, cy + 28f)
-    }
-
-    private fun rightActionLabel(): String = when {
-        rightFailReason.contains("system") -> "全屏打开"
-        rightFailReason.startsWith("未找到所选") -> "重新选择"
-        rightOccupied -> "重启到分屏"
-        else -> "重试"
-    }
-
-    private fun drawAppIcon(c: Canvas, box: RectF, radius: Float) {
-        val d = rightAppIcon
-        if (d != null) {
-            c.save()
-            val clip = Path().apply { addRoundRect(box, radius, radius, Path.Direction.CW) }
-            c.clipPath(clip)
-            d.setBounds(box.left.toInt(), box.top.toInt(), box.right.toInt(), box.bottom.toInt())
-            d.draw(c)
-            c.restore()
-        } else {
-            Ui.fillRound(c, box, radius, Skin.pal.accentSoft)
-            Icons.draw(c, Icons.Kind.SPLIT, box.centerX(), box.centerY(), box.width() * 0.55f, Skin.pal.accentLight)
-        }
-    }
-
-    private fun drawRightAppHeader(c: Canvas, card: RectF, p: Palette) {
-        val cy = card.top + MEDIA_HEADER_H / 2f
-        val icon = Ui.rect(card.left + INNER_PAD, cy - 17f, card.left + INNER_PAD + 34f, cy + 17f)
-        drawAppIcon(c, icon, 10f)
-        val music = headerMusicRect(card)
-        val switch = headerSwitchRect(card)
-        val labelX = icon.right + 10f
-        val maxW = (switch.left - 10f - labelX).coerceAtLeast(48f)
-        Ui.text(c, Ui.fitText(rightAppLabel.ifEmpty { "右侧应用" }, 22f, maxW, bold = true), labelX, cy, 22f, p.text, bold = true)
-        Ui.pill(c, switch, Ui.withAlpha(p.text, if (p.dark) 0x22 else 0x14), null)
-        Ui.text(c, "切换", switch.centerX(), switch.centerY(), 18f, p.text, bold = true, align = Ui.Align.CENTER)
-        Ui.pill(c, music, p.accentSoft, null)
-        Ui.text(c, "音乐", music.centerX(), music.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-        Ui.line(
-            c,
-            card.left + INNER_PAD,
-            card.top + MEDIA_HEADER_H - 0.5f,
-            card.right - INNER_PAD,
-            card.top + MEDIA_HEADER_H - 0.5f,
-            Ui.withAlpha(p.text, if (p.dark) 0x1A else 0x12),
-            1f,
-        )
-    }
-
-    private fun drawRightAppPlaceholder(c: Canvas, card: RectF, p: Palette) {
-        val inner = mediaEmbedRect()
-        c.save()
-        val clip = Path().apply { addRoundRect(inner, 22f, 22f, Path.Direction.CW) }
-        c.clipPath(clip)
-        Ui.fillGradientRound(
-            c, inner, 0f,
-            if (p.dark) 0xFF121A24.toInt() else 0xFFF4F8FB.toInt(),
-            if (p.dark) 0xFF0C1219.toInt() else 0xFFE4EEF5.toInt(),
-        )
-        c.restore()
-        Ui.strokeRound(c, inner, 22f, p.stroke, 1.2f)
-
-        val cx = inner.centerX()
-        val label = rightAppLabel.ifEmpty { "右侧应用" }
-        val maxTextW = (inner.width() - 56f).coerceAtLeast(120f)
-        val iconCy = inner.top + 204f
-        val tile = Ui.rect(cx - 46f, iconCy - 46f, cx + 46f, iconCy + 46f)
-        Ui.fillRound(c, tile, 24f, p.accentSoft)
-        Ui.strokeRound(c, tile, 24f, Ui.withAlpha(p.accent, 0x55), 1.4f)
-        drawAppIcon(c, Ui.rect(tile.left + 16f, tile.top + 16f, tile.right - 16f, tile.bottom - 16f), 14f)
-
-        val titleY = inner.top + 338f
-        if (rightFailed) {
-            Ui.text(c, Ui.fitText("「$label」未能显示", 28f, maxTextW, bold = true), cx, titleY, 28f, p.text, bold = true, align = Ui.Align.CENTER)
-            val reason = rightFailReason.ifEmpty { "该应用可能不支持多屏显示" }
-            val reasonLines = wrapLines(reason, 20f, maxTextW, 2)
-            reasonLines.forEachIndexed { i, line ->
-                Ui.text(c, line, cx, titleY + 44f + i * 28f, 20f, p.warn, align = Ui.Align.CENTER)
-            }
-            val hint = when {
-                rightOccupied -> "重启到分屏会结束主屏任务，可能中断播放浏览"
-                rightFailReason.contains("system") -> "可在应用列表全屏打开，或安装 system 签名版"
-                rightFailReason.startsWith("未找到所选") -> "应用可能已被卸载，请重新选择"
-                else -> "可以重试或切换其他应用"
-            }
-            val hintStart = titleY + 44f + reasonLines.size * 28f + 18f
-            wrapLines(hint, 18f, maxTextW, 2).forEachIndexed { i, line ->
-                Ui.text(c, line, cx, hintStart + i * 26f, 18f, p.textDim, align = Ui.Align.CENTER)
-            }
-            val btn = rightActionRect(card)
-            Ui.pill(c, btn, p.accent, null)
-            Ui.text(c, rightActionLabel(), btn.centerX(), btn.centerY(), 21f, p.accentInk, bold = true, align = Ui.Align.CENTER)
-        } else {
-            Ui.text(c, Ui.fitText("正在加载「$label」…", 28f, maxTextW, bold = true), cx, titleY, 28f, p.text, bold = true, align = Ui.Align.CENTER)
-            Ui.text(c, Ui.fitText("首次启动需要几秒，请稍候", 20f, maxTextW), cx, titleY + 46f, 20f, p.textDim, align = Ui.Align.CENTER)
-            Ui.text(c, Ui.fitText("失败后可点右上角「切换」更换应用", 18f, maxTextW), cx, titleY + 78f, 18f, p.textFaint, align = Ui.Align.CENTER)
-        }
-    }
-
-    /** 按宽度逐字折行（中文无空格），最多 [maxLines] 行，末行超长自动省略。 */
-    private fun wrapLines(text: String, size: Float, maxWidth: Float, maxLines: Int): List<String> {
-        if (text.isEmpty()) return emptyList()
-        val out = ArrayList<String>()
-        var start = 0
-        while (start < text.length && out.size < maxLines) {
-            var end = start + 1
-            while (end <= text.length && Ui.textWidth(text.substring(start, end), size) <= maxWidth) end++
-            val fitEnd = (end - 1).coerceAtLeast(start + 1).coerceAtMost(text.length)
-            if (out.size == maxLines - 1 && fitEnd < text.length) {
-                out.add(Ui.fitText(text.substring(start), size, maxWidth))
-                break
-            }
-            out.add(text.substring(start, fitEnd))
-            start = fitEnd
-        }
-        return out
-    }
-
     private fun drawMediaCard(c: Canvas) {
         val p = Skin.pal
-        val card = mediaCardRect()
-        Ui.card(c, card, strong = true)
-        if (rightAppPkg.isNotEmpty()) {
-            drawRightAppHeader(c, card, p)
-            if (!rightEmbedded) drawRightAppPlaceholder(c, card, p)
-            return
-        }
         val m = state.media
         val t = m.track
+        val card = mediaCardRect()
+        Ui.card(c, card, strong = true)
         val compact = card.width() < COMPACT_WIDTH
         val pad = if (compact) 22f else 24f
 
         // 来源行
         val srcX = card.left + pad
         val srcY = card.top + 52f
-        val srcSize = if (compact) 19f else 22f
         Ui.fillRound(c, Ui.rect(srcX, srcY - 9f, srcX + 18f, srcY + 9f), 4f, 0xFFE5352B.toInt())
         Ui.circle(c, srcX + 6f, srcY + 6.5f, 2.4f, 0xFFFFFFFF.toInt())
         Ui.line(c, srcX + 8f, srcY + 6f, srcX + 8f, srcY - 5f, 0xFFFFFFFF.toInt(), 1.8f)
         Ui.line(c, srcX + 8f, srcY - 5f, srcX + 13f, srcY - 3.5f, 0xFFFFFFFF.toInt(), 1.8f)
-        val switch = musicSwitchRect(card)
-        val shownSource = Ui.fitText(m.source, srcSize, sourceTextMaxW(card, compact))
-        Ui.text(c, shownSource, srcX + 26f, srcY, srcSize, p.text)
-        val srcW = Ui.textWidth(shownSource, srcSize)
+        val sourceMaxW = card.width() - pad * 2f - 52f
+        val shownSource = Ui.fitText(m.source, if (compact) 19f else 22f, sourceMaxW)
+        Ui.text(c, shownSource, srcX + 26f, srcY, if (compact) 19f else 22f, p.text)
+        val srcW = Ui.textWidth(shownSource, if (compact) 19f else 22f)
         Ui.strokePath(c, p.textDim, 2.4f) { path ->
-            val cx = (srcX + 26f + srcW + 14f).coerceAtMost(switch.left - 24f)
+            val cx = (srcX + 26f + srcW + 14f).coerceAtMost(card.right - pad - 6f)
             path.moveTo(cx - 5f, srcY - 3.5f)
             path.lineTo(cx, srcY + 3f)
             path.lineTo(cx + 5f, srcY - 3.5f)
         }
-
-        // 右上角「切换应用」：把右侧卡从音乐卡换成内嵌应用（B 站等）
-        Ui.pill(c, switch, p.accentSoft, null)
-        val swapCx = switch.left + 20f
-        Ui.strokePath(c, p.accentLight, 2.2f) { path ->
-            path.moveTo(swapCx - 7f, srcY - 4f)
-            path.lineTo(swapCx + 7f, srcY - 4f)
-            path.moveTo(swapCx + 3f, srcY - 7.5f)
-            path.lineTo(swapCx + 7f, srcY - 4f)
-            path.lineTo(swapCx + 3f, srcY - 0.5f)
-            path.moveTo(swapCx + 7f, srcY + 4f)
-            path.lineTo(swapCx - 7f, srcY + 4f)
-            path.moveTo(swapCx - 3f, srcY + 0.5f)
-            path.lineTo(swapCx - 7f, srcY + 4f)
-            path.lineTo(swapCx - 3f, srcY + 7.5f)
-        }
-        Ui.text(c, "切换应用", switch.left + 34f, switch.centerY(), if (compact) 17f else 18f, p.accentLight, bold = true)
 
         // 封面 + 标题
         val coverSize = if (compact) 132f else 150f
@@ -644,7 +411,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                 scrubbing = false
                 dividerDragging = false
                 val duration = state.media.track.durationMs
-                if (rightAppPkg.isEmpty() && barHit.contains(event.x, event.y) && state.media.hasTrack && duration > 0L) {
+                if (barHit.contains(event.x, event.y) && state.media.hasTrack && duration > 0L) {
                     scrubbing = true
                     scrubFraction = ((event.x - bar.left) / bar.width()).coerceIn(0f, 1f)
                     (parent as? ViewGroup)?.requestDisallowInterceptTouchEvent(true)
@@ -691,38 +458,24 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                 if (abs(event.x - downX) < 24f && abs(event.y - downY) < 24f) {
                     val x = event.x
                     val y = event.y
-                    if (rightAppPkg.isNotEmpty()) {
-                        when {
-                            headerMusicRect(card).contains(x, y) -> onExitRightApp?.invoke()
-                            headerSwitchRect(card).contains(x, y) -> onPickRightApp?.invoke()
-                            rightFailed && rightActionRect(card).contains(x, y) -> onRetryRight?.invoke()
-                        }
-                    } else {
-                        val midX = card.centerX()
-                        val off = controlOffset(card)
-                        val cy = card.top + CONTROL_Y_OFFSET
-                        val compact = card.width() < COMPACT_WIDTH
-                        val pad = if (compact) 22f else 24f
-                        val srcX = card.left + pad
-                        val srcY = card.top + 52f
-                        val srcTextSize = if (compact) 19f else 22f
-                        val shownSource = Ui.fitText(state.media.source, srcTextSize, sourceTextMaxW(card, compact))
-                        val sourceRect = Ui.rect(
-                            srcX - 10f,
-                            srcY - 24f,
-                            (srcX + 26f + Ui.textWidth(shownSource, srcTextSize) + 34f).coerceAtMost(musicSwitchRect(card).left - 8f),
-                            srcY + 24f,
-                        )
-                        when {
-                            musicSwitchRect(card).contains(x, y) -> onPickRightApp?.invoke()
-                            !mapEmbedded && splitFailed && retrySplitRect().contains(x, y) -> onRetrySplit?.invoke()
-                            !mapEmbedded && pickSplitRect().contains(x, y) -> onPickSplitApp?.invoke()
-                            sourceRect.contains(x, y) -> onPickSource?.invoke()
-                            dist(x, y, midX - off, cy) <= 58f -> onPrev?.invoke()
-                            dist(x, y, midX, cy) <= 60f -> onPlayPause?.invoke()
-                            dist(x, y, midX + off, cy) <= 58f -> onNext?.invoke()
-                            !state.media.hasTrack && card.contains(x, y) -> onOpenPlayer?.invoke()
-                        }
+                    val midX = card.centerX()
+                    val off = controlOffset(card)
+                    val cy = card.top + CONTROL_Y_OFFSET
+                    val compact = card.width() < COMPACT_WIDTH
+                    val pad = if (compact) 22f else 24f
+                    val srcX = card.left + pad
+                    val srcY = card.top + 52f
+                    val srcTextSize = if (compact) 19f else 22f
+                    val shownSource = Ui.fitText(state.media.source, srcTextSize, card.width() - pad * 2f - 52f)
+                    val sourceRect = Ui.rect(srcX - 10f, srcY - 24f, (srcX + 26f + Ui.textWidth(shownSource, srcTextSize) + 34f).coerceAtMost(card.right - pad), srcY + 24f)
+                    when {
+                        !mapEmbedded && splitFailed && retrySplitRect().contains(x, y) -> onRetrySplit?.invoke()
+                        !mapEmbedded && pickSplitRect().contains(x, y) -> onPickSplitApp?.invoke()
+                        sourceRect.contains(x, y) -> onPickSource?.invoke()
+                        dist(x, y, midX - off, cy) <= 58f -> onPrev?.invoke()
+                        dist(x, y, midX, cy) <= 60f -> onPlayPause?.invoke()
+                        dist(x, y, midX + off, cy) <= 58f -> onNext?.invoke()
+                        !state.media.hasTrack && card.contains(x, y) -> onOpenPlayer?.invoke()
                     }
                 }
                 return true
@@ -757,7 +510,6 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         const val CARD_BOTTOM = 976f
         const val MAP_INNER_PAD = 6f
         const val INNER_PAD = 20f
-        const val MEDIA_HEADER_H = 72f
         const val MIN_MAP_W = 1000f
         const val MIN_MEDIA_W = 420f
         const val DIVIDER_HALF = 34f

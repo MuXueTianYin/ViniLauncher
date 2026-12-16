@@ -303,11 +303,6 @@ class Prefs(context: Context) {
         get() = sp.getString("split_app_pkg", SplitScreen.AUTO) ?: SplitScreen.AUTO
         set(value) { sp.edit().putString("split_app_pkg", value.trim()).apply() }
 
-    /** 第二页右侧面板应用包名：空串 = 默认音乐卡，其它值 = 在右侧内嵌该应用（如 B 站）。 */
-    var rightPanelPkg: String
-        get() = sp.getString("right_panel_pkg", "") ?: ""
-        set(value) { sp.edit().putString("right_panel_pkg", value.trim()).apply() }
-
     /** 首页左下快捷应用卡 4 格的包名（空串 = 空槽）；未配置过时由已安装应用前 4 个兜底。 */
     var sceneQuickApps: List<String>
         get() = (sp.getString("scene_quick_apps", "") ?: "")

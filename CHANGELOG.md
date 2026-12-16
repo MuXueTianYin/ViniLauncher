@@ -2,6 +2,24 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.18.0] - 2026-12-16
+
+回退 v0.16.0 第二页右侧「可切换内嵌应用（B 站等）」功能，修复高德启动横屏与网易云音乐车机版开机不自动播放音乐的回归；保留 v0.15.0 应用列表/搜索修复、v0.17.0 卡片加长与高德 6px 细边框，以及 system 清单的 `ADD_TRUSTED_DISPLAY` 权限声明。
+
+### 回退（对应 v0.16.0 / `aafa045`，`git revert` + 人工解决冲突）
+
+- **移除右侧分屏**：删除 `Prefs.rightPanelPkg`、`NavPage` 的右侧应用字段/头栏/切换胶囊/占位/触摸分支、`LauncherView.rightEmbed` 及右侧应用选择器/冲突处理/设置回调、`SettingsCenter` 的「右侧应用」行（恢复三行布局）；`SplitLaunchPolicy.orientationReady` 移除，恢复 `landscapeReady`。
+- **MapEmbed 恢复 v0.14/v0.15 行为**：恢复 `waitLandscapeThenLaunch` 与 `landscapeReady` 横屏就绪判定；移除 `FLAG_TRUSTED` 虚拟屏标记、`removeTasksOnOwnDisplay`、MuMu `nemuinit` 标签页关闭、多次延后焦点回收与体检清理；保留 v0.15 的 `canSplit` 权限预检、`launchFailureDetail` 与 system 提示。
+- **权限声明保留**：`app/src/system/AndroidManifest.xml` 保留 `ADD_TRUSTED_DISPLAY` 声明（当前代码未使用 trusted 虚拟屏），其余权限不变。
+- **保留项**：v0.15.0 应用列表实时刷新/搜索修复；v0.17.0 `CARD_TOP=84`/`CARD_BOTTOM=976`、`MAP_INNER_PAD=6` 与音乐卡新纵向排版。
+- 版本：`0.17.0`（17）→ `0.18.0`（18）。
+
+### 验证
+
+- 61 条 JVM 单测（10 类）全部通过；`assembleDebug / assembleRelease / assembleSystem` 成功；system 包 4,025,241 B、SHA-256 `e7c3cab6…2ac75e`，`0.18.0-system` / `userId=1000`。
+- MuMu 5560：桌面启动日志 `启动默认播放器 from=netease ok=true`，网易云音乐（CloudMusicRNActivity）被拉起；分屏高德虚拟屏 `id=3 rot=0 1146×733`、`landscape=true`、247ms 出画面、主屏焦点保持桌面；第二页恢复为左高德（6px 细边框）+ 右音乐卡（v0.17 新高度），无「切换应用」入口；设置页恢复三行分屏设置。
+- 证据：`docs/evidence/v0.18.0/00-verify-v0180.txt` + 2 张截图。
+
 ## [0.17.0] - 2026-12-16
 
 第二页卡片纵向拉高并去掉高德地图过大的黑边；同步重排音乐卡纵向节奏与右侧应用占位。
@@ -19,9 +37,9 @@
 - MuMu 5560 system 0.17.0-system：音乐卡/应用模式截图确认卡片拉高、高德细边框、音乐卡排版均衡、B 站内嵌视图 440×800 正常出画面（260ms/247ms）、主屏焦点保持桌面。
 - 证据：`docs/evidence/v0.17.0/00-verify-v0170.txt` + 2 张截图。
 
-## [0.16.0] - 2026-12-16
+## [0.16.0] - 2026-12-16（已在 0.18.0 回退）
 
-第二页右侧音乐卡可切换为内嵌应用（如哔哩哔哩），复用左侧高德同一套 `MapEmbed`（VirtualDisplay + TextureView + 触摸注入）技术；补齐右侧头栏/选择器/设置行交互，并修复切换回音乐卡时内嵌任务被搬回主屏、虚拟屏 trusted 后 MuMu 宿主误开标签页的问题。
+第二页右侧音乐卡可切换为内嵌应用（如哔哩哔哩），复用左侧高德同一套 `MapEmbed`（VirtualDisplay + TextureView + 触摸注入）技术；补齐右侧头栏/选择器/设置行交互，并修复切换回音乐卡时内嵌任务被搬回主屏、虚拟屏 trusted 后 MuMu 宿主误开标签页的问题。该功能因回归问题已整体回退，详见 [0.18.0]。
 
 ### 新增/变更
 
