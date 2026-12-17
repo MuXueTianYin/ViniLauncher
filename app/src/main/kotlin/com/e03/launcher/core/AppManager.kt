@@ -226,6 +226,10 @@ object AppManager {
         return ok
     }
 
+    /** 卸载成功判定：以结果状态为准；回调丢失 EXTRA_STATUS 时用「包是否已不存在」兜底。 */
+    fun uninstallSucceeded(status: Int, stillInstalled: Boolean): Boolean =
+        status == PackageInstaller.STATUS_SUCCESS || !stillInstalled
+
     fun uninstall(context: Context, pkg: String, onDone: (Boolean) -> Unit): Boolean {
         val app = context.applicationContext
         val receiver = object : BroadcastReceiver() {
@@ -233,13 +237,22 @@ object AppManager {
                 val status = intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
                     ?: PackageInstaller.STATUS_FAILURE
                 runCatching { app.unregisterReceiver(this) }
-                Logx.i(LogTags.SYS, "应用管理：卸载结果", "pkg" to pkg, "status" to status)
-                onDone(status == PackageInstaller.STATUS_SUCCESS)
+                val stillInstalled = runCatching { app.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+                val success = uninstallSucceeded(status, stillInstalled)
+                Logx.i(
+                    LogTags.SYS,
+                    "应用管理：卸载结果",
+                    "pkg" to pkg,
+                    "status" to status,
+                    "stillInstalled" to stillInstalled,
+                    "ok" to success,
+                )
+                onDone(success)
             }
         }
         return runCatching {
             app.registerReceiver(receiver, IntentFilter(ACTION_UNINSTALL_RESULT))
-            val flags = PendingIntentFlags.immutableUpdate()
+            val flags = PendingIntentFlags.resultUpdate()
             val pending = android.app.PendingIntent.getBroadcast(
                 app,
                 pkg.hashCode(),
@@ -473,7 +486,7 @@ object AppManager {
                 app,
                 actionName.hashCode(),
                 Intent(actionName).setPackage(app.packageName),
-                PendingIntentFlags.immutableUpdate(),
+                PendingIntentFlags.resultUpdate(),
             )
         }.getOrNull()
         if (pending == null) {
@@ -545,11 +558,14 @@ object AppManager {
     }
 
     private object PendingIntentFlags {
-        fun immutableUpdate(): Int =
-            if (Build.VERSION.SDK_INT >= 23) {
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-            } else {
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT
-            }
+        /**
+         * 安装/卸载结果回调必须用可变 PendingIntent：系统会把 EXTRA_STATUS / EXTRA_STATUS_MESSAGE 等
+         * extras 写入回调 Intent；Android 12+ 若带 FLAG_IMMUTABLE，extras 不会合并，读取默认值会误判为
+         * STATUS_FAILURE（实测卸载已成功却提示失败）。API 31+ 显式 FLAG_MUTABLE（compileSdk 29 无该常量）。
+         */
+        fun resultUpdate(): Int {
+            val base = android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            return if (Build.VERSION.SDK_INT >= 31) base or 0x02000000 else base
+        }
     }
 }

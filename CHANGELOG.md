@@ -2,6 +2,35 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.24.3] - 2026-12-17
+
+修复卸载已成功却提示失败的问题，并完善 ADB 调试页用于真机联调；调研真机联调除 ADB 外的可集成方案。
+
+### 修复
+
+- **卸载「已成功却提示失败」（`AppManager`、`DrawerPage`、`AppManagerPage`）**：
+  - 根因：Android 12+ 结果回调 `PendingIntent` 带 `FLAG_IMMUTABLE`，系统无法把 `EXTRA_STATUS` 等 extras 写入回调 Intent，读取默认值 `STATUS_FAILURE=1` 误判失败。
+  - `PendingIntentFlags.resultUpdate()`：API 31+ 显式 `FLAG_MUTABLE(0x02000000)`、API <31 使用 `FLAG_UPDATE_CURRENT`；`uninstall()` 与 `installApk()` 共用。
+  - `uninstallSucceeded(status, stillInstalled)`：`status == STATUS_SUCCESS || 包已不存在` 才算成功；卸载结果日志补充 `stillInstalled/ok`；去掉「正在卸载…」中间 Toast，最终结果 Toast 立即显示。
+
+### 新增 / 变更
+
+- **ADB 调试真机联调增强（`AdbDebug`、`AdbBridge`、`SettingsCenter.drawAdb`）**：
+  - 顶部「联调连接」卡片：大号 `adb connect IP:5555` + 「复制命令」（剪贴板/Toast/日志）+ 可连接/未就绪状态；`localIPv4()` 优先 wlan/eth/热点等局域网接口，跳过蜂窝/隧道接口。
+  - `enableWirelessSession()`：写端口并重启 adbd 后等待 5555 监听；未监听且具 `MANAGE_USB` 时借 USB 功能位点火再切端口重试；最终未监听如实返回失败「无线 ADB 未生效」。
+  - 自动开关打开时立即执行完整链路（USB→`enableUsbSession`，无线→`enableWirelessSession`）；操作行新增「刷新状态」（后台线程重读）；「开发者选项」AOSP 组件失败回落 `Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS`。
+  - 状态区重排为 8 行（身份/开发者选项/USB 调试/ADB 服务/无线端口/本机 5555/恢复记录/前置检查），整页在 1080 面板内不溢出。
+- **测试**：新增 `AdbDebugTest` 3 条（连接命令格式/占位、USB 点火成功、无 MANAGE_USB 失败回滚）+ `AppManagerTest.uninstallSucceeded` 1 条，全仓 74 条 / 14 类。
+- **调研**：`docs/调研案例.md` §15（卸载误报根因 + 真机联调 72 例与推荐路线：ADB 主路径、局域网 Web 调试台、截屏/远程控制、云端诊断、RNDIS 等）。
+- **文档/服务端**：`docs/evidence/v0.24.3/`（`00-verify-v0243.txt` + 8 张截图）、README/配置/接口/验收/索引同步；`pgsql/launcher_cloud_seed.sql` 版本更新为 28/0.24.3，上传 `e03-launcher-0.24.3-system.apk` 并替换线上版本记录（云端应用仍为高德地图/ES文件浏览器）。
+- `version.properties`：`0.24.2`（27）→ `0.24.3`（28）。
+
+### 验证
+
+- 74 条 JVM 单测（14 类）通过；debug 5,083,180 B / release 4,332,261 B / system 4,333,557 B（`31297eb3…dace75a6`，`0.24.3-system`/28）三变体构建并验签通过。
+- MuMu `emulator-5562` 实测：修复前复现卸载 `status=1` 误报；修复后卸载 HY仪表方控助手 `status=0 stillInstalled=false ok=true`、抽屉 18→17 并弹「已卸载」；应用管理安装备份 APK `ok=true status=0 INSTALL_SUCCEEDED`；ADB 调试页复制命令成功、刷新显示「状态已刷新」、开启无线 ADB 后 5555/running/adb_enabled=1/恢复记录 有·无·有、恢复全部设置并重启后原值恢复；crash=0。
+- 线上 `update/check?versionCode=27` 返回 `hasUpdate=true 0.24.3`；新包 Range 206，旧 0.24.2 包 404。
+
 ## [0.24.2] - 2026-12-17
 
 全部应用抽屉新增长按上下文菜单（参考 iOS HIG Context Menus / macOS HIG / Nova·Lawnchair 等），支持卸载、禁用（冻结）等常用管理操作。

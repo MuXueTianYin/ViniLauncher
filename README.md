@@ -1,12 +1,22 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.24.2
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.24.3
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.24.2`（`versionCode 27`，单一来源 `version.properties`）
+- 版本：`0.24.3`（`versionCode 28`，单一来源 `version.properties`）
 - 更新：2026-12-17
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.24.3 要点
+
+1. **修复卸载「已成功却提示失败」**：根因是 Android 12+ 下安装/卸载结果回调 `PendingIntent` 带 `FLAG_IMMUTABLE`，系统无法把 `EXTRA_STATUS` 等结果 extras 写入回调 Intent，读取默认值 `STATUS_FAILURE=1` 误判失败。`AppManager.PendingIntentFlags.resultUpdate()` 在 API 31+ 显式 `FLAG_MUTABLE`（`uninstall` 与 `installApk` 共用），并用 `uninstallSucceeded(status, stillInstalled)` 按「成功或包已不存在」复核；抽屉/应用管理去掉「正在卸载…」中间 Toast，结果 Toast 立即出现。实测 0.24.2 复现 `status=1`，修复后 `status=0 stillInstalled=false ok=true`。
+2. **ADB 调试页面向真机联调增强**：
+   - 顶部新增「联调连接」卡片：大号显示 `adb connect <车机IP>:5555` + 「复制命令」按钮（剪贴板 + Toast + 日志），状态行提示可连接/未就绪；本机 IPv4 优先取 wlan/eth/热点局域网接口，避免误取蜂窝地址；操作行新增「刷新状态」；
+   - `enableWirelessSession()` 写完端口后真正等待 5555 监听，未监听且具备 `MANAGE_USB` 时借 USB 功能位点火再切端口重试，最终未监听如实返回失败（不再假成功）；两个自动开关打开时立即执行完整链路（USB→`enableUsbSession`、无线→`enableWirelessSession`）；「开发者选项」在 AOSP 组件不存在时回落系统标准 Intent；
+   - 新增 `AdbDebugTest` 3 条纯逻辑单测（连接命令、USB 点火成功、无权限失败并回滚快照）。
+3. **调研文档**：[docs/调研案例.md](docs/调研案例.md) §15 记录 72 例「真机联调 / ADB 增强 / 非 ADB 方案」（ADB 与本地特权桥、镜像与设备农场、日志/崩溃/性能、DevTools/协议抓包、Android 平台能力）+ 按可行性排序的推荐路线（ADB 主路径；后续优先复用 `LanServer` 做局域网 Web 调试台）。
+4. **线上发布 0.24.3（28）**：已上传 `e03-launcher-0.24.3-system.apk` 并更新 `muxuetianyin.cn` 版本记录，`/update/check?versionCode=27` 返回 `hasUpdate=true 0.24.3`；实测见 [v0.24.3 记录](docs/evidence/v0.24.3/00-verify-v0243.txt)。
 
 ## v0.24.2 要点
 
@@ -31,13 +41,13 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | 13 个测试类、70 条用例，failures=0 errors=0（含 `CloudApiTest` 5 条） |
-| 三变体构建 | debug 5,074,640 B，release 4,326,697 B，system 4,327,993 B，均已验签（v0.24.2） |
-| 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理必须安装 system 包** |
-| MuMu | Android 12，1600×900，`emulator-5562`：安装最终 `0.24.2-system`（uid 1000，versionCode 27）；v0.24.2 实测长按 ES文件浏览器/红绿灯领航/设置弹出菜单、确认弹窗取消、清除缓存 ok=true、应用详情跳转、受保护应用仅显示 2 项、禁用（冻结）红绿灯领航后抽屉 17→16 并提示恢复路径、重新启用后广播刷新回 17；v0.24.1/v0.24.0 云端应用/在线更新/关于页/按键增强 UI 均已验证；crash=0 |
-| 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.2（27），云端应用为高德地图/ES文件浏览器 |
+| JVM 单测 | 14 个测试类、74 条用例，failures=0 errors=0（新增 `AdbDebugTest` 3 条 + `AppManagerTest.uninstallSucceeded` 1 条） |
+| 三变体构建 | debug 5,083,180 B，release 4,332,261 B，system 4,333,557 B，均已验签（v0.24.3） |
+| 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
+| MuMu | Android 12，1600×900，`emulator-5562`：安装最终 `0.24.3-system`（uid 1000，versionCode 28）；v0.24.3 实测卸载 HY仪表方控助手成功并弹「已卸载」（修复前复现 status=1 误报）、应用管理安装备份 APK 成功、ADB 页连接卡片复制命令/刷新状态/开启无线 ADB（5555 监听、恢复记录 有/无/有）/恢复全部设置（重启后原值恢复、恢复记录清空）；v0.24.2 长按菜单/禁用恢复、v0.24.1/v0.24.0 云端应用/在线更新/关于页/按键增强 UI 均已验证；crash=0 |
+| 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与 [v0.24.2 记录](docs/evidence/v0.24.2/00-verify-v0242.txt)（5 张截图）、[v0.24.1 记录](docs/evidence/v0.24.1/00-verify-v0241.txt)、[v0.24.0 记录](docs/evidence/v0.24.0/00-verify-v0240.txt) |
+| 证据 | [验收对照](docs/验收对照.md) 与 [v0.24.3 记录](docs/evidence/v0.24.3/00-verify-v0243.txt)（8 张截图）、[v0.24.2 记录](docs/evidence/v0.24.2/00-verify-v0242.txt)、[v0.24.1 记录](docs/evidence/v0.24.1/00-verify-v0241.txt)、[v0.24.0 记录](docs/evidence/v0.24.0/00-verify-v0240.txt) |
 
 ## 功能一览
 
@@ -49,10 +59,10 @@
 | 底部 Dock | macOS 风格悬浮圆角玻璃底板：三段分组（v0.22.0）：左功能组（分屏胶囊、返回、主页、应用、后台管理、360）、中迷你媒体、右车控组（电源、主/副驾温度、风量、前除霜），分隔线 712/1162；底板右侧外独立圆形收起钮（中心 1880，半径 22）；收起后缩为右下角小胶囊「展开」把手（`HANDLE_RECT 1748..1872×28..84`），桌面内与常驻悬浮窗同步并持久化 `dock_collapsed`；常驻模式在其它应用前台时以悬浮窗显示并隐藏原车底栏；v0.23.0 增加多实例残留悬浮窗清理 |
 | 方控与按键 | 语音键单击/双击/长按 7 种动作（含 360 环影、驾驶模式、忽略 360 5 分钟、启停开关、打开指定应用）；v0.23.0 方控多媒体键接管（静态最高优先级 ecarx 媒体广播 + MEDIA_BUTTON、500ms 去重、直连 MediaBridge、保留语音键分流） |
 | 最近任务 | 真实任务列表/应用图标/任务快照缩略图、内存条、切回、单条关闭、锁定/清空，无权限时降级 |
-| 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开；**v0.24.2 长按应用图标弹出 iOS/macOS 风格毛玻璃上下文菜单：应用详情 / 强制停止 / 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载（红色末项，卸载前自动备份 APK，危险操作二次确认，受保护应用自动隐藏不可用项）** |
+| 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开；**v0.24.2 长按应用图标弹出 iOS/macOS 风格毛玻璃上下文菜单：应用详情 / 强制停止 / 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载（红色末项，卸载前自动备份 APK，危险操作二次确认，受保护应用自动隐藏不可用项）；v0.24.3 卸载结果回调修复（Android 12+ 可变 PendingIntent + 包状态复核，不再误报失败）** |
 | 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词；**v0.22.0 开机自启动状态机**（多触发点 + 10s 轮询重试 + 自动补齐通知使用权）；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
 | 壁纸 | 9 张 `drawable-nodpi` 原创风景（WebP 1672×941，质量 86）+ 夜间罩层；自定义静态日/夜图；视频/GIF 动图壁纸日/夜导入；预设轮播（15s/30s/1min/5min）；优先级 GIF > 视频 > 自定义 > 预设 |
-| 设置中心 | 双栏可滚动 Canvas 设置：启动与开机（v0.23.0 开机启动应用开关/延时/选择页）、按键增强（v0.23.0 7 动作 + 方控多媒体键接管；v0.24.0 自测操作按钮行 UI 优化）、方控仪表（v0.23.0 MediaCenter 桥 + DIM 导航/媒体投屏）、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、应用（应用管理 + 自启动管理，含统计概览；v0.23.0 应用管理安装/恢复备份/卸载前备份）、局域网传输、**云端应用（v0.24.0 货架列表/下载进度/静默安装；v0.24.1 高德地图/ES文件浏览器、去掉来源网址）、在线更新（v0.24.0 检查/更新日志/下载/静默安装；v0.24.1 去掉来源网址）**、氛围灯、360 环影（独立开关 + 模拟输入；v0.23.1 移除挡位联动、合并左右转向灯、去掉界面参考来源标注）、启停控制（v0.23.0 持续守护）、空调联动（v0.23.0 自动内外循环）、车辆信息、自动热点、ADB 调试、原厂设置、默认设置（权限自检清单 + 一键申请；媒体授权自动开启）、环境优化（权限检测 + 360 车机卫士/官方 OTA 禁用恢复）、系统诊断、重启车机（重启/关机多路径 + 尝试记录）、诊断日志（v0.19.0 排版优化）、关于（v0.24.1 可滚动，新增作者 Suzuriel 与免责声明） |
+| 设置中心 | 双栏可滚动 Canvas 设置：启动与开机（v0.23.0 开机启动应用开关/延时/选择页）、按键增强（v0.23.0 7 动作 + 方控多媒体键接管；v0.24.0 自测操作按钮行 UI 优化）、方控仪表（v0.23.0 MediaCenter 桥 + DIM 导航/媒体投屏）、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、应用（应用管理 + 自启动管理，含统计概览；v0.23.0 应用管理安装/恢复备份/卸载前备份）、局域网传输、**云端应用（v0.24.0 货架列表/下载进度/静默安装；v0.24.1 高德地图/ES文件浏览器、去掉来源网址）、在线更新（v0.24.0 检查/更新日志/下载/静默安装；v0.24.1 去掉来源网址）**、氛围灯、360 环影（独立开关 + 模拟输入；v0.23.1 移除挡位联动、合并左右转向灯、去掉界面参考来源标注）、启停控制（v0.23.0 持续守护）、空调联动（v0.23.0 自动内外循环）、车辆信息、自动热点、**ADB 调试（v0.24.3 联调连接卡片 `adb connect IP:5555` 一键复制 / 刷新状态 / 局域网 IP 优先 / 无线 USB 点火兜底与失败提示 / 自动开关完整链路）**、原厂设置、默认设置（权限自检清单 + 一键申请；媒体授权自动开启）、环境优化（权限检测 + 360 车机卫士/官方 OTA 禁用恢复）、系统诊断、重启车机（重启/关机多路径 + 尝试记录）、诊断日志（v0.19.0 排版优化）、关于（v0.24.1 可滚动，新增作者 Suzuriel 与免责声明） |
 | 默认桌面与后台 | `HomeGuard` 启动强制默认 HOME（可关）；`SystemPolicy` 隐藏状态栏/导航栏；`LauncherBackendService` 前台保活；`BootReceiver` 开机自启；诊断日志落盘与导出 |
 
 ## 快速开始
@@ -96,8 +106,8 @@ e03-launcher/
 │  │               MusicSourcePickerPage, WallpaperPickerPage, AppManagerPage, AutoStartPage, BootAppsPage
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system + 平台权限）
-├─ app/src/test/java/com/e03/launcher/core/（13 个测试类 70 条）
-├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.24.2、reference 解析资料与 jadx-output.zip）
+├─ app/src/test/java/com/e03/launcher/core/（14 个测试类 74 条）
+├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.24.3、reference 解析资料与 jadx-output.zip）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
 
@@ -108,7 +118,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=27`、`versionName=0.24.2` |
+| 版本 | `version.properties`：`versionCode=28`、`versionName=0.24.3` |
 | 云端服务 | `CloudApi.BASE_URL = https://muxuetianyin.cn`；`GET /app-api/launcher/app/list`、`GET /app-api/launcher/update/check?versionCode=&platform=e03&channel=stable`；APK 站点目录 `/launcher/apk/` |
 | Dock 状态 | `dock_collapsed`（默认 false，展开；true=缩为右下角小胶囊把手，桌面内与常驻悬浮窗共用） |
 | 360 独立开关键 | `camera360_radar_open`（默认 false）/ `radar_auto_close` / `radar_close_sec(3)`、`camera360_speed_trigger` / `speed_kmh(15)` / `speed_auto_close` / `speed_close_sec(5)`、`camera360_turn_trigger`（转向灯左/右合并）/ `hazard` / `turn_auto_close` / `turn_close_sec(3)`、`camera360_door_trigger`、`camera360_over_speed_kmh(0)` / `over_speed_repeat_min(5)`、`camera360_sim_*`（雷达/车速/转向灯/车门）；旧 `camera360_enabled_v2`、`camera360_turn_left/right`、`camera360_turnlamp_trigger` 仅用于迁移；挡位联动键已移除 |
@@ -129,13 +139,13 @@ e03-launcher/
 | [docs/README.md](docs/README.md) | 文档索引、阅读路径、证据目录总览、已交付/未交付范围 |
 | [docs/配置.md](docs/配置.md) | SDK/工具链、签名密钥、三变体、平台识别、Prefs 键表、模拟器、Manifest 权限、依赖与发版 |
 | [docs/接口文档.md](docs/接口文档.md) | 分层结构、页面与命中区、MapEmbed/SplitLaunchPolicy、CardLayout、Wallpapers/WallpaperRenderer、Prefs、日志、测试 |
-| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论、60 个开源案例速览、历轮参考与取舍、v0.22.0 公签/HY/车速事件调研、许可声明 |
+| [docs/调研案例.md](docs/调研案例.md) | E03 打包配置结论、60 个开源案例速览、历轮参考与取舍、v0.24.2 长按菜单 18 例、v0.24.3 真机联调（ADB 增强 + 非 ADB 方案 72 例）、许可声明 |
 | [docs/reference/appmanager-1.9.0-gongqian/README.md](docs/reference/appmanager-1.9.0-gongqian/README.md) | 应用管家 1.9.0 公签版解析（证书/权限/重启列表/自启动/媒体授权） |
 | [docs/reference/hywebview-3.7/README.md](docs/reference/hywebview-3.7/README.md) | HYWebview 3.7 解析（环境检测 check.html、悬浮菜单 menu.html、组件/权限/取舍） |
 | [docs/reference/speed-event-1.5/README.md](docs/reference/speed-event-1.5/README.md) | 车速事件 v1.5 解析（Dashboard、设置键表、无障碍说明、360 联动取舍） |
 | [docs/reference/e03tools-ltools-speed240/README.md](docs/reference/e03tools-ltools-speed240/README.md) | E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40 解析（方控接管、开机自启、DIM 投屏、360 全偏好与本轮取舍）；同目录 `jadx-output.zip` 为三 APK 反编译产物归档 |
-| [docs/验收对照.md](docs/验收对照.md) | v0.24.2 抽屉长按管理菜单与 v0.24.1/v0.24.0 验收、自动化与模拟器实测、已知限制、真机验收清单 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.24.2 → v0.1.0） |
+| [docs/验收对照.md](docs/验收对照.md) | v0.24.3 卸载误报修复与 ADB 真机联调增强，以及 v0.24.2/v0.24.1/v0.24.0 验收、自动化与模拟器实测、已知限制、真机验收清单 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.24.3 → v0.1.0） |
 
 ## 独立实现与参考声明
 
@@ -158,5 +168,6 @@ e03-launcher/
 - **第三方工具共存**：若 E03Tools / L工具箱 / 车速事件仍安装，请关闭其同名功能（方控接管、360 触发、开机自启等）避免广播/车控竞争；本桌面内部已做方控媒体键与语音键分流、DIM 与 MediaCenter 互斥、360 触发源归属与开机应用跳过默认音乐源。车速事件 2.40 其余车控（车窗/天窗/座椅/后视镜/转向助力/LKA/主题亮度等）与加速计时/壁纸/应用市场/系统工具（DPI/分辨率/开机动画/priv-app）本轮未采纳。
 - **主题 Wallpaper 夜间罩层**：预设与自定义壁纸夜间统一叠 40% 黑 + 顶部渐深，不再为每张预设单独维护夜间配色。
 - **云端应用与在线更新**：依赖后端服务 `https://muxuetianyin.cn/app-api/launcher` 与站点 `/launcher/apk/` 文件；车机需联网访问该域名，无网络/接口异常时页面提示失败并可重试（不崩溃）。下载校验长度与 SHA-256 失败自动删除残包；安装走 PackageInstaller，普通 debug/release 包无 `INSTALL_PACKAGES` 会回退系统确认或失败提示，需 `system` 包静默安装。云端应用图标暂用首字彩色块（接口已预留 `iconUrl`）；管理端 CRUD 已提供 `/admin-api/launcher/app/**` 与 `/admin-api/launcher/version/**`（需管理员登录与对应权限），暂无独立管理后台页面，可先用接口/SQL 上架。在线更新为整包覆盖安装（静默安装成功会重启桌面进程）。
-- **全部应用长按管理**：仅在普通「全部应用」抽屉启用（选择器/快捷应用/分屏应用选择模式不启用）；操作其它应用需 system 包（普通 debug/release 包会提示失败）。核心/当前桌面等 `AppManager.isProtected` 应用隐藏卸载/禁用/清数据/强制停止。禁用（冻结）后应用从桌面与抽屉隐藏，需在「设置 → 应用管理 → 已禁用」中恢复。卸载会自动先备份 APK 到 `Download/E03Backup`（Android 10+ 写入 Downloads），系统应用卸载仅移除当前用户更新并保留系统分区原始包。
+- **全部应用长按管理**：仅在普通「全部应用」抽屉启用（选择器/快捷应用/分屏应用选择模式不启用）；操作其它应用需 system 包（普通 debug/release 包会提示失败）。核心/当前桌面等 `AppManager.isProtected` 应用隐藏卸载/禁用/清数据/强制停止。禁用（冻结）后应用从桌面与抽屉隐藏，需在「设置 → 应用管理 → 已禁用」中恢复。卸载会自动先备份 APK 到 `Download/E03Backup`（Android 10+ 写入 Downloads），系统应用卸载仅移除当前用户更新并保留系统分区原始包。v0.24.3 修复 Android 12+ 结果回调丢 extras 导致「已卸载却提示失败」的问题。
+- **ADB 调试**：依赖 system 包（平台签名 + uid 1000）与 `WRITE_SECURE_SETTINGS`/`CHANGE_COMPONENT_ENABLED_STATE`/`MANAGE_USB`；真车 Android 9/10 无线 ADB 依赖可写 `service.adb.tcp.port` 与 USB 功能位点火（已在开启链路内置兜底与真实失败提示），实车仍需验证；ADB 开启期间同网段任何设备都能连接，联调结束请点「恢复全部设置」；部分模拟器（MuMu）显示的 10.0.2.15 为 NAT 地址，电脑直连需端口转发或改用真车局域网 IP。
 - **其它**：Android 12+ 最近任务可见范围受系统限制；Android 9 全局单 resumed，内嵌应用唤醒走虚拟屏栈焦点（不抢主屏）；视频/GIF 壁纸导入沿用应用内文件选择器与规格限制。

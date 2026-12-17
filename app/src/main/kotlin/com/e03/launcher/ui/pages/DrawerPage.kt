@@ -537,7 +537,7 @@ class DrawerPage(
                     if (success) onMutated()
                 }
             }
-            if (started) toast("正在卸载「${app.label}」…") else toast("无法发起卸载（需 system 包）")
+            if (!started) toast("无法发起卸载（需 system 包）")
         }
     }
 

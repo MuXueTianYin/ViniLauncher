@@ -394,13 +394,19 @@ object AdbBridge {
             return "$head\n\n$lastAction\n\n${diagnostics(context)}"
         }
 
-        /** 打开原生开发者选项页。 */
+        /** 打开原生开发者选项页：优先 AOSP 组件，部分车机（com.ecarx.settings）没有则回落到系统标准 Intent。 */
         fun openDevSettings(context: Context): Boolean {
-            val intent = android.content.Intent().apply {
-                component = ComponentName(AdbDebug.COMPONENT_PACKAGE, AdbDebug.COMPONENT_ACTIVITY)
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intents = listOf(
+                android.content.Intent().apply {
+                    component = ComponentName(AdbDebug.COMPONENT_PACKAGE, AdbDebug.COMPONENT_ACTIVITY)
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                android.content.Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            return intents.any { intent ->
+                runCatching { context.startActivity(intent); true }.getOrDefault(false)
             }
-            return runCatching { context.startActivity(intent); true }.getOrDefault(false)
         }
 
         /** 设备策略是否禁止开启调试。 */
@@ -432,19 +438,27 @@ object AdbBridge {
                 PackageManager.SIGNATURE_MATCH
         }.getOrDefault(false)
 
-        /** 本机 IPv4 地址（取第一个非回环、非链路本地）。 */
+        /**
+         * 本机 IPv4 地址（优先局域网接口 wlan/eth/热点，避免先拿到蜂窝 rmnet 地址导致电脑连不上）。
+         */
         fun localIPv4(): String {
             val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull()
                 ?: return "<读不到>"
+            val lanPrefixes = listOf("wlan", "eth", "ap", "softap", "swlan", "rndis", "usb")
+            val nonLanPrefixes = listOf("rmnet", "ccmni", "pdp", "tun", "dummy", "lo")
+            var fallback: String? = null
             for (item in interfaces) {
+                val name = item.name.orEmpty().lowercase()
                 val addresses = runCatching { item.inetAddresses.toList() }.getOrDefault(emptyList())
                 for (address in addresses) {
                     if (address is Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress) {
-                        return address.hostAddress.orEmpty()
+                        val host = address.hostAddress.orEmpty()
+                        if (lanPrefixes.any { name.startsWith(it) }) return host
+                        if (fallback == null && nonLanPrefixes.none { name.startsWith(it) }) fallback = host
                     }
                 }
             }
-            return "<未连接>"
+            return fallback ?: "<未连接局域网>"
         }
 
         /** 进程的 SELinux 域。 */

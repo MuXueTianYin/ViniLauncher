@@ -374,6 +374,14 @@ object AdbDiagnostics {
         else -> "默认"
     }
 
+    /** 电脑端无线连接命令；没有可用的局域网 IPv4（含「<…>」占位）时返回空串。 */
+    fun connectCommand(ip: String, port: String = AdbDebug.WIRELESS_PORT): String {
+        val clean = ip.trim()
+        if (clean.isEmpty() || clean.startsWith("<")) return ""
+        val p = port.trim().ifEmpty { AdbDebug.WIRELESS_PORT }
+        return "adb connect $clean:$p"
+    }
+
     /** USB 功能位转文字（`names` 由 Android 侧反射 `UsbManager.FUNCTION_*` 填）。 */
     fun usbFunctionsText(functions: Long, names: Map<Long, String> = emptyMap()): String {
         if (functions == 0L) return "0（无）"
@@ -626,18 +634,42 @@ class AdbController(
 
     /**
      * 完整链路之二：开调试开关 + 切无线端口（5555）+ 等端口起来。
+     *
+     * 真车上 adbd 可能只写 `adb_enabled` 不会起来（见 [AdbAutoStart] 注释）；
+     * 端口未监听时与自动链路一致：借一次 USB 功能位切换点火，再切端口等监听。
+     * 最终仍未监听要如实返回失败，不能把「写了属性」当成「无线可用」。
      */
     fun enableWirelessSession(): AdbOutcome {
         val debug = enableDebug()
         if (!debug.ok) return debug
-        val port = enableWireless()
+        var port = enableWireless()
         if (!port.ok) return port
-        val open = waitForPort(true)
+        if (waitForPort(true)) {
+            return AdbOutcome(
+                true,
+                "无线 ADB 已开启",
+                "调试开关已开启；端口已切到 ${AdbDebug.WIRELESS_PORT}；本机 5555 接受连接。",
+            )
+        }
+        if (backend.canManageUsb()) {
+            val kick = enableUsb()
+            if (kick.ok) {
+                sleeper(AdbDebug.USB_AFTER_ENABLE_SETTLE_MS)
+                port = enableWireless()
+                if (port.ok && waitForPort(true)) {
+                    return AdbOutcome(
+                        true,
+                        "无线 ADB 已开启",
+                        "调试开关已开启；经 USB 功能位点火后端口 ${AdbDebug.WIRELESS_PORT} 已接受连接。",
+                    )
+                }
+            }
+        }
+        val adbd = runCatching { backend.readProperty(AdbDebug.PROP_ADBD) }.getOrDefault("")
         return AdbOutcome(
-            true,
-            "无线 ADB 已开启",
-            "调试开关已开启；端口已切到 ${AdbDebug.WIRELESS_PORT}；本机 5555 " +
-                if (open) "接受连接" else "暂未接受连接，可稍后再看状态。",
+            false,
+            "无线 ADB 未生效",
+            "端口已设为 ${AdbDebug.WIRELESS_PORT}，但本机 5555 未接受连接（adbd=${adbd.ifEmpty { "<空>" }}）；可点「开启 USB 调试」后再试。",
         )
     }
 

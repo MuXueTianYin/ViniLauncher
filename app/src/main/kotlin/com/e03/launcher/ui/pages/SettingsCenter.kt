@@ -1,5 +1,7 @@
 package com.e03.launcher.ui.pages
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +18,7 @@ import android.widget.Toast
 import com.e03.launcher.MainActivity
 import com.e03.launcher.core.AdbBridge
 import com.e03.launcher.core.AdbController
+import com.e03.launcher.core.AdbDebug
 import com.e03.launcher.core.AdbDiagnostics
 import com.e03.launcher.core.AdbOutcome
 import com.e03.launcher.core.AdbState
@@ -3232,45 +3235,96 @@ class SettingsCenter(
         val p = Skin.pal
         val state = adbState ?: AdbBridge.AdbRuntime.state(context).also { adbState = it }
         val support = adbSupport ?: AdbBridge.AdbRuntime.support(context).also { adbSupport = it }
-        section(c, "当前状态", 166f)
-        group(c, 186f, 568f)
-        valueRow(c, 216f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台签名")
-        valueRow(c, 256f, "开发者选项", AdbDiagnostics.settingLabel(state.devSetting))
-        valueRow(c, 296f, "USB 调试", AdbDiagnostics.settingLabel(state.adbSetting))
-        valueRow(c, 336f, "ADB 服务", state.adbdService.ifEmpty { "<空>" })
-        valueRow(c, 376f, "无线端口", state.wirelessPort.ifEmpty { "未配置" })
-        valueRow(c, 416f, "本机 5555", if (state.portOpen) "接受连接" else "未接受连接")
-        valueRow(c, 456f, "本机 IPv4", state.localIp)
-        valueRow(c, 496f, "恢复记录", state.restoreSummary)
-        valueRow(c, 536f, "前置检查", support.reason)
-        section(c, "自动开关", 592f)
-        group(c, 612f, 756f)
-        switchRow(c, 646f, "开机自动开启 USB 调试", prefs.adbAuto) { on ->
+        val command = AdbDiagnostics.connectCommand(state.localIp)
+        section(c, "联调连接（电脑与车机连同一 Wi-Fi / 热点）", 166f)
+        group(c, 186f, 284f)
+        Ui.text(
+            c,
+            command.ifEmpty { "adb connect <车机IP>:${AdbDebug.WIRELESS_PORT}" },
+            482f, 222f, 26f,
+            if (command.isEmpty()) p.textDim else p.accentLight,
+            bold = true,
+        )
+        val copyRect = Ui.rect(1694f, 204f, 1840f, 242f)
+        Ui.pill(c, copyRect, p.accentSoft, p.stroke)
+        Ui.text(c, "复制命令", copyRect.centerX(), copyRect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        hit(copyRect) { copyAdbCommand() }
+        val ready = state.portOpen
+        val statusText = when {
+            ready && command.isNotEmpty() -> "● 可连接：本机 ${AdbDebug.WIRELESS_PORT} 已监听，电脑执行上面的命令即可"
+            ready -> "● 本机 ${AdbDebug.WIRELESS_PORT} 已监听，但未获取到局域网 IP（请连接 Wi-Fi / 开启热点）"
+            else -> "○ 未就绪：本机 ${AdbDebug.WIRELESS_PORT} 未监听，点下方「开启无线 ADB」一键开启"
+        }
+        Ui.text(c, Ui.fitText(statusText, 18f, 1340f), 482f, 262f, 18f, if (ready) p.accentLight else p.textFaint)
+        section(c, "当前状态", 306f)
+        group(c, 322f, 630f)
+        valueRow(c, 348f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台签名")
+        valueRow(c, 384f, "开发者选项", AdbDiagnostics.settingLabel(state.devSetting))
+        valueRow(c, 420f, "USB 调试", AdbDiagnostics.settingLabel(state.adbSetting))
+        valueRow(c, 456f, "ADB 服务", state.adbdService.ifEmpty { "<空>" })
+        valueRow(c, 492f, "无线端口", state.wirelessPort.ifEmpty { "未配置" })
+        valueRow(c, 528f, "本机 ${AdbDebug.WIRELESS_PORT}", if (state.portOpen) "接受连接" else "未接受连接")
+        valueRow(c, 564f, "恢复记录", state.restoreSummary)
+        valueRow(c, 600f, "前置检查", support.reason)
+        section(c, "自动开关", 654f)
+        group(c, 672f, 820f)
+        switchRow(c, 706f, "开机自动开启 USB 调试", prefs.adbAuto) { on ->
             prefs.adbAuto = on
-            if (on) runAdbAction("自动 ADB") { it.enableDebug() }
+            if (on) runAdbAction("自动 ADB") { it.enableUsbSession() }
             invalidate()
         }
-        line(c, 682f)
-        switchRow(c, 712f, "开机自动开启无线 ADB（5555）", prefs.adbWirelessAuto) { on ->
+        line(c, 740f)
+        switchRow(c, 774f, "开机自动开启无线 ADB（5555）", prefs.adbWirelessAuto) { on ->
             prefs.adbWirelessAuto = on
             if (on) runAdbAction("无线 ADB 自启") { it.enableWirelessSession() }
             invalidate()
         }
-        section(c, "操作", 778f)
-        group(c, 798f, 880f)
-        buttonRow(c, 816f, listOf(
+        section(c, "操作", 838f)
+        group(c, 854f, 936f)
+        buttonRow(c, 872f, listOf(
             "开启 USB 调试" to { runAdbAction("开启 USB 调试") { it.enableUsbSession() } },
             "开启无线 ADB" to { runAdbAction("开启无线 ADB") { it.enableWirelessSession() } },
             "恢复全部设置" to { runAdbAction("恢复全部设置") { it.restoreAll() } },
+            "刷新状态" to { refreshAdbState() },
             "开发者选项" to {
                 if (!AdbBridge.AdbRuntime.openDevSettings(context)) toast("打不开原生开发者选项页")
             },
         ))
         if (adbLast.isNotEmpty()) {
-            Ui.text(c, Ui.fitText(adbLast, 18f, 1370f), 460f, 908f, 18f, p.accentLight)
+            Ui.text(c, Ui.fitText(adbLast, 18f, 1370f), 460f, 958f, 18f, p.accentLight)
         }
-        Ui.text(c, "无线 ADB 开启期间，同网段任何设备都能连上车机；不用时请「恢复全部设置」。", 460f, 942f, 18f, p.textFaint)
-        Ui.text(c, "需要 system 包（平台签名 + uid 1000）；普通包只能查看状态。", 460f, 974f, 18f, p.textFaint)
+        Ui.text(c, "无线 ADB 开启期间，同网段任何设备都能连上车机；不用时请「恢复全部设置」。", 460f, 986f, 18f, p.textFaint)
+        Ui.text(c, "需要 system 包（平台签名 + uid 1000）；普通包只能查看状态。", 460f, 1012f, 18f, p.textFaint)
+    }
+
+    private fun copyAdbCommand() {
+        val state = adbState ?: AdbBridge.AdbRuntime.state(context).also { adbState = it }
+        val cmd = AdbDiagnostics.connectCommand(state.localIp)
+        if (cmd.isEmpty()) {
+            toast("未获取到车机局域网 IP，请先连接 Wi-Fi 或开启热点")
+            return
+        }
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val ok = runCatching {
+            manager?.setPrimaryClip(ClipData.newPlainText("adb connect", cmd))
+            true
+        }.getOrDefault(false)
+        Logx.i(LogTags.SYS, "ADB 调试：复制连接命令", "cmd" to cmd, "ok" to ok)
+        toast(if (ok) "已复制：$cmd" else "复制失败")
+    }
+
+    private fun refreshAdbState() {
+        val app = context.applicationContext
+        Thread({
+            val nextState = runCatching { AdbBridge.AdbRuntime.state(app) }.getOrNull()
+            val nextSupport = runCatching { AdbBridge.AdbRuntime.support(app) }.getOrNull()
+            post {
+                if (nextState != null) adbState = nextState
+                if (nextSupport != null) adbSupport = nextSupport
+                adbLast = "状态已刷新"
+                invalidate()
+            }
+        }, "adb-refresh").apply { isDaemon = true }.start()
     }
 
     private fun runAdbAction(action: String, block: (AdbController) -> AdbOutcome) {

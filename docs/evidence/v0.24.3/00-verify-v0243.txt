@@ -1,0 +1,96 @@
+e03-launcher v0.24.3 验收记录 2026-12-17
+
+== 需求 ==
+1. 卸载的提示有问题：明明已经卸载了却提示卸载失败（用户截图 00-user-report-uninstall-failure.png：HY仪表方控助手）。
+2. 完善「ADB 调试」页面，后续通过它做真机联调开发（原理/方案自行调研把握）。
+3. 调研真机联调开发除了 ADB 还有什么方式、哪些可以集成到系统里（见 docs/调研案例.md §15，72 例）。
+
+== 1. 卸载误报：根因与修复 ==
+复现（MuMu emulator-5562，Android 12，修复前 0.24.2/27）：
+- 长按 HY仪表方控助手 → 卸载 → 确认；实际包已移除（pm list packages 无 com.hyphp.playkeytool，Download/E03Backup 已生成备份），
+  但日志：`E03/Sys 应用管理：卸载结果 pkg=com.hyphp.playkeytool status=1`（PackageInstaller.STATUS_FAILURE），
+  Toast「卸载失败「HY仪表方控助手」」。
+根因：
+- AppManager.uninstall/installApk 的结果回调 PendingIntent 带 FLAG_IMMUTABLE。系统需把 EXTRA_STATUS / EXTRA_STATUS_MESSAGE 等 extras
+  fill-in 写入回调 Intent；Android 12（API 31）起不可变 PendingIntent 不会合并发送方 fill-in extras，
+  回调 getIntExtra(EXTRA_STATUS, STATUS_FAILURE) 取到默认值 1，实际成功也判失败。
+修复（core/AppManager.kt）：
+- PendingIntentFlags.resultUpdate()：API 31+ 显式 FLAG_MUTABLE(0x02000000，compileSdk 29 无常量)，API<31 使用 FLAG_UPDATE_CURRENT；
+  uninstall 与 installApk 共用。
+- uninstallSucceeded(status, stillInstalled)：status==STATUS_SUCCESS || 包已不在 才算成功（兜底个别 ROM 丢失 extras），日志补充 stillInstalled/ok。
+- DrawerPage / AppManagerPage：去掉「正在卸载…」中间 Toast，避免排队遮挡最终结果（成功/失败 Toast 立即出现）。
+- AppManagerTest 新增 uninstallSucceeded 3 断言。
+实测（修复后 0.24.3/28）：
+- 抽屉卸载 HY仪表方控助手：`应用管理：卸载结果 pkg=com.hyphp.playkeytool status=0 stillInstalled=false ok=true`；
+  抽屉 18→17 个应用，立即弹「已卸载「HY仪表方控助手」」（截图 01-drawer-uninstall-success.png）。
+- 应用管理「安装/恢复」装回 HY 备份：`应用管理：安装 APK ... ok=true status=0 msg=INSTALL_SUCCEEDED`，
+  Toast「…安装成功」（截图 06-install-apk-success.png），安装回调未回归。
+
+== 2. ADB 调试（真机联调增强） ==
+调研结论（详见 docs/调研案例.md §15）：
+- 真机联调主路径仍是 ADB（Android Studio 断点/安装、adb logcat、scrcpy、dumpsys）。
+- 领克 E03 为 Android 9/10：无 Android 11 无线调试配对；实测真车 `adb_enabled=1` 不会自动拉起 adbd，
+  需切 USB 功能位（UsbManager.setCurrentFunctions）点火；`ctl.restart=adbd` 不可用时以 USB 功能位先踢后回兜底（已有 AdbAutoStart 说明）。
+- 原页面缺口：不显示电脑侧连接命令；状态只在进入/操作后刷新；localIPv4 可能先取到蜂窝网卡；无线操作未等端口且始终报成功；
+  自动开关只调 enableDebug 与真车链路不一致；开发者选项只尝试 AOSP 组件（车机可能是 com.ecarx.settings）。
+代码改动：
+- core/AdbDebug.kt：
+  - AdbDiagnostics.connectCommand(ip, port=5555)：生成 `adb connect IP:5555`，占位值（<…>）/空返回空串。
+  - enableWirelessSession()：写属性+restartAdbd 后等待 5555 监听；未监听且有 MANAGE_USB 时借 enableUsb 点火再切端口重试；
+    最终仍未监听如实返回失败「无线 ADB 未生效」及 adbd 状态，不再假成功。
+- core/AdbBridge.kt：
+  - localIPv4()：优先 wlan/eth/ap/softap/swlan/rndis/usb 局域网接口，跳过 rmnet/ccmni/pdp/tun/dummy，最后回落其他；无则「<未连接局域网>」。
+  - openDevSettings()：AOSP 开发者组件失败后回落 Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS。
+- ui/pages/SettingsCenter.kt drawAdb()：重排为 4 段并保持 1080 面板内不溢出：
+  - 顶部「联调连接（电脑与车机连同一 Wi-Fi / 热点）」卡片：大号 `adb connect IP:5555` + 「复制命令」按钮（ClipboardManager，Toast+日志），
+    状态行：● 可连接 / ● 未获取局域网 IP / ○ 未就绪；
+  - 当前状态 8 行（身份/开发者选项/USB 调试/ADB 服务/无线端口/本机 5555/恢复记录/前置检查）；
+  - 自动开关 2 行：开启时立即执行完整链路（USB→enableUsbSession；无线→enableWirelessSession）；
+  - 操作 5 按钮：开启 USB 调试 / 开启无线 ADB / 恢复全部设置 / 刷新状态（后台线程重读并显示「状态已刷新」）/ 开发者选项。
+- core/AdbDebugTest.kt（新增）：connectCommand 格式与占位、无线 session USB 点火成功、无 MANAGE_USB 失败并回滚端口快照。
+实测（MuMu emulator-5562，Android 12，0.24.3-system/28，uid 1000）：
+- 打开 ADB 调试页：显示 `adb connect 10.0.2.15:5555`、复制命令按钮、可连接状态、8 行状态、2 开关、5 按钮（截图 02-adb-page.png）。
+- 点「复制命令」：日志 `ADB 调试：复制连接命令 cmd=adb connect 10.0.2.15:5555 ok=true`，Toast「已复制：adb connect 10.0.2.15:5555」（截图 03）。
+- 点「刷新状态」：结果行显示「状态已刷新」，状态重新读取。
+- 点「开启无线 ADB」：日志 `ADB 操作完成 action=开启无线 ADB detail=调试开关已开启；端口已切到 5555；本机 5555 接受连接。`；
+  getprop service.adb.tcp.port=5555，init.svc.adbd=running，adb_enabled=1，development_settings_enabled=1；
+  页面状态 开发者选项/USB 调试=开启、ADB 服务=running、无线端口=5555、恢复记录 调试 有/USB 无/无线 有，Toast「无线 ADB 已开启」（截图 04）。
+- 点「恢复全部设置」：恢复原值并重启 adbd（模拟器 adb 连接断开，经 MuMuManager 重启模拟器恢复；非应用崩溃），
+  重启后验证 service.adb.tcp.port 空、adb_enabled=0、development_settings_enabled=null、恢复记录 无/无/无（截图 05）。
+- 开发者选项按钮：点击后触发系统开发者选项入口（开发者选项未开启时系统 Toast「请先启用开发者选项。」）。
+- crash buffer 本应用 0 条。
+
+== 3. 真机联调替代方案调研（72 例，详见 docs/调研案例.md §15） ==
+分类：ADB/本地特权桥 19 例、镜像/远程控制/设备农场 18 例、日志/崩溃/性能 14 例、DevTools/协议/抓包 12 例、
+Android 平台能力与项目既有基础 9 例。
+结论（按集成可行性）：
+1) 继续以 ADB 为主（PC 生态最完整）；本轮已补齐车机侧一键连接与状态可见性。
+2) 最值得内置的非 ADB 方案：复用 LanServer 做受保护局域网 Web 调试台（实时 logcat/状态/截图/常用操作，浏览器即用），
+   参考 ws-scrcpy / STF / atx-agent / ADB Master / LogFox。
+3) 其次：MediaProjection/VirtualDisplay 截屏投屏 + INJECT_EVENTS 远程控制（参考 scrcpy/minicap/minitouch/RustDesk）。
+4) 云端诊断包上传（复用诊断 ZIP + muxuetianyin.cn 后端）；USB 网络共享（RNDIS）+ ADB 兜底；root/内核方案仅备选。
+5) 不采纳：Shizuku/Sui（已有 system 身份）、uiautomator/Appium/Layout Inspector 直接用于 Canvas 桌面（无控件树）、热更新。
+
+== 构建与单测 ==
+JVM 单测：14 类 / 74 条，failures=0 errors=0（新增 AdbDebugTest 3 条 + AppManagerTest uninstallSucceeded 1 条）
+三变体（离线构建，apksigner verify 通过）：
+  debug   app-debug.apk    bytes=5083180 sha256=e614542ee3307635dd3990f558e566ea808817302aeacc363dbee8091cb7b18c
+  release app-release.apk  bytes=4332261 sha256=da236007e80367171253bcd340e030d65a78814a32d913790a31cc3a6e7c6113
+  system  app-system.apk   bytes=4333557 sha256=31297eb366da1bab8ef34569cca7a324bac344022925130502f145abdace75a6
+  （release/system 签名 c8a2e9bc…92ab8，system versionName=0.24.3-system / versionCode=28）
+
+== 线上发布（muxuetianyin.cn） ==
+上传 e03-launcher-0.24.3-system.apk 至 /www/wwwroot/muxeutianyin.cn/launcher/apk/（sha256 与本地一致 31297eb3…ce75a6），删除旧 e03-launcher-0.24.2-system.apk；
+更新并重跑 pgsql/launcher_cloud_seed.sql：biz_launcher_version 28 / 0.24.3 / 4333557 / sha256=31297eb3…ce75a6 / published_at 2026-12-17 11:18:51；
+GET /app-api/launcher/update/check?versionCode=27&platform=e03&channel=stable -> hasUpdate=true latestVersionCode=28 latestVersionName=0.24.3；
+GET /app-api/launcher/app/list -> 高德地图/ES文件浏览器 2 款保持；新包 Range http=206；旧 0.24.2 包 http=404。
+
+== 截图 ==
+00-user-report-uninstall-failure.png  用户反馈：卸载后 Toast 卸载失败
+00-user-report-adb-page.png           用户反馈：原 ADB 调试页
+01-drawer-uninstall-success.png       修复后卸载 HY仪表方控助手：抽屉 17 个应用 + Toast「已卸载「HY仪表方控助手」」
+02-adb-page.png                       新版 ADB 调试页：联调连接卡片 + 当前状态 + 自动开关 + 5 按钮
+03-adb-copy-command.png               点击复制命令 Toast「已复制：adb connect 10.0.2.15:5555」
+04-adb-wireless-enabled.png           开启无线 ADB 后：开发者选项/USB 调试开启、端口 5555、恢复记录有、Toast
+05-adb-restored.png                   恢复全部设置并重启模拟器后：原值恢复、恢复记录清空
+06-install-apk-success.png            应用管理安装备份 APK：Toast「…安装成功」
