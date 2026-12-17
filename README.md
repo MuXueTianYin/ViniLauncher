@@ -64,7 +64,8 @@
 - 无平台密钥时 `release/system` 回落 debug 签名并告警，**仅限模拟器验证**。
 - **debug 与 system 权限差异（v0.15.0 重点）**：Android Studio/IDE 直接运行的是 `app-debug.apk`（debug 证书、普通应用 uid，例如 10043），没有 `INTERNAL_SYSTEM_WINDOW` / `INJECT_EVENTS` 等平台签名级权限，分屏内嵌、悬浮 Dock、系统策略等会受限；分屏页会提示「分屏需安装 system 版（平台签名）」并支持全屏打开高德。MuMu 请安装 `app-system.apk`（uid 1000；本机 `platform-key/platform.jks` 匹配 MuMu 平台证书）；真车 E03 用 OEM 平台密钥 `-PplatformKeyDir` / `PLATFORM_KEY_DIR` 构建 `:app:assembleSystem`，安装后用 `dumpsys package com.e03.launcher | grep userId` 确认是 1000。
 - 本机 MuMu Android 12（按 `adb devices` 结果选择序列号） `adb -s 127.0.0.1:16512 install -r app/build/outputs/apk/system/app-system.apk`，启动 `am start -W -n com.e03.launcher/.MainActivity`。MuMu 平台证书为 AOSP testkey；Android 9/10 兼容用 `e03_api28`/`e03_api29` Google Play x86 镜像 AVD（见 [docs/配置.md](docs/配置.md)）。
-- 安装辅助：`tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]`。
+- **覆盖升级（勿卸载）**：模拟器/车机已装 `system` 包时，日常更新只打 `.\gradlew.bat :app:assembleSystem --offline`，再 `adb -s <序列号> install -r app\build\outputs\apk\system\app-system.apk` 即可直接覆盖（同平台签名、同 `sharedUserId=android.uid.system`，桌面正在运行也不影响，设置与壁纸数据保留）。`app-debug.apk`（debug 证书、无 sharedUserId）和 `app-release.apk`（无 sharedUserId）与已装 `system` 包签名/共享用户不一致，覆盖会失败并提示卸载重装——不要混装。确实需要换签名/变体时才卸载：`adb -s <序列号> uninstall com.e03.launcher`（系统自动回到模拟器自带桌面）→ 再安装新包 → `adb -s <序列号> shell am start -W -n com.e03.launcher/.MainActivity`（默认桌面丢失时执行 `adb shell cmd package set-home-activity com.e03.launcher/.MainActivity`）。
+- 安装辅助：`tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]`（默认安装 `app-system.apk`，`--set-home` 顺带设为默认桌面）。
 
 ## 目录结构
 
