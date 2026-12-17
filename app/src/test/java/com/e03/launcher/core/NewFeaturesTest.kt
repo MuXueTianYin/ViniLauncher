@@ -32,6 +32,15 @@ class LyricsTest {
         assertNull(LrcParser.parse("没有时间戳的歌词"))
         assertNull(LrcParser.parse(null))
     }
+
+    @Test
+    fun playbackPositionExtrapolatesWithRealtimeAndSpeed() {
+        assertEquals(1500L, extrapolatePositionMs(1000L, 5000L, 5500L, 1f, 0L))
+        assertEquals(2000L, extrapolatePositionMs(1000L, 5000L, 5800L, 1.25f, 0L))
+        assertEquals(1000L, extrapolatePositionMs(1000L, 5000L, 4500L, 1f, 0L))
+        assertEquals(9000L, extrapolatePositionMs(8000L, 0L, 100000L, 1f, 9000L))
+        assertEquals(1500L, extrapolatePositionMs(1000L, 5000L, 5500L, 0f, 0L))
+    }
 }
 
 class Camera360PolicyTest {

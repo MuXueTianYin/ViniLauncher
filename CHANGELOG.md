@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.26.7] - 2026-12-18
+
+优化歌词高亮/进度同步：修复时间基准与倍速、增加 20fps 本地歌词推进与会话事件即时回调。
+
+### 变更
+
+- **修复位置时间基准与倍速（`core/media/MediaBridge.kt`、`core/Lyrics.kt`）**：
+  - 新增纯函数 `extrapolatePositionMs(baseMs, updateTimeMs, nowMs, speed, durationMs)`：elapsed 截断负值、speed 非法/为 0 回退 1x、结果限制在 `[0, duration]`。
+  - `MediaBridge.snapshot()` 原用 `SystemClock.uptimeMillis() - lastPositionUpdateTime`，但 `PlaybackState` 的 `updateTime` 是 `SystemClock.elapsedRealtime()` 时基（AOSP `PlaybackState.java` 文档确认），休眠后会造成负值/位置冻结或滞后；现改用 `elapsedRealtime()` 并乘 `playbackSpeed`，快照新增 `playbackSpeed`。
+  - QQ 通道记录 `qqReceivedAt`，`qqSnapshot` 在广播间隔内按倍速 1x 补间 `curr_time`，避免歌词静止。
+- **新增会话变化即时回调**：`MediaBridge.onSessionStateChanged` + `bindControllerCallback()` 为选中 `MediaController` 注册 `onPlaybackStateChanged/onMetadataChanged`，切会话时反注册旧回调；QQ 新广播也触发；桌面收到后立即 `syncMediaState()`，暂停/播放/切歌/seek 不再等 1 秒轮询。
+- **桌面 20fps 歌词推进（`ui/LauncherView.kt`）**：
+  - 抽出 `syncMediaState()` 并记录锚点（位置、elapsedRealtime、倍速）；新增 `mediaTicker`（`MEDIA_TICK_MS=50L`），仅在桌面可见、无浮层、播放中且有歌词时运行（首页看歌词开关、第二页看是否音乐卡模式），本地锚点推算位置并重算 `lyricIndex/lyricWipe`，只重绘当前页/Dock/悬浮 Dock，不重复拉取封面元数据。
+  - `onResume` 立即同步；`showPage`/`closeOverlay`/`invalidateMedia` 调度 ticker；`showOverlay`/`onLauncherStopped`/`onLauncherDestroyed`/`onDetachedFromWindow` 停止 ticker；`seekMedia` 更新锚点；原 1 秒 ticker 继续负责时钟/天气/导航/车控与 InstrumentBridge 上报。
+- **单测**：`LyricsTest` 新增 `playbackPositionExtrapolatesWithRealtimeAndSpeed`；总 93 条 / 17 类。
+- 版本：`0.26.6`（36）→ `0.26.7`（37）。
+
+### 验证
+
+- 93 条 JVM 单测（17 类）全部通过；三变体 + 车机副本验签通过：debug 5,247,456 B（`2d8ef9e2…b7b939f0`）、release 4,467,125 B（`160dc82a…f74ef698`）、system/车机副本 4,468,421 B（`1e5bc0bd…d8c6520daf`）。
+- MuMu emulator-5560 安装 `0.26.7-system`（versionCode 37，uid 1000），网易云音乐播放《演员》《谢谢一辈子》：首页逐字高亮连续推进并正确切行（间隔约 1 秒两张截图对比）、第二页音乐卡同步高亮、切歌自动更新；暂停→播放状态 3→2→3 即时同步；CPU 约 3.7%、无崩溃/ANR。证据 [00-verify-v0267.txt](docs/evidence/v0.26.7/00-verify-v0267.txt) + 3 张截图。
+
 ## [0.26.6] - 2026-12-18
 
 修复常驻底部状态栏（Dock 悬浮窗）未使用最高层级的问题：system 包改为 `TYPE_SYSTEM_ERROR(2010)`，覆盖所有应用与系统栏。

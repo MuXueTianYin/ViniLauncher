@@ -1,12 +1,21 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.6
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.7
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.26.6`（`versionCode 36`，单一来源 `version.properties`）
+- 版本：`0.26.7`（`versionCode 37`，单一来源 `version.properties`）
 - 更新：2026-12-18
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.7 要点
+
+- **歌词高亮/进度跟手优化**：歌词刷新由 1 秒轮询提升为播放中 **50ms（约 20fps）本地锚点推进**，只重绘当前页与 Dock、不重复拉取封面元数据；首页与第二页音乐卡歌词逐字高亮连续推进、切行及时。
+- **修复时间基准与倍速**：`PlaybackState.lastPositionUpdateTime` 是 `SystemClock.elapsedRealtime()` 时基，旧代码误用 `uptimeMillis()` 会在休眠后导致进度/歌词冻结或滞后；改统一走 `extrapolatePositionMs()` 并乘 `playbackSpeed`。QQ 通道新增广播时间戳补间。
+- **会话事件即时响应**：注册 `MediaController.Callback`（播放状态/元数据）与 QQ 广播回调，暂停/播放/切歌/seek 立即刷新歌词进度，不再等 1 秒轮询。
+- 实测网易云音乐《演员》《谢谢一辈子》：逐字蓝色高亮连续推进、正确切行；暂停/播放即时切换；CPU 约 3.7%、无崩溃。
+
+[本地检查记录](docs/evidence/v0.26.7/00-verify-v0267.txt)
 
 ## v0.26.6 要点
 
@@ -95,13 +104,13 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | v0.26.6 debug 共 92 条（17 类），全部通过 |
-| 三变体构建 | `debug/viniLauncher.apk` 5,239,948 B、`release/viniLauncher.apk` 4,461,441 B、`system/viniLauncher.apk` 4,462,741 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `16fb2ed2…8547685679`） |
+| JVM 单测 | v0.26.7 debug 共 93 条（17 类），全部通过 |
+| 三变体构建 | `debug/viniLauncher.apk` 5,247,456 B、`release/viniLauncher.apk` 4,467,125 B、`system/viniLauncher.apk` 4,468,421 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `1e5bc0bd…d8c6520daf`） |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
-| MuMu | v0.26.6 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.6-system，versionCode 36，uid 1000）：网易云音乐全屏时常驻 Dock 为 `TYPE_SYSTEM_ERROR`、`mBaseLayer=271000`，显示在应用/导航栏/状态栏/通知栏之上，点击主页键回桌面正常，单 home 任务（#856）；详见 [v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)。历史验证：v0.26.5 48 设计像素紧凑状态栏与全量面板适配；v0.26.4 重复桌面任务/标签修复；v0.26.3 分屏热切换无占位闪烁等 |
+| MuMu | v0.26.7 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.7-system，versionCode 37，uid 1000）：网易云音乐播放中首页/第二页歌词逐字高亮连续推进并正确切行，暂停/播放/切歌即时同步，CPU 约 3.7%、无崩溃/ANR；详见 [v0.26.7 记录](docs/evidence/v0.26.7/00-verify-v0267.txt)。历史验证：v0.26.6 Dock `TYPE_SYSTEM_ERROR` 最高层级；v0.26.5 48 设计像素状态栏与全量适配；v0.26.4 重复任务/标签修复；v0.26.3 分屏热切换无占位闪烁等 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)、[v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)、[v0.26.4 记录](docs/evidence/v0.26.4/00-verify-v0264.txt)、[v0.26.3 记录](docs/evidence/v0.26.3/00-verify-v0263.txt) 等 |
+| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.7 记录](docs/evidence/v0.26.7/00-verify-v0267.txt)、[v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)、[v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)、[v0.26.4 记录](docs/evidence/v0.26.4/00-verify-v0264.txt) 等 |
 
 ## 功能一览
 
@@ -114,7 +123,7 @@
 | 方控与按键 | 语音键单击/双击/长按 7 种动作（含 360 环影、驾驶模式、忽略 360 5 分钟、启停开关、打开指定应用）；v0.23.0 方控多媒体键接管（静态最高优先级 ecarx 媒体广播 + MEDIA_BUTTON、500ms 去重、直连 MediaBridge、保留语音键分流） |
 | 最近任务 | 真实任务列表/应用图标/任务快照缩略图、内存条、切回、单条关闭、锁定/清空，无权限时降级 |
 | 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开；**v0.24.2 长按应用图标弹出 iOS/macOS 风格毛玻璃上下文菜单：应用详情 / 强制停止 / 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载（红色末项，卸载前自动备份 APK，危险操作二次确认，受保护应用自动隐藏不可用项）；v0.24.3 卸载结果回调修复（Android 12+ 可变 PendingIntent + 包状态复核，不再误报失败）** |
-| 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词；**v0.22.0 开机自启动状态机**（多触发点 + 10s 轮询重试 + 自动补齐通知使用权）；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
+| 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词（**v0.26.7 歌词 50ms 本地推进 + elapsedRealtime/倍速修正 + 会话回调即时同步**）；**v0.22.0 开机自启动状态机**（多触发点 + 10s 轮询重试 + 自动补齐通知使用权）；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
 | 壁纸 | 9 张 `drawable-nodpi` 原创风景（WebP 1672×941，质量 86）+ 夜间罩层；自定义静态日/夜图；视频/GIF 动图壁纸日/夜导入；预设轮播（15s/30s/1min/5min）；优先级 GIF > 视频 > 自定义 > 预设 |
 | 设置中心 | 双栏可滚动 Canvas 设置：启动与开机（v0.23.0 开机启动应用开关/延时/选择页）、按键增强（v0.23.0 7 动作 + 方控多媒体键接管；v0.24.0 自测操作按钮行 UI 优化）、方控仪表（v0.23.0 MediaCenter 桥 + DIM 导航/媒体投屏）、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、应用（应用管理 + 自启动管理，含统计概览；v0.23.0 应用管理安装/恢复备份/卸载前备份）、局域网传输、**云端应用（v0.24.0 货架列表/下载进度/静默安装；v0.24.1 高德地图/ES文件浏览器、去掉来源网址）、在线更新（v0.24.0 检查/更新日志/下载/静默安装；v0.24.1 去掉来源网址）**、氛围灯、360 环影（独立开关 + 模拟输入；v0.23.1 移除挡位联动、合并左右转向灯、去掉界面参考来源标注）、启停控制（v0.23.0 持续守护）、空调联动（v0.23.0 自动内外循环）、车辆信息、自动热点、**ADB 调试（v0.24.3 联调连接卡片 `adb connect IP:5555` 一键复制 / 刷新状态 / 局域网 IP 优先 / 无线 USB 点火兜底与失败提示 / 自动开关完整链路）**、原厂设置、默认设置（权限自检清单 + 一键申请；媒体授权自动开启）、环境优化（权限检测 + 360 车机卫士/官方 OTA 禁用恢复）、系统诊断、重启车机（重启/关机多路径 + 尝试记录）、诊断日志（v0.19.0 排版优化）、关于（v0.24.1 可滚动，新增作者 Suzuriel 与免责声明） |
 | 默认桌面与后台 | `HomeGuard` 启动强制默认 HOME（可关）；`SystemPolicy` 隐藏状态栏/导航栏；`LauncherBackendService` 前台保活；`BootReceiver` 开机自启；诊断日志落盘与导出；**v0.26.4 桌面单任务归一化：内部拉起统一使用 `homeIntent`（MAIN+HOME），非 HOME 启动自动转入 HOME 任务并结束标准任务，清理同包重复任务与 MuMu 重复标签** |

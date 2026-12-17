@@ -1,5 +1,16 @@
 package com.e03.launcher.core
 
+/**
+ * 根据基准播放位置、更新时间（SystemClock.elapsedRealtime 时基）与倍速推算当前位置。
+ * 用于 MediaSession 快照与桌面歌词高频进度共用，避免 uptime/elapsed 时基混用或倍速导致歌词滞后。
+ */
+fun extrapolatePositionMs(baseMs: Long, updateTimeMs: Long, nowMs: Long, speed: Float, durationMs: Long): Long {
+    val elapsed = (nowMs - updateTimeMs).coerceAtLeast(0L)
+    val rate = if (speed.isFinite() && speed > 0f) speed else 1f
+    val pos = baseMs.coerceAtLeast(0L) + (elapsed * rate).toLong()
+    return if (durationMs > 0L) pos.coerceIn(0L, durationMs) else pos
+}
+
 data class LyricLine(val timeMs: Long, val text: String)
 
 data class LyricTimeline(val lines: List<LyricLine>) {

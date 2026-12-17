@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import com.e03.launcher.core.LrcParser
 import com.e03.launcher.core.LyricTimeline
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.extrapolatePositionMs
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 
@@ -34,6 +35,7 @@ data class MediaSnapshot(
     val lyricIndex: Int = -1,
     val lyricWipe: Float = 0f,
     val lyricPending: Boolean = false,
+    val playbackSpeed: Float = 1f,
 )
 
 /** 标准 MediaSession + QQ/网易云车机版专用通道；无会话/无权限时显示空态，不再用本地模拟媒体。 */
@@ -43,10 +45,15 @@ object MediaBridge {
     private var manager: MediaSessionManager? = null
     private var listener: ComponentName? = null
     private var controller: MediaController? = null
+    private var boundController: MediaController? = null
+    private var boundCallback: MediaController.Callback? = null
     private var qqPayload: QqBridge.Payload? = null
+    private var qqReceivedAt = 0L
     private var lastPkg: String = ""
     private var lastLrc: String? = null
     private var lastTimeline: LyricTimeline? = null
+    /** 媒体会话/QQ 播放状态或元数据变化回调（由桌面立即同步快照并驱动高频歌词高亮）。 */
+    var onSessionStateChanged: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private var autoLaunchRunning = false
     private var autoLaunchDone = false
@@ -66,7 +73,11 @@ object MediaBridge {
         lastPkg = prefs?.stringValue("last_media_pkg", "") ?: ""
         listener = ComponentName(application, MediaNotificationListener::class.java)
         manager = application.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-        QqBridge.start(application) { payload -> qqPayload = payload }
+        QqBridge.start(application) { payload ->
+            qqPayload = payload
+            qqReceivedAt = SystemClock.elapsedRealtime()
+            onSessionStateChanged?.invoke()
+        }
         if (prefs?.musicSource == "qq") QqBridge.openSendDoor(application)
         invalidate()
     }
@@ -82,11 +93,34 @@ object MediaBridge {
                 runCatching { msm.getActiveSessions(null) }.getOrDefault(emptyList())
             }
             val preferred = preferredPackage()
-            controller = sessions.firstOrNull { preferred != null && it.packageName == preferred && usable(it) }
+            val chosen = sessions.firstOrNull { preferred != null && it.packageName == preferred && usable(it) }
                 ?: sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING && usable(it) }
                 ?: sessions.firstOrNull { usable(it) }
                 ?: sessions.firstOrNull()
+            controller = chosen
+            bindControllerCallback(chosen)
         }
+    }
+
+    /** 订阅绑定会话的播放状态/元数据变化，暂停、切歌、seek 后立即刷新歌词与进度。 */
+    private fun bindControllerCallback(c: MediaController?) {
+        if (c === boundController) return
+        val oldC = boundController
+        val oldCb = boundCallback
+        boundController = c
+        boundCallback = null
+        if (oldC != null && oldCb != null) runCatching { oldC.unregisterCallback(oldCb) }
+        if (c == null) return
+        val cb = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                onSessionStateChanged?.invoke()
+            }
+
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                onSessionStateChanged?.invoke()
+            }
+        }
+        runCatching { c.registerCallback(cb) }.onSuccess { boundCallback = cb }
     }
 
     private fun usable(c: MediaController): Boolean {
@@ -117,11 +151,14 @@ object MediaBridge {
         val sourceId = MediaSources.resolveSourceId(MediaSources.idForPackage(pkg), selectedId)
         val duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf { it > 0L } ?: 0L
         val state = c.playbackState
+        val playing = state?.state == PlaybackState.STATE_PLAYING
         val base = state?.position?.coerceAtLeast(0L) ?: 0L
-        val elapsed = if (state?.state == PlaybackState.STATE_PLAYING) {
-            (SystemClock.uptimeMillis() - state.lastPositionUpdateTime).coerceAtLeast(0L)
-        } else 0L
-        val position = if (duration > 0L) (base + elapsed).coerceAtMost(duration) else base + elapsed
+        val speed = state?.playbackSpeed?.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val position = if (playing) {
+            extrapolatePositionMs(base, state?.lastPositionUpdateTime ?: 0L, SystemClock.elapsedRealtime(), speed, duration)
+        } else {
+            if (duration > 0L) base.coerceAtMost(duration) else base
+        }
         val embedded = embeddedLyric(meta)
         val lyrics = parsedLyrics(embedded) ?: OnlineLyrics.cached(title, artist)
         val onlineAllowed = prefs?.onlineLyricEnabled != false
@@ -133,7 +170,7 @@ object MediaBridge {
             title = title,
             artist = artist,
             source = MediaSources.byId(sourceId).label,
-            playing = state?.state == PlaybackState.STATE_PLAYING,
+            playing = playing,
             positionMs = position,
             durationMs = duration,
             artwork = runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) }.getOrNull(),
@@ -143,6 +180,7 @@ object MediaBridge {
             lyricIndex = index,
             lyricWipe = if (lyrics != null && index >= 0) lyrics.wipeFraction(position, index, duration) else 0f,
             lyricPending = lyrics == null && onlineAllowed && OnlineLyrics.isPending(title, artist),
+            playbackSpeed = if (playing) speed else 1f,
         )
     }
 
@@ -152,20 +190,26 @@ object MediaBridge {
         if (lyrics == null && onlineAllowed && qq.title.isNotBlank()) {
             OnlineLyrics.request(qq.title, qq.artist) { invalidate() }
         }
-        val index = lyrics?.indexAt(qq.positionMs) ?: -1
+        val position = if (qq.playing) {
+            val at = qqReceivedAt.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+            extrapolatePositionMs(qq.positionMs, at, SystemClock.elapsedRealtime(), 1f, qq.durationMs)
+        } else {
+            if (qq.durationMs > 0L) qq.positionMs.coerceAtMost(qq.durationMs) else qq.positionMs
+        }
+        val index = lyrics?.indexAt(position) ?: -1
         return MediaSnapshot(
             title = qq.title.ifBlank { "QQ音乐" },
             artist = qq.artist,
             source = MediaSources.byId(MediaSources.resolveSourceId(selectedId, selectedId)).label,
             playing = qq.playing,
-            positionMs = qq.positionMs,
+            positionMs = position,
             durationMs = qq.durationMs,
             artwork = null,
             pkg = QqBridge.PACKAGE,
             sourceId = "qq",
             lyrics = lyrics,
             lyricIndex = index,
-            lyricWipe = if (lyrics != null && index >= 0) lyrics.wipeFraction(qq.positionMs, index, qq.durationMs) else 0f,
+            lyricWipe = if (lyrics != null && index >= 0) lyrics.wipeFraction(position, index, qq.durationMs) else 0f,
             lyricPending = lyrics == null && onlineAllowed && OnlineLyrics.isPending(qq.title, qq.artist),
         )
     }

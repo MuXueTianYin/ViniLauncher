@@ -28,6 +28,7 @@ import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
+import com.e03.launcher.core.extrapolatePositionMs
 import com.e03.launcher.core.GifWallpaper
 import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
@@ -97,6 +98,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         private const val LOADING_ALPHA = 1f / 255f
         /** 切回分屏先保留上一帧；超过该时长仍无新首帧才显示加载占位，避免几帧闪烁。 */
         private const val SPLIT_LOADING_GRACE_MS = 500L
+        /** 播放中歌词高亮/进度刷新间隔（约 20fps），仅在有歌词且桌面可见时运行。 */
+        private const val MEDIA_TICK_MS = 50L
         const val PAGE_SCENE = 0
         const val PAGE_NAV = 1
         const val PAGE_COUNT = 2
@@ -161,6 +164,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var prewarmScheduled = false
     private var prewarmDone = false
     private val prewarmRunnable = Runnable { runPrewarm() }
+    private var mediaAnchorPos = 0L
+    private var mediaAnchorAt = 0L
+    private var mediaAnchorSpeed = 1f
+    private var mediaTickerScheduled = false
+    private val mediaTicker = object : Runnable {
+        override fun run() {
+            mediaTickerScheduled = false
+            if (!smoothLyricActive()) return
+            tickMediaPosition()
+            if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
+            dock.invalidate()
+            overlayDock?.invalidate()
+            scheduleMediaTicker()
+        }
+    }
 
     // 分屏加载占位延迟：已出过画面的实例在重接期间保留上一帧，500ms 无新首帧才回退占位。
     private var leftFrameReady = false
@@ -235,6 +253,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
     init {
         applyCardStyle()
         cardPreset = cardStore.load()
+        mediaBridge.onSessionStateChanged = {
+            handler.post {
+                syncMediaState()
+                invalidateMedia()
+            }
+        }
         mediaBridge.start(context)
         WeatherBridge.start(context)
         VehicleBridge.start(context)
@@ -483,6 +507,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(ticker)
+        stopMediaTicker()
         handler.removeCallbacks(prewarmRunnable)
         unregisterPackageWatcher()
         AmapNavBridge.stop(context)
@@ -582,6 +607,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         rightEmbed.onHostResumed()
         schedulePrewarm()
         (overlay as? SettingsCenter)?.onHostResume()
+        syncMediaState()
     }
 
     /** Activity.onPause：权限引导打开系统授权页时记录离开状态，返回后由 onHostResume 续接下一步。 */
@@ -648,6 +674,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** Activity.onStop：离开桌面（其他应用前台）时挂出常驻 Dock 悬浮窗。 */
     fun onLauncherStopped() {
         hostForeground = false
+        stopMediaTicker()
         Logx.i(
             LogTags.APP, "桌面退到后台",
             "page" to page,
@@ -662,6 +689,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** Activity.onDestroy：清理悬浮窗，避免窗口泄漏。 */
     fun onLauncherDestroyed() {
         hostForeground = false
+        stopMediaTicker()
         hidePersistentDock()
         overlayDock = null
     }
@@ -1163,6 +1191,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         incoming.animate().alpha(1f).translationX(0f).setDuration(180L).start()
 
         dots.index = next
+        scheduleMediaTicker()
     }
 
     private fun togglePage() {
@@ -1176,11 +1205,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
         addChild(view, 0, 0, Design.W, Design.H)
         view.alpha = 0f
         view.animate().alpha(1f).setDuration(160L).start()
+        stopMediaTicker()
     }
 
     private fun closeOverlay(immediate: Boolean = false) {
         val view = overlay ?: return
         overlay = null
+        scheduleMediaTicker()
         Logx.i(LogTags.APP, "关闭浮层", "view" to view.javaClass.simpleName, "page" to page, "immediate" to immediate)
         view.animate().cancel()
         if (immediate) {
@@ -1654,6 +1685,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         } else {
             m.copy(positionMs = positionMs)
         }
+        mediaAnchorPos = positionMs
+        mediaAnchorAt = SystemClock.elapsedRealtime()
         invalidateMedia()
     }
 
@@ -2054,12 +2087,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private var mediaPollTick = 0
 
-    private fun syncLiveState() {
-        // 没有通知使用权时系统不会回调，靠周期重扫发现新起的播放器（cardesk 同为 2.5s 轮询）
-        mediaPollTick = (mediaPollTick + 1) % 2
-        if (mediaPollTick == 0) mediaBridge.invalidate()
+    private fun syncMediaState() {
         val snapshot = mediaBridge.snapshot()
         if (snapshot != null) {
+            mediaAnchorPos = snapshot.positionMs
+            mediaAnchorAt = SystemClock.elapsedRealtime()
+            mediaAnchorSpeed = snapshot.playbackSpeed
             val previous = state.media
             val sameTrack = previous.real && previous.track.title == snapshot.title &&
                 previous.track.artist == snapshot.artist && previous.track.durationMs == snapshot.durationMs
@@ -2106,6 +2139,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
             state.mediaSource = "未连接播放器"
             InstrumentBridge.update("", "", "", 0L, 0L, false, false)
         }
+        scheduleMediaTicker()
+    }
+
+    private fun syncLiveState() {
+        // 没有通知使用权时系统不会回调，靠周期重扫发现新起的播放器（cardesk 同为 2.5s 轮询）
+        mediaPollTick = (mediaPollTick + 1) % 2
+        if (mediaPollTick == 0) mediaBridge.invalidate()
+        syncMediaState()
 
         val nav = AmapNavBridge.consume()
         state.navActive = nav != null
@@ -2136,7 +2177,38 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun smoothLyricActive(): Boolean {
+        if (!hostForeground || overlay != null) return false
+        val m = state.media
+        if (!m.real || !m.playing || m.lyrics == null) return false
+        return if (page == PAGE_NAV) !rightPanelActive else scene.lyricEnabled
+    }
+
+    private fun scheduleMediaTicker() {
+        if (mediaTickerScheduled || !smoothLyricActive()) return
+        mediaTickerScheduled = true
+        handler.postDelayed(mediaTicker, MEDIA_TICK_MS)
+    }
+
+    private fun stopMediaTicker() {
+        handler.removeCallbacks(mediaTicker)
+        mediaTickerScheduled = false
+    }
+
+    /** 用快照锚点+倍速推算当前位置并重算歌词高亮/擦除进度（不重复拉取封面等元数据）。 */
+    private fun tickMediaPosition() {
+        val m = state.media
+        val tl = m.lyrics ?: return
+        if (!m.playing) return
+        val now = SystemClock.elapsedRealtime()
+        val pos = extrapolatePositionMs(mediaAnchorPos, mediaAnchorAt, now, mediaAnchorSpeed, m.track.durationMs)
+        val idx = tl.indexAt(pos)
+        val wipe = if (idx >= 0) tl.wipeFraction(pos, idx, m.track.durationMs) else 0f
+        state.media = m.copy(positionMs = pos, lyricIndex = idx, lyricWipe = wipe)
+    }
+
     private fun invalidateMedia() {
+        scheduleMediaTicker()
         scene.invalidate()
         nav.invalidate()
         dock.invalidate()

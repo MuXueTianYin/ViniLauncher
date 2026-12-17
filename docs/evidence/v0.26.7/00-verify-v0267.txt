@@ -1,0 +1,83 @@
+# v0.26.7 本地检查记录（2026-12-18）
+
+## 1. 问题定位（歌词高亮反应慢/跟不上）
+
+复核代码后确认 5 处叠加原因：
+
+1. **UI 刷新只有 1 秒一次**：`LauncherView.ticker` 每 1000ms 才调用 `syncLiveState()` 并 `invalidate` 页面；`state.media.lyricIndex/lyricWipe/positionMs` 只在整秒更新，歌词切行最多晚约 1 秒，逐字擦除高亮以 1 秒为单位跳变。
+2. **时间基准用错**：`MediaBridge.snapshot()` 用 `SystemClock.uptimeMillis()` 减 `PlaybackState.lastPositionUpdateTime`，而 Android 的 `PlaybackState.Builder.setState()` 明确使用 `SystemClock.elapsedRealtime()` 时基（AOSP `PlaybackState.java` 文档：`@param updateTime The time in the SystemClock.elapsedRealtime() timebase`）。两者在休眠/深度睡眠后会产生差值，导致 `elapsed` 变负被 `coerceAtLeast(0)` 截成 0、进度与歌词被冻结或滞后。
+3. **忽略播放倍速**：`PlaybackState.getPlaybackSpeed()` 未参与位置推算，1.25x/0.75x 播放时位置与歌词逐渐漂移。
+4. **QQ 音乐通道未补间**：`QqBridge` 仅在收到广播时更新 `curr_time`，`qqSnapshot` 直接使用该静态值，广播间隔内歌词不走。
+5. **无媒体会话回调**：`MediaController.Callback` 未注册，暂停/切歌/seek 后依赖下一次 1 秒轮询才刷新歌词和进度。
+
+## 2. 修复内容
+
+### 2.1 统一位置推算（`core/Lyrics.kt`）
+
+新增纯函数：
+
+```kotlin
+fun extrapolatePositionMs(baseMs: Long, updateTimeMs: Long, nowMs: Long, speed: Float, durationMs: Long): Long {
+    val elapsed = (nowMs - updateTimeMs).coerceAtLeast(0L)
+    val rate = if (speed.isFinite() && speed > 0f) speed else 1f
+    val pos = baseMs.coerceAtLeast(0L) + (elapsed * rate).toLong()
+    return if (durationMs > 0L) pos.coerceIn(0L, durationMs) else pos
+}
+```
+
+### 2.2 媒体桥（`core/media/MediaBridge.kt`）
+
+- `MediaSnapshot` 新增 `playbackSpeed: Float = 1f`。
+- 标准 MediaSession：`playing = state.state == STATE_PLAYING`；`speed = state.playbackSpeed`；位置改用 `extrapolatePositionMs(base, state.lastPositionUpdateTime, SystemClock.elapsedRealtime(), speed, duration)`（暂停时用 base 并限制不超时长）；`lyricIndex`/`lyricWipe` 基于新位置计算；快照携带 `playbackSpeed` 供桌面高频补间。
+- QQ 通道：`QqBridge.start` 回调记录 `qqReceivedAt = SystemClock.elapsedRealtime()`；`qqSnapshot` 在播放中用 `extrapolatePositionMs(qq.positionMs, qqReceivedAt, elapsedRealtime, 1f, qq.durationMs)` 补间。
+- 新增 `onSessionStateChanged` 回调；`bindControllerCallback()` 给当前选中的 `MediaController` 注册 `Callback`（`onPlaybackStateChanged` / `onMetadataChanged`），切会话时正确反注册旧回调；QQ 新广播到达同样触发回调，让桌面立即重新取快照。
+
+### 2.3 桌面高频歌词刷新（`ui/LauncherView.kt`）
+
+- 抽出 `syncMediaState()`：取快照、写入 `state.media`、记录锚点 `mediaAnchorPos/mediaAnchorAt/mediaAnchorSpeed`、更新 `InstrumentBridge`；每次同步后调用 `scheduleMediaTicker()`。
+- 新增 `mediaTicker`，`MEDIA_TICK_MS = 50L`（约 20fps）：仅在 `hostForeground && overlay == null && media.real && media.playing && media.lyrics != null && (page==NAV ? !rightPanelActive : scene.lyricEnabled)` 时运行；用本地锚点 + 倍速调用 `extrapolatePositionMs` 推进 `positionMs` 并重算 `lyricIndex`/`lyricWipe`，只 `invalidate` 当前页、Dock 与悬浮 Dock，不重复拉取封面/元数据。
+- 生命周期/交互：`onResume` 调 `syncMediaState()`；`showPage` / `closeOverlay` / `invalidateMedia` 调度 ticker；`showOverlay` / `onLauncherStopped` / `onLauncherDestroyed` / `onDetachedFromWindow` 停止 ticker；`seekMedia` 更新锚点；`mediaBridge.onSessionStateChanged` → `handler.post { syncMediaState(); invalidateMedia() }`，暂停/播放/切歌/seek 立即刷新。
+- 原 1 秒 ticker 仍负责时钟、天气、导航、车控等低频状态与 `mediaBridge.invalidate()` 轮询；InstrumentBridge 上报仍保持在 `syncMediaState()`（1 秒/回调级），不会以 20Hz 反复写仪表。
+
+### 2.4 单测
+
+`NewFeaturesTest.LyricsTest` 新增 `playbackPositionExtrapolatesWithRealtimeAndSpeed`：
+- 正常 1x：1000ms + (5500-5000) = 1500ms
+- 1.25x：1000 + 800×1.25 = 2000ms
+- now 早于 updateTime：elapsed 截 0 → 1000ms
+- duration=9000 截断 → 9000ms
+- speed=0 回退 1x → 1500ms
+
+总单测 93 条 / 17 类，failures=0 errors=0。
+
+## 3. 构建与产物
+
+```
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL
+```
+
+| 产物 | 大小 | SHA-256 |
+|---|---:|---|
+| `apk/debug/viniLauncher.apk` | 5,247,456 B | `2d8ef9e208370cd1b5ae3e2cb2eebc4470df965f37958e68933ab866b7b939f0` |
+| `apk/release/viniLauncher.apk` | 4,467,125 B | `160dc82a7ee7054e0c2d813a01123b57f2668f83a2eee48833f468d2f74ef698` |
+| `apk/system/viniLauncher.apk` | 4,468,421 B | `1e5bc0bdfc196f4de94df0c25f2917cbcf65b51f2fef9e8d1796bdd8c6520daf` |
+| `apk/release/viniLauncher-车机版.apk` | 4,468,421 B | `1e5bc0bdfc196f4de94df0c25f2917cbcf65b51f2fef9e8d1796bdd8c6520daf` |
+
+车机副本与 system 同字节，验签通过。
+
+## 4. MuMu 实测（emulator-5560，Android 12，1600×900）
+
+安装 `0.26.7-system`（versionCode 37，uid 1000），网易云音乐播放《演员》《谢谢一辈子》含内置时间轴歌词：
+
+- 首页歌词逐字蓝色高亮连续推进：01/02 两张截图间隔约 1 秒，当前句由「要面对最狠毒的嘲讽和羞辱」蓝字约 4 字推进到下一句「人生像一场无本的戏」蓝字约 3 字并正确切行，不再是 1 秒一跳。
+- 第二页音乐卡歌词同样连续擦除高亮（03 截图，当前句「作词：李安修」局部蓝色高亮），切歌后歌曲信息/新歌词自动更新。
+- 播放中 `top` 采样 `com.e03.launcher` CPU 约 3.7%（单次采样），无 ANR/FATAL/AndroidRuntime 异常。
+- 点击暂停/播放：NetEase `PlaybackState` 由 state=3 → state=2（position 245895，updated 7901946）→ state=3（position 246029，updated 7902710），桌面播放图标与歌词状态同步，无崩溃。
+- 设备最终停在桌面（单 home 任务），录音/歌词均正常。
+
+## 5. 限制与说明
+
+- 歌词时间轴本身来自播放器内置歌词或联网 LRC（`OnlineLyrics`）；不同音源/歌曲的歌词时间戳精度与蓝牙/音频输出链路延迟不在本修复范围内，也未新增“歌词偏移”可配置项（不做过度设计）。
+- QQ 音乐车机版通道已加入广播时间戳补间与回调，但当前模拟器未安装 QQ 音乐，未做真机/QQ 实测；逻辑与标准通道共用 `extrapolatePositionMs`。
+- 本轮未回归 Android 9/10 AVD/实车；改动均为标准 MediaSession API 用法（API 21+）。
