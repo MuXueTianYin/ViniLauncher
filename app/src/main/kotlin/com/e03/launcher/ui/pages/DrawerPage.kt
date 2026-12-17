@@ -1,24 +1,34 @@
 package com.e03.launcher.ui.pages
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.Toast
 import com.e03.launcher.core.AppItem
+import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.InstalledApp
+import com.e03.launcher.core.InstalledApps
+import com.e03.launcher.core.ManagedApp
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.Skin
+import com.e03.launcher.core.log.LogTags
+import com.e03.launcher.core.log.Logx
 import com.e03.launcher.ui.AppIcons
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
@@ -32,6 +42,10 @@ import kotlin.math.min
  * 全部应用抽屉（v0.9.0 iOS App Library 风格）：磨砂玻璃面板 + 放大 squircle 图标 +
  * 仅显示应用名（隐藏包名）+ 居中搜索栏 + 6 列纵向滚动 + 点击启动。
  * 也作为「选择快捷应用」的选择器（[pickTitle] 非空时启用），点应用回传 [onPick]。
+ *
+ * v0.24.2：普通抽屉模式长按应用图标弹出 iOS/macOS 风格毛玻璃上下文菜单（应用详情 / 强制停止 /
+ * 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载），危险操作走确认弹窗，核心应用自动隐藏不可用项；
+ * 复用 [AppManager]（卸载前备份 APK、禁用后隐藏可到应用管理恢复）。
  */
 class DrawerPage(
     context: Context,
@@ -42,6 +56,7 @@ class DrawerPage(
     private val showClear: Boolean = false,
     private val clearLabel: String = "清空该格",
     private val onPick: ((InstalledApp?) -> Unit)? = null,
+    private val onMutated: () -> Unit = {},
 ) : EditText(context) {
     private val prefs = Prefs(context)
     private val panel = Ui.rect(48f, 84f, 1872f, 952f)
@@ -64,6 +79,46 @@ class DrawerPage(
     private var scrollVel = 0f
     private var fling = false
     private var flingV = 0f
+
+    // 长按上下文菜单（iOS/macOS 风格）
+    private data class MenuItem(
+        val label: String,
+        val kind: Icons.Kind,
+        val destructive: Boolean = false,
+        val warning: Boolean = false,
+        val dividerBefore: Boolean = false,
+        val action: () -> Unit,
+    )
+
+    private var menuApp: InstalledApp? = null
+    private var menuManaged: ManagedApp? = null
+    private var menuCell: RectF? = null
+    private val menuRect = RectF()
+    private val menuHits = ArrayList<Pair<RectF, () -> Unit>>()
+    private var confirmTitle = ""
+    private var confirmMessage = ""
+    private var confirmOkLabel = "确定"
+    private var confirmDanger = true
+    private var confirmAction: (() -> Unit)? = null
+    private val confirmHits = ArrayList<Pair<RectF, () -> Unit>>()
+    private var pressCandidate: InstalledApp? = null
+    private var pressCell: RectF? = null
+    private var longPressFired = false
+
+    private val longPressRunnable = Runnable {
+        val app = pressCandidate ?: return@Runnable
+        if (onPick != null || menuApp != null || confirmAction != null) return@Runnable
+        menuApp = app
+        menuManaged = runCatching { AppManager.listApps(context).firstOrNull { it.pkg == app.pkg } }.getOrNull()
+        menuCell = pressCell?.let { RectF(it) }
+        confirmAction = null
+        longPressFired = true
+        hideKeyboard()
+        clearFocus()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        Logx.i(LogTags.SYS, "应用抽屉：长按打开操作菜单", "pkg" to app.pkg, "label" to app.label)
+        invalidate()
+    }
 
     private val flingRunnable = object : Runnable {
         override fun run() {
@@ -113,8 +168,20 @@ class DrawerPage(
     /** 应用安装/卸载/更新后原地刷新列表（保留当前搜索词与浏览状态）。 */
     fun updateApps(newApps: List<InstalledApp>) {
         apps = newApps
+        val current = menuApp
+        if (current != null && newApps.none { it.pkg == current.pkg }) {
+            menuApp = null
+            menuManaged = null
+            menuCell = null
+            confirmAction = null
+        }
         scrollY = scrollY.coerceIn(0f, maxScroll)
         invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPressRunnable)
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -131,7 +198,7 @@ class DrawerPage(
         val subtitle = if (pickMode) {
             "共 ${apps.size} 个应用 · 点击选择，可输入关键字搜索"
         } else {
-            "共 ${apps.size} 个应用 · 输入关键字搜索，点击图标启动"
+            "共 ${apps.size} 个应用 · 点击启动，长按图标可管理，支持搜索"
         }
         Ui.text(canvas, subtitle, 108f, 198f, 20f, p.textDim)
 
@@ -209,9 +276,12 @@ class DrawerPage(
             shown.isEmpty() -> "没有匹配的应用"
             maxScroll > 0f -> "共 ${shown.size} 个匹配应用 · 上下滑动查看更多"
             pickMode -> "点击应用即可选择"
-            else -> "点击应用图标即可启动"
+            else -> "点击应用图标即可启动 · 长按图标可管理"
         }
         Ui.text(canvas, footer, panel.centerX(), 922f, 19f, p.textDim, align = Ui.Align.CENTER)
+
+        if (menuApp != null && !pickMode) drawAppMenu(canvas)
+        if (confirmAction != null) drawConfirm(canvas)
     }
 
     private fun drawIcon(canvas: Canvas, app: InstalledApp, tile: RectF, index: Int) {
@@ -230,7 +300,306 @@ class DrawerPage(
         AppIcons.draw(canvas, tile, AppItem(app.label, app.pkg.hashCode()), index)
     }
 
+    // ------------------------------------------------------------------ 长按上下文菜单（iOS/macOS 风格）
+
+    private fun drawAppMenu(canvas: Canvas) {
+        val app = menuApp ?: return
+        val p = Skin.pal
+        val managed = menuManaged
+        val protectedApp = AppManager.isProtected(context, app.pkg)
+        val enabled = managed?.enabled ?: true
+
+        // 仅列出当前可用操作（遵循 HIG：隐藏不可用项而不是置灰）；破坏性操作放最后并标红
+        val items = ArrayList<MenuItem>()
+        items.add(MenuItem("应用详情", Icons.Kind.INFO) { actionDetails(app) })
+        if (!protectedApp) {
+            items.add(MenuItem("强制停止", Icons.Kind.POWER) { actionForceStop(app) })
+            items.add(MenuItem("清除缓存", Icons.Kind.FILE) { actionClearCache(app) })
+            if (enabled) {
+                items.add(MenuItem("禁用（冻结）", Icons.Kind.LOCK, warning = true, dividerBefore = true) { confirmDisable(app) })
+            } else {
+                items.add(MenuItem("启用", Icons.Kind.CHECK, dividerBefore = true) { applyEnabled(app, true) })
+            }
+            items.add(MenuItem("清除数据", Icons.Kind.WRENCH, warning = true) { confirmClearData(app) })
+            items.add(MenuItem("卸载", Icons.Kind.TRASH, destructive = true, dividerBefore = true) { confirmUninstall(app) })
+        } else {
+            items.add(MenuItem("清除缓存", Icons.Kind.FILE) { actionClearCache(app) })
+        }
+
+        val width = 384f
+        val padV = 10f
+        val headerH = 104f
+        val rowH = 54f
+        val divH = 13f
+        var height = padV + headerH + 2f
+        for (item in items) {
+            if (item.dividerBefore) height += divH
+            height += rowH
+        }
+        height += padV
+
+        val cell = menuCell
+        val innerL = panel.left + 16f
+        val innerR = panel.right - 16f
+        val innerT = panel.top + 16f
+        val innerB = panel.bottom - 16f
+        val left = if (cell != null && cell.right + 24f + width <= innerR) {
+            cell.right + 24f
+        } else if (cell != null) {
+            (cell.left - 24f - width).coerceAtLeast(innerL)
+        } else {
+            panel.centerX() - width / 2f
+        }.coerceIn(innerL, innerR - width)
+        val top = if (cell != null) cell.centerY() - height / 2f else panel.centerY() - height / 2f
+        val menuTop = top.coerceIn(innerT, innerB - height)
+        menuRect.set(left, menuTop, left + width, menuTop + height)
+
+        Ui.fillRound(canvas, panel, 44f, 0x66000000)
+        Ui.card(canvas, menuRect, 28f, strong = true)
+
+        val iconTile = Ui.rect(left + 22f, menuTop + padV + 14f, left + 22f + 64f, menuTop + padV + 78f)
+        Ui.fillRound(canvas, Ui.rect(iconTile.left - 3f, iconTile.top - 3f, iconTile.right + 3f, iconTile.bottom + 3f), 18f, Ui.withAlpha(p.text, 0x10))
+        drawIcon(canvas, app, iconTile, 0)
+        Ui.text(canvas, Ui.fitText(app.label, 24f, width - 126f, bold = true), left + 104f, menuTop + padV + 30f, 24f, p.text, bold = true)
+        val meta = if (managed != null) {
+            val ver = managed.versionName.ifBlank { "?" }
+            "v$ver · ${app.pkg}"
+        } else {
+            app.pkg
+        }
+        Ui.text(canvas, Ui.fitText(meta, 15f, width - 122f), left + 104f, menuTop + padV + 60f, 15f, p.textDim)
+        val lineColor = Ui.withAlpha(p.text, 0x1A)
+        Ui.line(canvas, left + 18f, menuTop + padV + headerH - 6f, left + width - 18f, menuTop + padV + headerH - 6f, lineColor, 1f)
+
+        menuHits.clear()
+        var y = menuTop + padV + headerH + 2f
+        for (item in items) {
+            if (item.dividerBefore) {
+                Ui.line(canvas, left + 18f, y + 6f, left + width - 18f, y + 6f, lineColor, 1f)
+                y += divH
+            }
+            val row = Ui.rect(left + 8f, y, left + width - 8f, y + rowH)
+            val tint = when {
+                item.destructive -> p.danger
+                item.warning -> p.warn
+                else -> p.text
+            }
+            val cy = y + rowH / 2f
+            Ui.circle(canvas, left + 38f, cy, 18f, Ui.withAlpha(tint, 0x16))
+            Icons.draw(canvas, item.kind, left + 38f, cy, 20f, tint)
+            Ui.text(canvas, item.label, left + 68f, cy, 21f, tint, bold = item.destructive)
+            menuHits.add(row to item.action)
+            y += rowH
+        }
+    }
+
+    private fun drawConfirm(canvas: Canvas) {
+        val p = Skin.pal
+        confirmHits.clear()
+        Ui.fillRound(canvas, panel, 44f, 0x99000000.toInt())
+        val w = 760f
+        val h = 320f
+        val rect = Ui.rect(panel.centerX() - w / 2f, panel.centerY() - h / 2f, panel.centerX() + w / 2f, panel.centerY() + h / 2f)
+        Ui.card(canvas, rect, 30f, strong = true)
+        Ui.text(canvas, Ui.fitText(confirmTitle, 28f, w - 88f, bold = true), rect.left + 44f, rect.top + 58f, 28f, p.text, bold = true)
+        val lines = wrapText(confirmMessage, 19f, w - 88f).take(5)
+        lines.forEachIndexed { i, ln ->
+            Ui.text(canvas, ln, rect.left + 44f, rect.top + 112f + i * 30f, 19f, p.textDim)
+        }
+        val cancel = Ui.rect(rect.left + 44f, rect.bottom - 88f, rect.left + 332f, rect.bottom - 32f)
+        val ok = Ui.rect(rect.right - 332f, rect.bottom - 88f, rect.right - 44f, rect.bottom - 32f)
+        Ui.fillRound(canvas, cancel, 18f, p.surfaceSoft)
+        Ui.strokeRound(canvas, cancel, 18f, Ui.withAlpha(p.text, 0x18), 1f)
+        Ui.text(canvas, "取消", cancel.centerX(), cancel.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
+        confirmHits.add(cancel to {
+            confirmAction = null
+            invalidate()
+        })
+        val accent = if (confirmDanger) p.danger else p.accent
+        Ui.fillRound(canvas, ok, 18f, Ui.withAlpha(accent, if (p.dark) 0x2E else 0x22))
+        Ui.strokeRound(canvas, ok, 18f, Ui.withAlpha(accent, 0x66), 1f)
+        Ui.text(canvas, confirmOkLabel, ok.centerX(), ok.centerY(), 21f, accent, bold = true, align = Ui.Align.CENTER)
+        confirmHits.add(ok to {
+            val action = confirmAction
+            confirmAction = null
+            invalidate()
+            action?.invoke()
+        })
+    }
+
+    private fun showConfirm(title: String, message: String, okLabel: String, danger: Boolean, action: () -> Unit) {
+        confirmTitle = title
+        confirmMessage = message
+        confirmOkLabel = okLabel
+        confirmDanger = danger
+        confirmAction = action
+        invalidate()
+    }
+
+    private fun closeMenu() {
+        menuApp = null
+        menuManaged = null
+        menuCell = null
+        confirmAction = null
+        invalidate()
+    }
+
+    private fun reloadApps() {
+        apps = InstalledApps.query(context)
+        scrollY = scrollY.coerceIn(0f, maxScroll)
+        invalidate()
+    }
+
+    private fun actionDetails(app: InstalledApp) {
+        closeMenu()
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", app.pkg, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isFailure) toast("无法打开应用详情")
+    }
+
+    private fun actionForceStop(app: InstalledApp) {
+        if (AppManager.isProtected(context, app.pkg)) {
+            toast("「${app.label}」为核心/当前应用，已保护")
+            return
+        }
+        closeMenu()
+        val ok = AppManager.forceStop(context, app.pkg)
+        Logx.i(LogTags.SYS, "应用抽屉：强制停止", "pkg" to app.pkg, "ok" to ok)
+        toast(if (ok) "已强制停止「${app.label}」" else "强制停止失败（需 system 包）")
+    }
+
+    private fun actionClearCache(app: InstalledApp) {
+        closeMenu()
+        val ok = AppManager.clearCache(context, app.pkg)
+        Logx.i(LogTags.SYS, "应用抽屉：清除缓存", "pkg" to app.pkg, "ok" to ok)
+        toast(if (ok) "已清除「${app.label}」缓存" else "清除缓存失败（需 system 包）")
+    }
+
+    private fun confirmDisable(app: InstalledApp) {
+        showConfirm(
+            "禁用（冻结）「${app.label}」？",
+            "禁用后应用将从桌面与全部应用列表中隐藏且无法启动，可在「设置 → 应用管理 → 已禁用」中重新启用。",
+            "禁用",
+            true,
+        ) { applyEnabled(app, false) }
+    }
+
+    private fun applyEnabled(app: InstalledApp, enable: Boolean) {
+        closeMenu()
+        val ok = AppManager.setEnabled(context, app.pkg, enable)
+        Logx.i(LogTags.SYS, if (enable) "应用抽屉：启用应用" else "应用抽屉：禁用应用", "pkg" to app.pkg, "ok" to ok)
+        toast(
+            when {
+                ok && enable -> "已启用「${app.label}」"
+                ok -> "已禁用（冻结）「${app.label}」，可在应用管理→已禁用中恢复"
+                enable -> "启用失败（需 system 包）"
+                else -> "禁用失败（需 system 包）"
+            },
+        )
+        if (ok) {
+            reloadApps()
+            onMutated()
+        }
+    }
+
+    private fun confirmClearData(app: InstalledApp) {
+        showConfirm(
+            "清除「${app.label}」数据？",
+            "将删除该应用的全部数据与登录状态（相当于恢复首次安装状态），请谨慎确认。",
+            "清除",
+            true,
+        ) {
+            closeMenu()
+            val ok = AppManager.clearData(context, app.pkg)
+            Logx.i(LogTags.SYS, "应用抽屉：清除数据", "pkg" to app.pkg, "ok" to ok)
+            toast(if (ok) "已清除「${app.label}」数据" else "清除数据失败（需 system 包）")
+            if (ok) reloadApps()
+        }
+    }
+
+    private fun confirmUninstall(app: InstalledApp) {
+        val managed = menuManaged
+        val msg = if (managed?.isSystem == true) {
+            "系统应用！卸载可能影响车机功能，仅移除当前用户可用版本并保留系统分区原始包；卸载前会自动备份 APK 到 Download/E03Backup，请谨慎确认。"
+        } else {
+            "卸载前会自动备份 APK 到 Download/E03Backup，随后卸载应用并删除其数据，操作不可撤销。"
+        }
+        showConfirm("卸载「${app.label}」？", msg, "卸载", true) {
+            closeMenu()
+            val backup = managed?.let { AppManager.extractApk(context, it) }
+            Logx.i(LogTags.SYS, "应用抽屉：卸载前备份", "pkg" to app.pkg, "backup" to (backup ?: "失败"))
+            val started = AppManager.uninstall(context, app.pkg) { success ->
+                post {
+                    toast(if (success) "已卸载「${app.label}」" else "卸载失败「${app.label}」")
+                    reloadApps()
+                    if (success) onMutated()
+                }
+            }
+            if (started) toast("正在卸载「${app.label}」…") else toast("无法发起卸载（需 system 包）")
+        }
+    }
+
+    private fun wrapText(text: String, size: Float, maxWidth: Float): List<String> {
+        val out = ArrayList<String>()
+        for (raw in text.split('\n')) {
+            val line = raw.trimEnd()
+            if (line.isEmpty()) {
+                out.add("")
+                continue
+            }
+            var start = 0
+            while (start < line.length) {
+                var end = start + 1
+                while (end < line.length && Ui.textWidth(line.substring(start, end + 1), size) <= maxWidth) end++
+                out.add(line.substring(start, end))
+                start = end
+            }
+        }
+        return out
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    // ------------------------------------------------------------------ 触摸
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (confirmAction != null) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                for ((rect, action) in confirmHits) {
+                    if (rect.contains(event.x, event.y)) {
+                        action()
+                        return true
+                    }
+                }
+            }
+            return true
+        }
+        if (menuApp != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    longPressFired = false
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (longPressFired) {
+                        longPressFired = false
+                        return true
+                    }
+                    for ((rect, action) in menuHits) {
+                        if (rect.contains(event.x, event.y)) {
+                            action()
+                            return true
+                        }
+                    }
+                    closeMenu()
+                }
+            }
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -238,10 +607,22 @@ class DrawerPage(
                 touchMode = 0
                 scrollVel = 0f
                 fling = false
+                longPressFired = false
+                pressCandidate = null
+                pressCell = null
                 if (searchRect.contains(event.x, event.y)) {
                     requestFocusFromTouch()
                     post { if (hasFocus()) showKeyboard() }
                     return super.onTouchEvent(event)
+                }
+                if (onPick == null && event.y in gridClip.top..gridClip.bottom) {
+                    val hit = cellHits.firstOrNull { it.first.contains(event.x, event.y) }
+                    if (hit != null) {
+                        pressCandidate = hit.second
+                        pressCell = RectF(hit.first)
+                        removeCallbacks(longPressRunnable)
+                        postDelayed(longPressRunnable, 450L)
+                    }
                 }
                 if (maxScroll > 0f && event.y in gridClip.top..gridClip.bottom) {
                     touchMode = 1
@@ -252,6 +633,10 @@ class DrawerPage(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (abs(event.x - downX) > 12f || abs(event.y - downY) > 12f) {
+                    removeCallbacks(longPressRunnable)
+                    pressCandidate = null
+                }
                 if (touchMode >= 1) {
                     val dy = event.y - downY
                     if (touchMode == 1 && abs(dy) > 12f) touchMode = 2
@@ -269,6 +654,13 @@ class DrawerPage(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPressRunnable)
+                pressCandidate = null
+                pressCell = null
+                if (longPressFired) {
+                    longPressFired = false
+                    return true
+                }
                 if (searchRect.contains(event.x, event.y)) {
                     if (text.isNotEmpty() && event.x >= searchRect.right - 56f &&
                         abs(event.y - searchRect.centerY()) <= 26f
@@ -311,6 +703,9 @@ class DrawerPage(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                pressCandidate = null
+                pressCell = null
                 touchMode = 0
                 return true
             }

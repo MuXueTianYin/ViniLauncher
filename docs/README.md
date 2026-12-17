@@ -2,7 +2,7 @@
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.24.1`（`versionCode 26`）
+- 版本：`0.24.2`（`versionCode 27`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
 - 更新：2026-12-17
 
@@ -30,6 +30,17 @@
 - **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.23.1/00-verify-v0231.txt`（360 移除挡位联动/转向灯合并/设置页无参考来源标注/反编译归档）、`docs/evidence/v0.23.0/00-verify-v0230.txt`（360 全套独立开关/方控媒体键接管/开机启动应用/DIM 投屏/应用备份恢复/低风险车控）、`docs/evidence/v0.22.0/00-verify-v0220.txt`（Dock 重排/重启关机/音乐自启/环境优化/360 车速联动）、`docs/evidence/v0.21.0/00-verify-v0210.txt`（公签研究/应用管理/自启动/媒体自动授权/Dock 收起）、`docs/evidence/v0.20.0/00-verify-v0200.txt`（权限自检与一键申请）与 `docs/evidence/v0.19.0/00-verify-v0190.txt`（右侧分屏隔离/卡片新布局/日志 UI）
 
 ## 证据目录（`docs/evidence/`）
+
+### v0.24.2（`docs/evidence/v0.24.2/`，`00-verify-v0242.txt` + 5 张截图）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v0242.txt` | 长按管理菜单调研结论、DrawerPage 实现、70 条单测/三变体构建、线上 0.24.2 发布、MuMu 实测（含禁用→隐藏→恢复） |
+| `01-drawer-longpress-menu.png` | 全部应用长按 ES文件浏览器 弹出毛玻璃上下文菜单（详情/强制停止/清除缓存/禁用/清除数据/卸载） |
+| `02-confirm-disable.png` | 禁用（冻结）iOS Alert 风格确认弹窗 |
+| `03-after-disable-hidden.png` | 禁用红绿灯领航后：16 个应用、图标隐藏、Toast 指引恢复路径 |
+| `04-after-enable-restored.png` | 重新启用后 17 个应用（抽屉广播原地刷新） |
+| `05-protected-app-menu.png` | 受保护应用「设置」仅显示 应用详情/清除缓存 |
 
 ### v0.24.1（`docs/evidence/v0.24.1/`，`00-verify-v0241.txt` + 3 张截图）
 

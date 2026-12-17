@@ -1,0 +1,62 @@
+e03-launcher v0.24.2 验收记录 2026-12-17
+
+== 需求 ==
+全部应用抽屉（截图「全部应用」）支持长按应用图标弹出常用管理功能：卸载、禁用（冻结）等；调研优秀设计并参考 iOS / macOS 交互。
+
+== 调研结论（详见 docs/调研案例.md §14，引用 18 项）==
+- Apple HIG Context menus / Home Screen quick actions：
+  - 长按图标弹出上下文菜单，菜单靠近按压位置出现，上下方向随位置自适应；
+  - 最常用项放最前（靠近手指/指针侧），破坏性操作（删除/卸载）放菜单末尾并标红警示；
+  - 不可用项直接隐藏而不是置灰（context menu 只展示与当前对象相关的有效操作）；
+  - 破坏性操作需确认（iOS 先弹 Alert/Action Sheet 再执行）。
+- macOS HIG Context menus：菜单只放与当前元素最相关的子集，支持分组分隔线，destructive action 使用红色与系统破坏性保护（hasDestructiveAction）。
+- Android 主流桌面（Nova / Lawnchair / Neo Launcher / Smart Launcher / Niagara 等）：抽屉长按应用图标弹出 App info / 卸载 / 强制停止 / 禁用 / 清除缓存/数据 等操作；应用冻结类工具（Hail / App Manager）用系统 setApplicationEnabledSetting 实现禁用冻结，可到「已禁用」列表恢复。
+- 落地设计：
+  - 毛玻璃圆角浮层（锚定在图标右侧/左侧自适应、上下夹紧在面板内，面板整体加深蒙层）；
+  - 头部：应用图标 + 应用名 + 版本/包名；
+  - 操作顺序：应用详情 → 强制停止 → 清除缓存 →（分隔线）禁用（冻结）→ 清除数据 →（分隔线）卸载（红色，粗体）；
+  - 核心/当前桌面等受保护应用（AppManager.isProtected）隐藏 强制停止/禁用/清除数据/卸载，仅保留 应用详情/清除缓存；
+  - 禁用/清除数据/卸载二次确认（iOS Alert 风格弹窗：标题 + 换行说明 + 取消/红色确认），取消后停留菜单；
+  - 卸载前自动备份 APK 到 Download/E03Backup；禁用后从抽屉隐藏并提示可在「设置 → 应用管理 → 已禁用」恢复。
+
+== 代码改动 ==
+- ui/Ui.kt：Icons.Kind 新增 LOCK（禁用/冻结）与 TRASH（卸载）单色线性图标。
+- ui/pages/DrawerPage.kt：
+  - 450ms 长按检测（移动 >12 设计像素/滑动取消，选中器 pickMode 不启用管理菜单），触发触感反馈并设置 menuApp/menuManaged/menuCell；
+  - 新增菜单绘制 drawAppMenu（宽 384、行高 54、关闭/破坏项分隔线、锚定 cell 侧边 + 面板内夹紧、面板蒙层 0x66000000）、确认弹窗 drawConfirm（760×320 居中 Alert 风格）；
+  - 复用 AppManager（isProtected/forceStop/clearCache/setEnabled/clearData/extractApk/uninstall），toast/日志（E03/Sys 应用抽屉：*），操作后刷新 InstalledApps 并回调 onMutated；
+  - 触摸优先级：确认弹窗 → 上下文菜单（含长按抬起吞掉、点击菜单外关闭）→ 正常搜索/滚动/点击；
+  - 副标题/底部提示补充「长按图标可管理」；updateApps 中若当前菜单应用被移除自动关闭菜单。
+- ui/LauncherView.kt：openDrawer 创建 DrawerPage 时传入 onMutated = { onPackagesChanged() }，禁用/卸载后同步刷新快捷卡与右侧分屏等。
+- version.properties：0.24.1（26）→ 0.24.2（27）。
+
+== 构建与单测 ==
+JVM 单测：13 类 / 70 条，failures=0 errors=0（无新增纯逻辑单测；本功能为 View 交互，全部走模拟器实测）
+三变体（离线构建）：
+  debug   app-debug.apk    bytes=5074640 sha256=9013022541fdf2809fb79faacd507468e3953c40c29f0142c986245d2ad51782
+  release app-release.apk  bytes=4326697 sha256=eef1219c391d8793c40c47e3c6b125f9af1a996e2b87e387a976e94894b746f7
+  system  app-system.apk   bytes=4327993 sha256=882528ee03ae9d4314d6c2fdeab418b6ed253821def63955e455afaf78a4f48c (versionCode 27 / 0.24.2-system)
+
+== 线上发布（muxuetianyin.cn）==
+上传 e03-launcher-0.24.2-system.apk 至 /www/wwwroot/muxeutianyin.cn/launcher/apk/（删除旧 e03-launcher-0.24.1-system.apk）；删除并重跑 launcher_cloud_seed.sql：
+  biz_launcher_version: 27 / 0.24.2 / 4327993 / sha256=882528ee...78a4f48c；biz_launcher_app 保持 高德地图 + ES文件浏览器 2 款
+  Range 请求 apk http=206；GET /app-api/launcher/update/check?versionCode=26 -> hasUpdate=true latestVersionCode=27 latestVersionName=0.24.2
+
+== MuMu 模拟器实测（emulator-5562，Android 12，system 包 0.24.2-system / 27，uid 1000，crash=0）==
+1) 打开抽屉：副标题「共 17 个应用 · 点击启动，长按图标可管理，支持搜索」、底部提示「点击应用图标即可启动 · 长按图标可管理」；截图见 01/04。
+2) 长按 ES文件浏览器（450ms 后触发）：日志 `应用抽屉：长按打开操作菜单 pkg=com.estrongs.android.pop label=ES文件浏览器`；弹出毛玻璃菜单（截图 01）：
+   头部「ES文件浏览器 v4.3.0.1 · com.estrongs.android.pop」；操作：应用详情 / 强制停止 / 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载（红色粗体，位于底部分隔线下）。
+3) 点击「禁用（冻结）」：弹出确认弹窗（截图 02）「禁用（冻结）「ES文件浏览器」？禁用后应用将从桌面与全部应用列表中隐藏且无法启动，可在「设置 → 应用管理 → 已禁用」中重新启用。」；点取消回到菜单（无副作用）。
+4) 点击「清除缓存」：日志 `应用抽屉：清除缓存 pkg=com.estrongs.android.pop ok=true`，菜单关闭。
+5) 再次长按 ES → 点击「应用详情」：系统跳转 com.android.settings/.applications.InstalledAppDetails；按返回回到抽屉。
+6) 长按「设置」（受保护应用）：日志 `长按打开操作菜单 pkg=com.android.settings label=设置`；菜单仅显示「应用详情」「清除缓存」两项（截图 05），卸载/禁用/清数据/强制停止按 HIG 自动隐藏。
+7) 长按「红绿灯领航」→ 禁用（冻结）→ 确认弹窗点「禁用」：日志 `应用抽屉：禁用应用 pkg=com.mojoxing.light ok=true`；dumpsys package enabled=3（DISABLED_USER）；抽屉立即刷新为「共 16 个应用」，红绿灯领航图标消失，Toast「已禁用（冻结）「红绿灯领航」，可在应用管理→已禁用中恢复」（截图 03）。
+8) 测试后恢复：`adb shell pm enable com.mojoxing.light` -> enabled=1；包变化广播触发抽屉原地刷新回「共 17 个应用」（截图 04），红绿灯领航恢复显示。
+9) crash buffer 本应用 0 条。
+
+== 截图 ==
+docs/evidence/v0.24.2/01-drawer-longpress-menu.png       全部应用长按 ES文件浏览器 弹出操作菜单（iOS/macOS 风格）
+docs/evidence/v0.24.2/02-confirm-disable.png             禁用（冻结）二次确认弹窗
+docs/evidence/v0.24.2/03-after-disable-hidden.png        禁用后 16 个应用、图标隐藏、Toast 提示恢复路径
+docs/evidence/v0.24.2/04-after-enable-restored.png       恢复启用后 17 个应用（抽屉广播原地刷新）
+docs/evidence/v0.24.2/05-protected-app-menu.png          设置（受保护应用）仅显示 应用详情/清除缓存

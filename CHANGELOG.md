@@ -2,6 +2,30 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.24.2] - 2026-12-17
+
+全部应用抽屉新增长按上下文菜单（参考 iOS HIG Context Menus / macOS HIG / Nova·Lawnchair 等），支持卸载、禁用（冻结）等常用管理操作。
+
+### 新增
+
+- **全部应用抽屉长按管理（`DrawerPage`、`LauncherView.openDrawer`、`Ui.Icons`）**：
+  - 长按 450ms（移动 >12 设计像素/滑动取消，选择器模式不启用）触发触感并弹出锚定图标的毛玻璃上下文菜单（宽 384，header 图标/名称/版本/包名，行高 54，面板加深蒙层，上下左右按位置自适应夹紧）。
+  - 操作：应用详情（系统应用详情页）、强制停止、清除缓存、禁用（冻结）/启用、清除数据、卸载（红色粗体置底 + 分隔线）；`AppManager.isProtected` 受保护应用只显示 应用详情/清除缓存。
+  - 确认弹窗：禁用/清除数据/卸载 走 760×320 iOS Alert 风格确认框（取消返回菜单）；卸载前 `extractApk` 备份到 `Download/E03Backup` 后 `uninstall`；禁用后立即从抽屉隐藏并提示到「设置 → 应用管理 → 已禁用」恢复；操作后刷新 `InstalledApps` 并回调 `onMutated` 同步快捷卡/右侧分屏。
+  - `Icons.Kind` 新增 `LOCK`、`TRASH` 线性图标；抽屉副标题/底部提示补充「长按图标可管理」。
+- 文档：`docs/调研案例.md` §14（18 项 iOS/macOS/Android 桌面与冻结工具调研）、`docs/evidence/v0.24.2/`（`00-verify-v0242.txt` + 5 张截图）；README/docs/接口文档/配置/验收/索引同步。
+
+### 变更
+
+- `version.properties`：`0.24.1`（26）→ `0.24.2`（27）。
+- 服务端：`pgsql/launcher_cloud_seed.sql` 版本更新为 27/0.24.2，上传 `e03-launcher-0.24.2-system.apk` 并替换线上版本记录（云端应用仍为高德地图/ES文件浏览器）。
+
+### 验证
+
+- 70 条 JVM 单测（13 类）通过；debug 5,074,640 B / release 4,326,697 B / system 4,327,993 B（`882528ee…af78a4f48c`，`0.24.2-system`/27）构建成功。
+- MuMu `emulator-5562` 实测：长按 ES文件浏览器 弹出 6 项菜单；确认弹窗取消正常；清除缓存 `ok=true`；应用详情跳转 `InstalledAppDetails`；受保护「设置」仅显示 2 项；禁用红绿灯领航后 `enabled=3`、抽屉 17→16 并提示恢复；重新启用后抽屉刷新回 17；crash=0。
+- 线上 `update/check?versionCode=26` 返回 `hasUpdate=true` 0.24.2；APK Range 请求 206。
+
 ## [0.24.1] - 2026-12-17
 
 按反馈替换云端应用列表、去掉界面来源网站，并在关于页补充作者与免责声明。

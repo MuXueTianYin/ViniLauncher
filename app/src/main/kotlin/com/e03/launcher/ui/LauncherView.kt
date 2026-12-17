@@ -1420,6 +1420,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     }
                 },
                 onClose = { closeOverlay() },
+                onMutated = { onPackagesChanged() },
             ),
         )
     }

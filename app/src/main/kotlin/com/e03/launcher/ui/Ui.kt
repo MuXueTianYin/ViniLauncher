@@ -183,6 +183,7 @@ object Icons {
         PLUS, MINUS, CLOSE, MUSIC, TURN_RIGHT, CHECK, NAV, PIN, SUN, WIFI, BATTERY,
         HEART, SEAT_HEAT, SEAT_VENT, SWIRL, SPLIT, SEARCH,
         KEY, TIMER, IMAGE, LYRICS, DOCK, LAYERS, CLOUD, UPDATE, LIGHT, CAMERA, CAR, WRENCH, ACTIVITY, FILE, INFO,
+        LOCK, TRASH,
     }
 
     fun draw(c: Canvas, kind: Kind, cx: Float, cy: Float, size: Float, color: Int, filled: Boolean = false) {
@@ -540,6 +541,33 @@ object Icons {
                 Ui.ring(c, cx, cy, h * 0.78f, color, w * 0.9f)
                 Ui.circle(c, cx, cy - h * 0.34f, h * 0.12f, color)
                 Ui.line(c, cx, cy - h * 0.06f, cx, cy + h * 0.44f, color, w * 0.9f)
+            }
+            Kind.LOCK -> {
+                Ui.strokePath(c, color, w * 0.9f) { p ->
+                    p.moveTo(cx - h * 0.42f, cy - h * 0.02f)
+                    p.lineTo(cx - h * 0.42f, cy - h * 0.26f)
+                    p.quadTo(cx - h * 0.42f, cy - h * 0.68f, cx, cy - h * 0.68f)
+                    p.quadTo(cx + h * 0.42f, cy - h * 0.68f, cx + h * 0.42f, cy - h * 0.26f)
+                    p.lineTo(cx + h * 0.42f, cy - h * 0.02f)
+                }
+                Ui.fillRound(c, Ui.rect(cx - h * 0.64f, cy - h * 0.08f, cx + h * 0.64f, cy + h * 0.72f), h * 0.16f, color)
+            }
+            Kind.TRASH -> {
+                Ui.line(c, cx - h * 0.66f, cy - h * 0.48f, cx + h * 0.66f, cy - h * 0.48f, color, w)
+                Ui.strokePath(c, color, w * 0.9f) { p ->
+                    p.moveTo(cx - h * 0.24f, cy - h * 0.48f)
+                    p.lineTo(cx - h * 0.18f, cy - h * 0.74f)
+                    p.lineTo(cx + h * 0.18f, cy - h * 0.74f)
+                    p.lineTo(cx + h * 0.24f, cy - h * 0.48f)
+                }
+                Ui.strokePath(c, color, w * 0.9f) { p ->
+                    p.moveTo(cx - h * 0.48f, cy - h * 0.48f)
+                    p.lineTo(cx - h * 0.38f, cy + h * 0.74f)
+                    p.lineTo(cx + h * 0.38f, cy + h * 0.74f)
+                    p.lineTo(cx + h * 0.48f, cy - h * 0.48f)
+                }
+                Ui.line(c, cx - h * 0.12f, cy - h * 0.24f, cx - h * 0.12f, cy + h * 0.48f, color, w * 0.75f)
+                Ui.line(c, cx + h * 0.12f, cy - h * 0.24f, cx + h * 0.12f, cy + h * 0.48f, color, w * 0.75f)
             }
             Kind.SEAT_HEAT, Kind.SEAT_VENT -> {
                 val vent = kind == Kind.SEAT_VENT
