@@ -1,12 +1,20 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.7
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.8
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.26.7`（`versionCode 37`，单一来源 `version.properties`）
+- 版本：`0.26.8`（`versionCode 38`，单一来源 `version.properties`）
 - 更新：2026-12-18
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.8 要点
+
+- **分屏音乐卡歌词自动换行**：第二页右侧音乐卡歌词由单行 `Ui.fitText`（末尾省略号截断）改为最多两行自动折行；中文逐字折行，英文优先在空格处按单词断行，不再把长句截成「…」。
+- **跨行连续高亮**：歌词逐字蓝色擦除按各行实际宽度之和连续分配，第一行填满后剩余进度继续擦除第二行；主歌词以中心上下展开，上/下句各最多两行并动态避让进度条与控制键。
+- 实测网易云音乐《Hong Kong (feat. ...)》：原「And in the morning we turne...」现完整显示两行 `And in the morning we` / `turned to strangers`，无省略号、无重叠；中文歌词单行布局正常。
+
+[本地检查记录](docs/evidence/v0.26.8/00-verify-v0268.txt)
 
 ## v0.26.7 要点
 
@@ -104,20 +112,20 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | v0.26.7 debug 共 93 条（17 类），全部通过 |
-| 三变体构建 | `debug/viniLauncher.apk` 5,247,456 B、`release/viniLauncher.apk` 4,467,125 B、`system/viniLauncher.apk` 4,468,421 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `1e5bc0bd…d8c6520daf`） |
+| JVM 单测 | v0.26.8 debug 共 93 条（17 类），全部通过 |
+| 三变体构建 | `debug/viniLauncher.apk` 5,250,416 B、`release/viniLauncher.apk` 4,468,525 B、`system/viniLauncher.apk` 4,469,821 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `1d8805a4…81f12d4`） |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
-| MuMu | v0.26.7 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.7-system，versionCode 37，uid 1000）：网易云音乐播放中首页/第二页歌词逐字高亮连续推进并正确切行，暂停/播放/切歌即时同步，CPU 约 3.7%、无崩溃/ANR；详见 [v0.26.7 记录](docs/evidence/v0.26.7/00-verify-v0267.txt)。历史验证：v0.26.6 Dock `TYPE_SYSTEM_ERROR` 最高层级；v0.26.5 48 设计像素状态栏与全量适配；v0.26.4 重复任务/标签修复；v0.26.3 分屏热切换无占位闪烁等 |
+| MuMu | v0.26.8 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.8-system，versionCode 38，uid 1000）：第二页音乐卡长歌词两行完整显示（`And in the morning we` / `turned to strangers`，无省略号）且跨行高亮连续、与上下句/进度条/控制键无重叠，中文歌词单行正常，无崩溃/ANR；详见 [v0.26.8 记录](docs/evidence/v0.26.8/00-verify-v0268.txt)。历史验证：v0.26.7 歌词 50ms 本地推进/时基与倍速修复；v0.26.6 Dock `TYPE_SYSTEM_ERROR` 最高层级；v0.26.5 48 设计像素状态栏与全量适配；v0.26.4 重复任务/标签修复；v0.26.3 分屏热切换无占位闪烁等 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.7 记录](docs/evidence/v0.26.7/00-verify-v0267.txt)、[v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)、[v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)、[v0.26.4 记录](docs/evidence/v0.26.4/00-verify-v0264.txt) 等 |
+| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.8 记录](docs/evidence/v0.26.8/00-verify-v0268.txt)、[v0.26.7 记录](docs/evidence/v0.26.7/00-verify-v0267.txt)、[v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)、[v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)、[v0.26.4 记录](docs/evidence/v0.26.4/00-verify-v0264.txt) 等 |
 
 ## 功能一览
 
 | 模块 | 说明 |
 |------|------|
 | 场景页（页 0） | 居中日期/大时钟/三行真实歌词、右上天气；底部卡片支持 4 套固定布局：经典五卡（快捷应用/音乐/座舱舒适/胎压/续航）、右侧竖排（快捷/音乐/车控 400 宽靠右垂直堆叠，歌词区收窄）、双卡大组件（音乐 + 车控各 904 宽左右对半大卡）、隐藏卡片（仅留壁纸+时钟歌词+天气，Dock 保留）。快捷应用支持编辑/拖动交换/清空，持久化 `scene_quick_apps`。首页左右滑切换预设壁纸（动态壁纸生效时禁用），不弹提示 |
-| 导航页（页 1） | 左分屏大卡内嵌选定应用（默认自动优先高德），自建 `VirtualDisplay + TextureView`、平台签名触摸注入/焦点回收；支持任务隔离、占位回退、显式重试、输出面重绑、周期体检、高德按需启动和其他应用 10 秒预热。**v0.19.0 右侧恢复可切换内嵌应用（如 B 站）**：默认音乐卡（来源切换、封面、歌词、进度 seek、播放控制）；音乐卡右上「切换应用」选择右侧应用（排除本桌面/左侧应用，可恢复音乐卡），应用模式保留 72 头栏（图标/名称/「切换」/「音乐」）与加载/失败/占用占位；右侧独立 `MapEmbed(rightPane=true)`，仅第二页启动、离开/切回音乐卡释放并清理自身任务，开机/首页不建屏；左右同包冲突左侧优先；卡片高度 48..976（v0.26.5 紧凑状态栏 48 设计像素）、高德地图 6px 细边框（v0.17.0）；分隔条拖动同步调整左右内嵌视图并持久化 `nav_split_ratio` |
+| 导航页（页 1） | 左分屏大卡内嵌选定应用（默认自动优先高德），自建 `VirtualDisplay + TextureView`、平台签名触摸注入/焦点回收；支持任务隔离、占位回退、显式重试、输出面重绑、周期体检、高德按需启动和其他应用 10 秒预热。**v0.19.0 右侧恢复可切换内嵌应用（如 B 站）**：默认音乐卡（来源切换、封面、歌词、进度 seek、播放控制；**v0.26.8 歌词最多两行自动换行、英文按词断行、跨行连续高亮**）；音乐卡右上「切换应用」选择右侧应用（排除本桌面/左侧应用，可恢复音乐卡），应用模式保留 72 头栏（图标/名称/「切换」/「音乐」）与加载/失败/占用占位；右侧独立 `MapEmbed(rightPane=true)`，仅第二页启动、离开/切回音乐卡释放并清理自身任务，开机/首页不建屏；左右同包冲突左侧优先；卡片高度 48..976（v0.26.5 紧凑状态栏 48 设计像素）、高德地图 6px 细边框（v0.17.0）；分隔条拖动同步调整左右内嵌视图并持久化 `nav_split_ratio` |
 | 顶部状态栏与页面胶囊 | 高度 48 设计像素（v0.26.5 紧凑版，较 84 降 43%）：齿轮（半径 18/图标 22）、驾驶模式胶囊（高 32/字号 17）、页面胶囊（126×28，可点击切页）、时间/电量/WiFi/气温/城市/定位（字号 17-20、图标 18-22） |
 | 底部 Dock | macOS 风格悬浮圆角玻璃底板：三段分组（v0.22.0）：左功能组（分屏胶囊、返回、主页、应用、后台管理、360）、中迷你媒体、右车控组（电源、主/副驾温度、风量、前除霜），分隔线 712/1162；底板右侧外独立圆形收起钮（中心 1880，半径 22）；收起后缩为右下角小胶囊「展开」把手（`HANDLE_RECT 1748..1872×28..84`），桌面内与常驻悬浮窗同步并持久化 `dock_collapsed`；常驻模式在其它应用前台时以悬浮窗显示并隐藏原车底栏；v0.23.0 增加多实例残留悬浮窗清理；v0.26.6 常驻悬浮窗在 system 包优先 `TYPE_SYSTEM_ERROR(2010)`（最高可交互层，覆盖所有应用与系统栏），普通包回退 `TYPE_APPLICATION_OVERLAY` |
 | 方控与按键 | 语音键单击/双击/长按 7 种动作（含 360 环影、驾驶模式、忽略 360 5 分钟、启停开关、打开指定应用）；v0.23.0 方控多媒体键接管（静态最高优先级 ecarx 媒体广播 + MEDIA_BUTTON、500ms 去重、直连 MediaBridge、保留语音键分流） |
@@ -169,8 +177,8 @@ e03-launcher/
 │  │               MusicSourcePickerPage, WallpaperPickerPage, AppManagerPage, AutoStartPage, BootAppsPage
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system + 平台权限）
-├─ app/src/test/java/com/e03/launcher/core/（17 个测试类 90 条）
-├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.24.3、reference 解析资料与 jadx-output.zip）
+├─ app/src/test/java/com/e03/launcher/core/（17 个测试类 93 条）
+├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.26.8、reference 解析资料与 jadx-output.zip）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
 
@@ -181,7 +189,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=28`、`versionName=0.24.3` |
+| 版本 | `version.properties`：`versionCode=38`、`versionName=0.26.8` |
 | 云端服务 | `CloudApi.BASE_URL = https://muxuetianyin.cn`；`GET /app-api/launcher/app/list`、`GET /app-api/launcher/update/check?versionCode=&platform=e03&channel=stable`；APK 站点目录 `/launcher/apk/` |
 | Dock 状态 | `dock_collapsed`（默认 false，展开；true=缩为右下角小胶囊把手，桌面内与常驻悬浮窗共用） |
 | 360 独立开关键 | `camera360_radar_open`（默认 false）/ `radar_auto_close` / `radar_close_sec(3)`、`camera360_speed_trigger` / `speed_kmh(15)` / `speed_auto_close` / `speed_close_sec(5)`、`camera360_turn_trigger`（转向灯左/右合并）/ `hazard` / `turn_auto_close` / `turn_close_sec(3)`、`camera360_door_trigger`、`camera360_over_speed_kmh(0)` / `over_speed_repeat_min(5)`、`camera360_sim_*`（雷达/车速/转向灯/车门）；旧 `camera360_enabled_v2`、`camera360_turn_left/right`、`camera360_turnlamp_trigger` 仅用于迁移；挡位联动键已移除 |

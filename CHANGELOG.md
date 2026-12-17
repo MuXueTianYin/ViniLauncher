@@ -2,6 +2,24 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.26.8] - 2026-12-18
+
+第二页分屏音乐卡歌词支持自动换行（最多两行），解决长句被单行省略号截断；高亮擦除跨行连续。
+
+### 变更
+
+- **歌词折行（`ui/pages/NavPage.kt`）**：
+  - `wrapLines(text, size, maxWidth, maxLines, bold = false)` 新增 `bold` 宽度测量；中文逐字折行，英文等带空格文本优先在靠近行尾的空格处断词（`space >= slice.length / 2`），避免截断单词并跳过换行后的空格；超过行数时末行仍用 `Ui.fitText` 追加省略号兜底。
+  - `drawMediaCard` 主歌词 / 上句 / 下句由单行 `Ui.fitText` 改为各最多 2 行：主歌词以 `LYRIC_MAIN_OFFSET = 420` 为中心上下展开，行高 `LYRIC_LINE_HEIGHT_FACTOR = 1.28`；上句块底边位于主歌词块顶部上方 `LYRIC_LINE_GAP = 26`、下句块顶部位于主歌词块底部下方 26；最坏 2+2+2 行仍位于 meta 行与进度条（584）之间，不重叠。
+  - 高亮擦除按各行实测宽度之和计算总宽，`wipe` 连续分配：第一行填满后剩余进度继续擦除第二行，逐行 `clipRect` 叠加 `accentLight`，实现跨行连续高亮。
+  - 清理不再使用的 `LYRIC_PREV_OFFSET` / `LYRIC_NEXT_OFFSET`，新增 `LYRIC_LINE_GAP` / `LYRIC_LINE_HEIGHT_FACTOR` 常量。
+- 版本：`0.26.7`（37）→ `0.26.8`（38）。
+
+### 验证
+
+- 93 条 JVM 单测（17 类）全部通过；三变体 + 车机副本验签通过：debug 5,250,416 B（`c6dfb780…12e5be09`）、release 4,468,525 B（`3d23ae1f…46e1cb51`）、system/车机副本 4,469,821 B（`1d8805a4…81f12d4`）。
+- MuMu emulator-5560 安装 `0.26.8-system`（versionCode 38，uid 1000），网易云音乐播放《Hong Kong (feat. ...)》：第二页音乐卡主歌词由“And in the morning we turne...”改为两行 `And in the morning we` / `turned to strangers`（无省略号、与上/下句及进度条/控制键无重叠）；放大图确认第一行全蓝、第二行 `turn` 蓝 + `ed to strangers` 黑，高亮跨行连续；另一句中文歌词单行布局正常。证据 [00-verify-v0268.txt](docs/evidence/v0.26.8/00-verify-v0268.txt) + 3 张截图。
+
 ## [0.26.7] - 2026-12-18
 
 优化歌词高亮/进度同步：修复时间基准与倍速、增加 20fps 本地歌词推进与会话事件即时回调。

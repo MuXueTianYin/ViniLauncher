@@ -436,20 +436,32 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         }
     }
 
-    /** 按宽度逐字折行（中文无空格），最多 [maxLines] 行，末行超长自动省略。 */
-    private fun wrapLines(text: String, size: Float, maxWidth: Float, maxLines: Int): List<String> {
+    /** 按宽度折行（中文逐字、英文优先在空格处断词），最多 [maxLines] 行，末行超长自动省略。 */
+    private fun wrapLines(text: String, size: Float, maxWidth: Float, maxLines: Int, bold: Boolean = false): List<String> {
         if (text.isEmpty()) return emptyList()
         val out = ArrayList<String>()
         var start = 0
         while (start < text.length && out.size < maxLines) {
             var end = start + 1
-            while (end <= text.length && Ui.textWidth(text.substring(start, end), size) <= maxWidth) end++
-            val fitEnd = (end - 1).coerceAtLeast(start + 1).coerceAtMost(text.length)
+            while (end <= text.length && Ui.textWidth(text.substring(start, end), size, bold) <= maxWidth) end++
+            var fitEnd = (end - 1).coerceAtLeast(start + 1).coerceAtMost(text.length)
             if (out.size == maxLines - 1 && fitEnd < text.length) {
-                out.add(Ui.fitText(text.substring(start), size, maxWidth))
+                out.add(Ui.fitText(text.substring(start).trimStart(), size, maxWidth, bold))
                 break
             }
-            out.add(text.substring(start, fitEnd))
+            if (fitEnd < text.length) {
+                // 英文等带空格文本尽量在空格处换行，避免把单词截成两半；中文无空格时保持逐字折行
+                val slice = text.substring(start, fitEnd)
+                val space = slice.lastIndexOf(' ')
+                if (space > 0 && space >= slice.length / 2) {
+                    val cut = start + space
+                    out.add(text.substring(start, cut).trimEnd())
+                    start = cut + 1
+                    if (start < text.length && text[start] == ' ') start++
+                    continue
+                }
+            }
+            out.add(text.substring(start, fitEnd).trimEnd())
             start = fitEnd
         }
         return out
@@ -541,19 +553,55 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         val mainSize = if (compact) 32f else 38f
         val lyricMaxW = (card.width() - 44f).coerceAtLeast(120f)
         val lyricMainY = card.top + LYRIC_MAIN_OFFSET
-        Ui.text(c, Ui.fitText(prevText, neighborSize, lyricMaxW), midX, card.top + LYRIC_PREV_OFFSET, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
-        val shownMain = Ui.fitText(mainText, mainSize, lyricMaxW, bold = true)
-        val fullW = Ui.textWidth(shownMain, mainSize, bold = true)
         val mainPlaceholder = mainText == "暂无歌词" || mainText == "歌词加载中…"
-        Ui.text(c, shownMain, midX, lyricMainY, mainSize, if (mainPlaceholder) p.textDim else p.text, bold = !mainPlaceholder, align = Ui.Align.CENTER)
-        if (wipe > 0f && mainText.isNotEmpty()) {
-            c.save()
-            c.clipRect(midX - fullW / 2f, lyricMainY - 30f, midX - fullW / 2f + fullW * wipe, lyricMainY + 32f)
-            Ui.text(c, shownMain, midX, lyricMainY, mainSize, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            c.restore()
+        val mainBold = !mainPlaceholder
+        val mainLines = wrapLines(mainText, mainSize, lyricMaxW, 2, bold = mainBold)
+        val prevLines = wrapLines(prevText, neighborSize, lyricMaxW, 2)
+        val nextLines = wrapLines(nextText, neighborSize, lyricMaxW, 2)
+        val mainLh = mainSize * LYRIC_LINE_HEIGHT_FACTOR
+        val neighborLh = neighborSize * LYRIC_LINE_HEIGHT_FACTOR
+        // 当前句以 LYRIC_MAIN_OFFSET 为中心上下展开（最多 2 行），上/下句按行数动态避让进度条
+        val mainFirstY = lyricMainY - (mainLines.size - 1) * mainLh / 2f
+        val mainTop = mainFirstY - mainLh / 2f
+        val mainBottom = mainFirstY + (mainLines.size - 1).coerceAtLeast(0) * mainLh + mainLh / 2f
+        val neighborColor = Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99)
+        if (prevLines.isNotEmpty()) {
+            val prevBottomY = mainTop - LYRIC_LINE_GAP - neighborLh / 2f
+            prevLines.forEachIndexed { i, line ->
+                val y = prevBottomY - (prevLines.size - 1 - i) * neighborLh
+                Ui.text(c, line, midX, y, neighborSize, neighborColor, align = Ui.Align.CENTER)
+            }
         }
-        if (nextText.isNotEmpty()) {
-            Ui.text(c, Ui.fitText(nextText, neighborSize, lyricMaxW), midX, card.top + LYRIC_NEXT_OFFSET, neighborSize, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.CENTER)
+        if (mainLines.isNotEmpty()) {
+            val mainColor = if (mainPlaceholder) p.textDim else p.text
+            val widths = mainLines.map { Ui.textWidth(it, mainSize, bold = mainBold) }
+            mainLines.forEachIndexed { i, line ->
+                Ui.text(c, line, midX, mainFirstY + i * mainLh, mainSize, mainColor, bold = mainBold, align = Ui.Align.CENTER)
+            }
+            if (wipe > 0f && !mainPlaceholder) {
+                // 高亮按整句总宽度连续擦除：第一行填满后继续擦除第二行
+                val totalW = widths.sum().coerceAtLeast(1f)
+                var remain = totalW * wipe.coerceIn(0f, 1f)
+                val accent = p.accentLight
+                mainLines.forEachIndexed { i, line ->
+                    if (remain <= 0f) return@forEachIndexed
+                    val w = widths[i]
+                    val fill = remain.coerceAtMost(w)
+                    val left = midX - w / 2f
+                    val y = mainFirstY + i * mainLh
+                    c.save()
+                    c.clipRect(left, y - mainLh * 0.62f, left + fill, y + mainLh * 0.62f)
+                    Ui.text(c, line, midX, y, mainSize, accent, bold = mainBold, align = Ui.Align.CENTER)
+                    c.restore()
+                    remain -= w
+                }
+            }
+        }
+        if (nextLines.isNotEmpty()) {
+            val nextTopY = mainBottom + LYRIC_LINE_GAP + neighborLh / 2f
+            nextLines.forEachIndexed { i, line ->
+                Ui.text(c, line, midX, nextTopY + i * neighborLh, neighborSize, neighborColor, align = Ui.Align.CENTER)
+            }
         }
 
         // 进度条（可拖动 seek）
@@ -764,9 +812,9 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         const val DIVIDER_HALF = 34f
         const val DEFAULT_RATIO = 0.74f
         const val COMPACT_WIDTH = 520f
-        const val LYRIC_PREV_OFFSET = 340f
         const val LYRIC_MAIN_OFFSET = 420f
-        const val LYRIC_NEXT_OFFSET = 486f
+        const val LYRIC_LINE_GAP = 26f
+        const val LYRIC_LINE_HEIGHT_FACTOR = 1.28f
         const val BAR_Y_OFFSET = 584f
         const val TIME_Y_OFFSET = 618f
         const val CONTROL_Y_OFFSET = 724f

@@ -1,0 +1,56 @@
+# v0.26.8 本地检查记录（2026-12-18）
+
+## 1. 需求
+
+分屏（第二页）右侧音乐卡歌词过长时被 `Ui.fitText` 单行省略号截断，需要增加换行逻辑，完整显示歌词并保持布局不重叠。
+
+## 2. 实现（`ui/pages/NavPage.kt`）
+
+### 2.1 折行函数增强 `wrapLines(text, size, maxWidth, maxLines, bold = false)`
+
+- 支持 `bold` 宽度测量（原函数未区分粗体，主歌词粗体会测窄导致轻微溢出）。
+- 中文逐字折行；英文等带空格文本优先在靠近行尾的空格处断词（`space >= slice.length/2`），避免把单词拦腰截断，并跳过换行后的空格。
+- 超过 `maxLines` 时末行调用 `Ui.fitText` 追加省略号（防御极端长句，不影响本次常见 2 行内完整显示）。
+- 原有错误/提示折行调用不变（默认 `bold=false`）。
+
+### 2.2 歌词布局（`drawMediaCard`）
+
+- 主歌词：`wrapLines(mainText, mainSize, lyricMaxW, 2, bold = !placeholder)`，最多 2 行，以 `LYRIC_MAIN_OFFSET = 420` 为中心上下展开（`mainLh = mainSize × 1.28`）。
+- 上/下句：`wrapLines(..., neighborSize, lyricMaxW, 2)` 各最多 2 行；上句块底边位于主歌词块顶部上方 `LYRIC_LINE_GAP = 26`，下句块顶部位于主歌词块底部下方 `LYRIC_LINE_GAP = 26`；最坏（3 处均 2 行）时 compact 卡片上句顶部约相对卡顶 296、下句底部约 544，仍在 meta 行（222）与进度条（584）之间，不重叠。
+- 高亮擦除：主歌词按各行实测宽度之和计算总宽，`wipe` 连续分配——第一行填满后剩余进度继续擦除第二行，逐行 `clipRect` 绘制 `accentLight`，实现跨行连续卡拉 OK 效果。
+- 无歌词/加载中占位保持单行样式（`mainBold=false`、`textDim`）。
+- 清理因本次改动不再使用的 `LYRIC_PREV_OFFSET`、`LYRIC_NEXT_OFFSET` 常量，新增 `LYRIC_LINE_GAP`、`LYRIC_LINE_HEIGHT_FACTOR`。
+
+## 3. 构建与单测
+
+```
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL
+```
+
+- JVM 单测：93 条 / 17 类，failures=0 errors=0（折行依赖 Android Paint 测宽，未新增 JVM 单测，改由模拟器实测覆盖）。
+
+| 产物 | 大小 | SHA-256 |
+|---|---:|---|
+| `apk/debug/viniLauncher.apk` | 5,250,416 B | `c6dfb7803a7562cc6f060d58f86a731bc33aecb9f485e4a7f2dff03112e5be09` |
+| `apk/release/viniLauncher.apk` | 4,468,525 B | `3d23ae1fee043a3e151bf551e43d3e3759b4bfdf7130a2e1b70a5b9d46e1cb51` |
+| `apk/system/viniLauncher.apk` | 4,469,821 B | `1d8805a43689de702b5a2971cca63451ffcdf534e49ab89ffd11bfa1b81f12d4` |
+| `apk/release/viniLauncher-车机版.apk` | 4,469,821 B | `1d8805a43689de702b5a2971cca63451ffcdf534e49ab89ffd11bfa1b81f12d4` |
+
+## 4. MuMu 实测（emulator-5560，Android 12，1600×900）
+
+安装 `0.26.8-system`（versionCode 38，uid 1000），网易云音乐播放《Hong Kong (feat. ...)》The Weeknd（与用户截图同曲同句）：
+
+- 01/02 截图：第二页右侧音乐卡主歌词原单行被截成「And in the morning we turne...」，现按英文单词换行显示为两行完整内容：
+  - 第一行 `And in the morning we`
+  - 第二行 `turned to strangers`
+  无省略号、无越界；上句 `You held me close`、下句 `But don't you hesitate to call` 与进度条（1:01 / 3:36）、时间、控制键均无重叠。
+- 02 放大图：逐字蓝色高亮跨行连续——第一行整行蓝色，第二行仅开头 `turn` 为蓝色、`ed to strangers` 仍为深色，证明按总宽连续分配的擦除逻辑正确。
+- 03 截图：另一句中英文歌切换后普通单行歌词布局正常（前句/当前句/下句与高亮、进度均正常），无回归。
+- 日志无 FATAL/AndroidRuntime 崩溃；设备停在第二页分屏音乐卡。
+
+## 5. 限制 / 说明
+
+- 仅调整第二页分屏音乐卡歌词（用户反馈场景）；右侧歌曲标题仍按原单行省略（非歌词），场景页大歌词未改。
+- 每路上/下句/当前句最多 2 行，超出 2 行的极端超长句第二行末尾仍省略号（当前常见中英文歌词均可在 2 行内完整显示）。
+- 本轮未回归 Android 9/10 AVD 与实车。
