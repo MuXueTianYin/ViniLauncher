@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -857,15 +856,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
         Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏（回到桌面）")
     }
 
-    /** 悬浮窗类型：优先普通悬浮窗权限；system 包用 TYPE_SYSTEM_ERROR(2010) + INTERNAL_SYSTEM_WINDOW 顶替原车底栏。 */
+    /**
+     * 悬浮窗类型：system 包优先 TYPE_SYSTEM_ERROR(2010) + INTERNAL_SYSTEM_WINDOW（高于普通应用与导航栏，层级最高且可交互）；
+     * 普通包/未授权回退 TYPE_APPLICATION_OVERLAY(2038)。TYPE_SYSTEM_OVERLAY(2006) 会被系统强制 NOT_TOUCHABLE，不用于可点击 Dock。
+     */
     private fun overlayWindowTypes(): List<Int> {
-        val canOverlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
-        if (canOverlay) return listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         val internal = runCatching {
             context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == android.content.pm.PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
         return if (internal) {
-            listOf(2010 /* TYPE_SYSTEM_ERROR */, 2006 /* TYPE_SYSTEM_OVERLAY */, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            listOf(2010 /* TYPE_SYSTEM_ERROR */, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         } else {
             listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         }

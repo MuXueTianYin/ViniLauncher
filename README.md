@@ -1,12 +1,20 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.5
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.6
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.26.5`（`versionCode 35`，单一来源 `version.properties`）
+- 版本：`0.26.6`（`versionCode 36`，单一来源 `version.properties`）
 - 更新：2026-12-18
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.6 要点
+
+- **底部常驻 Dock 悬浮窗改为最高可交互层级**：修复 `overlayWindowTypes()` 先判断 `Settings.canDrawOverlays` 导致 system 包一直用 `TYPE_APPLICATION_OVERLAY(2038)`(layer 12) 的问题；`INTERNAL_SYSTEM_WINDOW` 授权时优先 `TYPE_SYSTEM_ERROR(2010)`(Android 12 layer 27)，高于所有应用、导航栏(24/25)、状态栏(17)、通知栏(19)、输入法(15)；失败自动回退 2038。
+- 实测 MuMu 网易云音乐全屏时 Dock 窗口 `ty=SYSTEM_ERROR`、`mBaseLayer=271000` 位于最上层，点击主页键正常回桌面；普通 debug/release 包仍为 `APPLICATION_OVERLAY`（高于普通应用、低于系统栏）。
+- 注意：因高于输入法，软键盘弹出时 Dock 会覆盖键盘底部区域；仅系统内部层（放大/指针/无障碍 28–35）仍在之上。
+
+[本地检查记录](docs/evidence/v0.26.6/00-verify-v0266.txt) · [层级对照与接口](docs/接口文档.md)
 
 ## v0.26.5 要点
 
@@ -87,13 +95,13 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | v0.26.5 debug 共 92 条（17 类），全部通过 |
-| 三变体构建 | `debug/viniLauncher.apk` 5,240,352 B、`release/viniLauncher.apk` 4,461,589 B、`system/viniLauncher.apk` 4,462,889 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `0ad4ce38…d8b660f`） |
+| JVM 单测 | v0.26.6 debug 共 92 条（17 类），全部通过 |
+| 三变体构建 | `debug/viniLauncher.apk` 5,239,948 B、`release/viniLauncher.apk` 4,461,441 B、`system/viniLauncher.apk` 4,462,741 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `16fb2ed2…8547685679`） |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
-| MuMu | v0.26.5 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.5-system，versionCode 35，uid 1000）：48 设计像素紧凑状态栏及首页/设置中心/导航页/应用抽屉/最近任务/应用管理适配正常，无重叠截断，齿轮与页面胶囊点击正常、无崩溃，单 home 任务（#847）；详见 [v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)。历史验证：v0.26.4 重复桌面任务/标签修复与 64 状态栏初版；v0.26.3 分屏热切换无占位闪烁；v0.24.3 卸载/ADB 联调等 |
+| MuMu | v0.26.6 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.6-system，versionCode 36，uid 1000）：网易云音乐全屏时常驻 Dock 为 `TYPE_SYSTEM_ERROR`、`mBaseLayer=271000`，显示在应用/导航栏/状态栏/通知栏之上，点击主页键回桌面正常，单 home 任务（#856）；详见 [v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)。历史验证：v0.26.5 48 设计像素紧凑状态栏与全量面板适配；v0.26.4 重复桌面任务/标签修复；v0.26.3 分屏热切换无占位闪烁等 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)（6 张截图）、[v0.26.4 记录](docs/evidence/v0.26.4/00-verify-v0264.txt)、[v0.26.3 记录](docs/evidence/v0.26.3/00-verify-v0263.txt)、[v0.24.3 记录](docs/evidence/v0.24.3/00-verify-v0243.txt) 等 |
+| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt)、[v0.26.5 记录](docs/evidence/v0.26.5/00-verify-v0265.txt)、[v0.26.4 记录](docs/evidence/v0.26.4/00-verify-v0264.txt)、[v0.26.3 记录](docs/evidence/v0.26.3/00-verify-v0263.txt) 等 |
 
 ## 功能一览
 
@@ -102,7 +110,7 @@
 | 场景页（页 0） | 居中日期/大时钟/三行真实歌词、右上天气；底部卡片支持 4 套固定布局：经典五卡（快捷应用/音乐/座舱舒适/胎压/续航）、右侧竖排（快捷/音乐/车控 400 宽靠右垂直堆叠，歌词区收窄）、双卡大组件（音乐 + 车控各 904 宽左右对半大卡）、隐藏卡片（仅留壁纸+时钟歌词+天气，Dock 保留）。快捷应用支持编辑/拖动交换/清空，持久化 `scene_quick_apps`。首页左右滑切换预设壁纸（动态壁纸生效时禁用），不弹提示 |
 | 导航页（页 1） | 左分屏大卡内嵌选定应用（默认自动优先高德），自建 `VirtualDisplay + TextureView`、平台签名触摸注入/焦点回收；支持任务隔离、占位回退、显式重试、输出面重绑、周期体检、高德按需启动和其他应用 10 秒预热。**v0.19.0 右侧恢复可切换内嵌应用（如 B 站）**：默认音乐卡（来源切换、封面、歌词、进度 seek、播放控制）；音乐卡右上「切换应用」选择右侧应用（排除本桌面/左侧应用，可恢复音乐卡），应用模式保留 72 头栏（图标/名称/「切换」/「音乐」）与加载/失败/占用占位；右侧独立 `MapEmbed(rightPane=true)`，仅第二页启动、离开/切回音乐卡释放并清理自身任务，开机/首页不建屏；左右同包冲突左侧优先；卡片高度 48..976（v0.26.5 紧凑状态栏 48 设计像素）、高德地图 6px 细边框（v0.17.0）；分隔条拖动同步调整左右内嵌视图并持久化 `nav_split_ratio` |
 | 顶部状态栏与页面胶囊 | 高度 48 设计像素（v0.26.5 紧凑版，较 84 降 43%）：齿轮（半径 18/图标 22）、驾驶模式胶囊（高 32/字号 17）、页面胶囊（126×28，可点击切页）、时间/电量/WiFi/气温/城市/定位（字号 17-20、图标 18-22） |
-| 底部 Dock | macOS 风格悬浮圆角玻璃底板：三段分组（v0.22.0）：左功能组（分屏胶囊、返回、主页、应用、后台管理、360）、中迷你媒体、右车控组（电源、主/副驾温度、风量、前除霜），分隔线 712/1162；底板右侧外独立圆形收起钮（中心 1880，半径 22）；收起后缩为右下角小胶囊「展开」把手（`HANDLE_RECT 1748..1872×28..84`），桌面内与常驻悬浮窗同步并持久化 `dock_collapsed`；常驻模式在其它应用前台时以悬浮窗显示并隐藏原车底栏；v0.23.0 增加多实例残留悬浮窗清理 |
+| 底部 Dock | macOS 风格悬浮圆角玻璃底板：三段分组（v0.22.0）：左功能组（分屏胶囊、返回、主页、应用、后台管理、360）、中迷你媒体、右车控组（电源、主/副驾温度、风量、前除霜），分隔线 712/1162；底板右侧外独立圆形收起钮（中心 1880，半径 22）；收起后缩为右下角小胶囊「展开」把手（`HANDLE_RECT 1748..1872×28..84`），桌面内与常驻悬浮窗同步并持久化 `dock_collapsed`；常驻模式在其它应用前台时以悬浮窗显示并隐藏原车底栏；v0.23.0 增加多实例残留悬浮窗清理；v0.26.6 常驻悬浮窗在 system 包优先 `TYPE_SYSTEM_ERROR(2010)`（最高可交互层，覆盖所有应用与系统栏），普通包回退 `TYPE_APPLICATION_OVERLAY` |
 | 方控与按键 | 语音键单击/双击/长按 7 种动作（含 360 环影、驾驶模式、忽略 360 5 分钟、启停开关、打开指定应用）；v0.23.0 方控多媒体键接管（静态最高优先级 ecarx 媒体广播 + MEDIA_BUTTON、500ms 去重、直连 MediaBridge、保留语音键分流） |
 | 最近任务 | 真实任务列表/应用图标/任务快照缩略图、内存条、切回、单条关闭、锁定/清空，无权限时降级 |
 | 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开；**v0.24.2 长按应用图标弹出 iOS/macOS 风格毛玻璃上下文菜单：应用详情 / 强制停止 / 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载（红色末项，卸载前自动备份 APK，危险操作二次确认，受保护应用自动隐藏不可用项）；v0.24.3 卸载结果回调修复（Android 12+ 可变 PendingIntent + 包状态复核，不再误报失败）** |

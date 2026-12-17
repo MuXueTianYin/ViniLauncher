@@ -1,0 +1,72 @@
+# v0.26.6 本地检查记录（2026-12-18）
+
+## 1. 问题与结论
+
+需求：确认底部状态栏（常驻 Dock 悬浮窗）层级是否最高、要出现在所有应用上面。
+
+结论（修复前）：
+- `LauncherView.overlayWindowTypes()` 先判断 `Settings.canDrawOverlays(context)`，system 包因 `SYSTEM_ALERT_WINDOW` 为已授权而直接返回 `TYPE_APPLICATION_OVERLAY`(2038)，导致原本注释约定的 `TYPE_SYSTEM_ERROR`(2010) + `INTERNAL_SYSTEM_WINDOW` 分支永远不会执行（实测日志 `底部 Dock 悬浮窗已显示 type=2038`）。
+- 在 Android 12 窗口层级表中，`TYPE_APPLICATION_OVERLAY` 位于 layer 12：高于所有普通应用（layer 2），但低于输入法 15、状态栏 17、通知栏 19、系统 overlay 23、导航栏 24/25、系统错误窗 27 等，**不是最高层级**。
+
+## 2. 修复
+
+`app/src/main/kotlin/com/e03/launcher/ui/LauncherView.kt`：
+
+```kotlin
+private fun overlayWindowTypes(): List<Int> {
+    val internal = runCatching {
+        context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+    return if (internal) {
+        listOf(2010 /* TYPE_SYSTEM_ERROR */, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+    } else {
+        listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+    }
+}
+```
+
+- system 包（`android.uid.system` + `INTERNAL_SYSTEM_WINDOW`）：优先 `TYPE_SYSTEM_ERROR`(2010)；若某 ROM 拒绝则回退 `TYPE_APPLICATION_OVERLAY`(2038)。
+- 普通 debug/release 包：仍使用 `TYPE_APPLICATION_OVERLAY`（高于全部普通应用，低于系统栏/输入法）。
+- 移除 `TYPE_SYSTEM_OVERLAY`(2006) 候选：Android 12 `DisplayPolicy.adjustWindowParamsLw` 会对该类型强制 `FLAG_NOT_TOUCHABLE`，不适合可点击 Dock。
+- 清理不再使用的 `android.provider.Settings` 导入。
+
+## 3. 层级对照（Android 12 AOSP `WindowManagerPolicy.getWindowLayerFromTypeLw`）
+
+来源：https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android12-release/services/core/java/com/android/server/policy/WindowManagerPolicy.java
+
+| 窗口类型 | 层级 | 说明 |
+|---|---:|---|
+| 普通应用 `TYPE_BASE_APPLICATION` | 2 | 所有应用界面 |
+| `TYPE_APPLICATION_OVERLAY` | 12 | 普通悬浮窗（修复前 Dock 使用） |
+| `TYPE_SYSTEM_ALERT`（system） | 13 | |
+| `TYPE_INPUT_METHOD` | 15 | 软键盘 |
+| `TYPE_STATUS_BAR` | 17 | 状态栏 |
+| `TYPE_NOTIFICATION_SHADE` | 19 | 通知栏/下拉面板 |
+| `TYPE_SYSTEM_OVERLAY`（system） | 23 | 系统强制不可触摸 |
+| `TYPE_NAVIGATION_BAR` / `_PANEL` | 24 / 25 | 导航栏 / 导航栏面板 |
+| `TYPE_SCREENSHOT` | 26 | 截屏选择层 |
+| **`TYPE_SYSTEM_ERROR`（system）** | **27** | **可交互类型中最高，修复后 Dock 使用** |
+| 放大/显示模拟/拖拽/无障碍/安全 overlay/指针等系统内部层 | 28–35 | 仅系统内部使用 |
+
+## 4. 实测（MuMu 实例 3 / emulator-5560，Android 12，1600×900）
+
+安装 `0.26.6-system`（versionCode 36，uid 1000）：
+- 启动网易云音乐后 `dumpsys window windows`：`E03 底部状态栏` `ty=SYSTEM_ERROR`、`mBaseLayer=271000`；`NotificationShade=191000`、`StatusBar=171000`、`InputMethod=151000`、`ShellDropTarget(APPLICATION_OVERLAY)=121000`、`ScreenDecorOverlay=251000`，Dock 高于上述全部窗口，仅低于系统内部 28–35 层。
+- 日志：`E03/Sys 底部 Dock 悬浮窗已显示 type=2010 height=80 scale=0.8333333 collapsed=false`。
+- 截图 `01-dock-above-app.png`：网易云音乐全屏页面上，底部 Dock 悬浮窗完整显示在最上方，无被遮挡。
+- 点击 Dock 主页键（设备 301,858）后 `topResumedActivity=com.e03.launcher/.MainActivity t856`，触摸命中正常。
+- 验证后按 HOME 回到桌面，重叠 Dock 隐藏，仅剩单 home 任务（#856）。
+
+## 5. 构建与单测
+
+92 条 JVM 单测（17 类）全部通过；三变体 + 车机副本构建验签通过：
+- debug 5,239,948 B · `e2486e22fce2637e81779984b029c05832ec705173a255e9b0db809256594b43`
+- release 4,461,441 B · `9b81f7ff502684780e0d99969cdbcae20fabe46382227f2750a0d9df1dbd01b9`
+- system / 车机副本 4,462,741 B · `16fb2ed2a378f87adf08674211f9ab4dbb6ded7cfe1f0f3c790a4f1547685679`
+
+## 6. 说明 / 限制
+
+- 最高层级依赖 system 变体（sharedUserId=android.uid.system + 平台签名授予 `INTERNAL_SYSTEM_WINDOW`）；普通包只能到 `TYPE_APPLICATION_OVERLAY`，无法压过系统栏。
+- 因 `TYPE_SYSTEM_ERROR` 层级(27)高于输入法(15)，软键盘弹出时 Dock 会盖在键盘底部区域（用户明确要求“最高/盖在所有应用上面”）；如需输入法优先，可在后续版本增加 IME 可见时临时降层/隐藏逻辑。
+- 系统保留的无障碍/鼠标指针/截图层(28–35)仍在其上，属系统安全行为，不应对其抢占。
+- 本轮未在 Android 9/10 真机/AVD 验证；`INTERNAL_SYSTEM_WINDOW` + `TYPE_SYSTEM_ERROR` 为 API 28/29 支持的系统窗口类型，失败时会自动回退 `TYPE_APPLICATION_OVERLAY`。

@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.26.6] - 2026-12-18
+
+修复常驻底部状态栏（Dock 悬浮窗）未使用最高层级的问题：system 包改为 `TYPE_SYSTEM_ERROR(2010)`，覆盖所有应用与系统栏。
+
+### 变更
+
+- **悬浮窗类型优先级（`LauncherView.overlayWindowTypes()`）**：
+  - 修复前因先判断 `Settings.canDrawOverlays(context)` 直接返回 `TYPE_APPLICATION_OVERLAY`(2038)，system 包也从未走到 `TYPE_SYSTEM_ERROR`(2010) + `INTERNAL_SYSTEM_WINDOW` 分支（实测日志 `type=2038`）。
+  - 现在：`INTERNAL_SYSTEM_WINDOW` 已授权时优先 `TYPE_SYSTEM_ERROR`(2010)，失败回退 `TYPE_APPLICATION_OVERLAY`(2038)；无该权限的 debug/release 包保持 `TYPE_APPLICATION_OVERLAY`。
+  - 移除 `TYPE_SYSTEM_OVERLAY`(2006) 候选（Android 12 `DisplayPolicy` 会强制 `FLAG_NOT_TOUCHABLE`，不可点击）；清理未使用的 `Settings` 导入。
+- **层级说明**：Android 12 `WindowManagerPolicy` 层级表中 `TYPE_APPLICATION_OVERLAY=12` 低于输入法 15/状态栏 17/通知栏 19/导航栏 24/25；`TYPE_SYSTEM_ERROR=27` 为可交互类型最高，仅低于系统内部放大/指针/无障碍等 28–35 层。
+- **实测**：MuMu emulator-5560 上网易云音乐全屏时 Dock 窗口 `ty=SYSTEM_ERROR`、`mBaseLayer=271000`（高于 NotificationShade 191000 / StatusBar 171000 / InputMethod 151000 / ScreenDecor 251000），截图完整显示在最上层，点击 Dock 主页键正常回桌面；普通非 system 包仍按 `APPLICATION_OVERLAY` 运行。
+- 版本：`0.26.5`（35）→ `0.26.6`（36）。
+
+### 验证
+
+- 92 条 JVM 单测（17 类）全部通过；三变体与车机副本验签通过：debug 5,239,948 B（`e2486e22…56594b43`）、release 4,461,441 B（`9b81f7ff…1dbd01b9`）、system/车机副本 4,462,741 B（`16fb2ed2…547685679`）。
+- MuMu emulator-5560 安装 `0.26.6-system`（versionCode 36，uid 1000）：Dock 覆盖所有应用与系统栏，触摸正常；证据 [00-verify-v0266.txt](docs/evidence/v0.26.6/00-verify-v0266.txt) + 截图。
+
 ## [0.26.5] - 2026-12-18
 
 顶部状态栏进一步精简为 48 设计像素的紧凑样式，并同步缩小控件与适配所有顶部锚定面板。
