@@ -35,6 +35,7 @@ import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.Design
 import com.e03.launcher.core.GifWallpaper
 import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
@@ -122,12 +123,12 @@ class SettingsCenter(
     private data class Hit(val rect: RectF, val action: () -> Unit)
     private data class SliderHit(val rect: RectF, val min: Int, val max: Int, val onChange: (Int) -> Unit)
 
-    private val leftPanel = Ui.rect(24f, 64f, 396f, 1056f)
+    private val leftPanel = Ui.rect(24f, Design.STATUS_BAR_H, 396f, 1056f)
     private val leftOutline = Path().apply { addRoundRect(leftPanel, 28f, 28f, Path.Direction.CW) }
     private val previewClip = Path()
     private val scrimPaint = android.graphics.Paint()
-    private val rightPanel = Ui.rect(420f, 64f, 1896f, 1056f)
-    private val closeRect = Ui.rect(1816f, 86f, 1868f, 138f)
+    private val rightPanel = Ui.rect(420f, Design.STATUS_BAR_H, 1896f, 1056f)
+    private val closeRect = Ui.rect(1816f, 70f, 1868f, 122f)
     private val hits = ArrayList<Hit>()
     private val pickerHits = ArrayList<Hit>()
     private val editorHits = ArrayList<Hit>()
@@ -298,7 +299,7 @@ class SettingsCenter(
         sliders.clear()
         navHits.clear()
         scrimPaint.color = p.scrim
-        canvas.drawRect(0f, 64f, 1920f, 1080f, scrimPaint)
+        canvas.drawRect(0f, Design.STATUS_BAR_H, 1920f, 1080f, scrimPaint)
         Ui.card(canvas, leftPanel, 28f, strong = true)
         Ui.card(canvas, rightPanel, 28f, strong = true)
 
@@ -420,7 +421,7 @@ class SettingsCenter(
     private fun drawPage(c: Canvas) {
         val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
-        Ui.text(c, title, 460f, 116f, 44f, Skin.pal.text, bold = true)
+        Ui.text(c, title, 460f, 100f, 44f, Skin.pal.text, bold = true)
         // 360 环影 / 云端应用 / 关于 内容较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
         if (selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about") {
             rightMaxScroll = when (selectedKey) {

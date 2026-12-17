@@ -30,10 +30,10 @@ class BootAppsPage(
     private val prefs: Prefs,
     private val onBack: () -> Unit,
 ) : View(context) {
-    private val panel = Ui.rect(48f, 64f, 1872f, 1056f)
-    private val backRect = Ui.rect(88f, 94f, 252f, 150f)
-    private val closeRect = Ui.rect(1704f, 94f, 1832f, 150f)
-    private val listClip = Ui.rect(84f, 240f, 1840f, 968f)
+    private val panel = Ui.rect(48f, 48f, 1872f, 1056f)
+    private val backRect = Ui.rect(88f, 78f, 252f, 134f)
+    private val closeRect = Ui.rect(1704f, 78f, 1832f, 134f)
+    private val listClip = Ui.rect(84f, 224f, 1840f, 968f)
     private val clipPath = Path()
 
     private var apps: List<InstalledApp> = emptyList()
@@ -85,12 +85,12 @@ class BootAppsPage(
         Ui.text(canvas, "设置", backRect.left + 52f, backRect.centerY(), 21f, p.text, bold = true)
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
-        Ui.text(canvas, "开机启动应用", panel.centerX(), 114f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(canvas, "开机启动应用", panel.centerX(), 98f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
         Ui.text(
             canvas,
             "勾选后每次开机按顺序自动启动 · 已选 ${selected.size} 个 · 延时 ${prefs.bootAppsDelaySec} 秒",
             panel.centerX(),
-            170f,
+            154f,
             18f,
             p.textDim,
             align = Ui.Align.CENTER,
@@ -99,7 +99,7 @@ class BootAppsPage(
             canvas,
             "直接拉起应用，不依赖其自身开机广播接收器；默认音乐源由音乐自启动接管，不会重复拉起",
             panel.centerX(),
-            204f,
+            188f,
             16f,
             p.textFaint,
             align = Ui.Align.CENTER,

@@ -23,27 +23,27 @@ class PageDotsView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val p = Skin.pal
         hits.clear()
-        val cw = 134f
-        val ch = 36f
+        val cw = 126f
+        val ch = 28f
         val left = (width - cw) / 2f
         val top = (height - ch) / 2f
         val cy = top + ch / 2f
         Ui.pill(canvas, Ui.rect(left, top, left + cw, top + ch), p.surface, p.stroke)
 
-        val activeW = 40f
-        val dot = 9f
-        val gap = 12f
+        val activeW = 34f
+        val dot = 8f
+        val gap = 10f
         var total = 0f
         for (i in 0 until count) total += (if (i == index) activeW else dot) + (if (i < count - 1) gap else 0f)
         var x = left + (cw - total) / 2f
         for (i in 0 until count) {
             if (i == index) {
-                Ui.fillRound(canvas, Ui.rect(x, cy - 5f, x + activeW, cy + 5f), 5f, p.accentLight)
-                hits.add(Ui.rect(x - 2f, cy - 18f, x + activeW + 2f, cy + 18f))
+                Ui.fillRound(canvas, Ui.rect(x, cy - 4f, x + activeW, cy + 4f), 4f, p.accentLight)
+                hits.add(Ui.rect(x - 2f, cy - 15f, x + activeW + 2f, cy + 15f))
                 x += activeW + gap
             } else {
                 Ui.circle(canvas, x + dot / 2f, cy, dot / 2f, Ui.withAlpha(p.text, 0x40))
-                hits.add(Ui.rect(x - 6f, cy - 18f, x + dot + 6f, cy + 18f))
+                hits.add(Ui.rect(x - 5f, cy - 15f, x + dot + 5f, cy + 15f))
                 x += dot + gap
             }
         }

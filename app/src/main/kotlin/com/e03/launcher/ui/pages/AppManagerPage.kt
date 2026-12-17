@@ -46,13 +46,13 @@ class AppManagerPage(
     private val prefs: Prefs,
     private val onBack: () -> Unit,
 ) : EditText(context) {
-    private val panel = Ui.rect(48f, 64f, 1872f, 1056f)
-    private val backRect = Ui.rect(88f, 94f, 252f, 150f)
-    private val closeRect = Ui.rect(1704f, 94f, 1832f, 150f)
-    private val filterContainer = Ui.rect(88f, 186f, 660f, 242f)
-    private val searchRect = Ui.rect(1240f, 186f, 1832f, 242f)
-    private val listClip = Ui.rect(84f, 258f, 1840f, 968f)
-    private val installRect = Ui.rect(1468f, 94f, 1684f, 150f)
+    private val panel = Ui.rect(48f, 48f, 1872f, 1056f)
+    private val backRect = Ui.rect(88f, 78f, 252f, 134f)
+    private val closeRect = Ui.rect(1704f, 78f, 1832f, 134f)
+    private val filterContainer = Ui.rect(88f, 170f, 660f, 226f)
+    private val searchRect = Ui.rect(1240f, 170f, 1832f, 226f)
+    private val listClip = Ui.rect(84f, 242f, 1840f, 968f)
+    private val installRect = Ui.rect(1468f, 78f, 1684f, 134f)
     private val sheetRect = Ui.rect(516f, 280f, 1404f, 800f)
     private val confirmRect = Ui.rect(600f, 340f, 1320f, 740f)
     private val installSheetRect = Ui.rect(480f, 220f, 1440f, 880f)
@@ -169,7 +169,7 @@ class AppManagerPage(
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
         Ui.pill(canvas, installRect, p.accentSoft, Ui.withAlpha(p.accentLight, 0x44))
         Ui.text(canvas, "安装/恢复", installRect.centerX(), installRect.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-        Ui.text(canvas, "应用管理", panel.centerX(), 114f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(canvas, "应用管理", panel.centerX(), 98f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
 
         val query = text.toString().trim()
         val shown = AppManager.filterApps(apps, filter, query)
@@ -177,7 +177,7 @@ class AppManagerPage(
             canvas,
             "共 ${apps.size} 个应用 · 当前显示 ${shown.size} 个 · 点击应用打开操作面板",
             panel.centerX(),
-            158f,
+            142f,
             18f,
             p.textDim,
             align = Ui.Align.CENTER,
@@ -230,7 +230,7 @@ class AppManagerPage(
         canvas.save()
         canvas.clipRect(listClip.left, listClip.top, listClip.right, listClip.bottom)
         if (shown.isEmpty()) {
-            Ui.text(canvas, "没有匹配的应用", panel.centerX(), 560f, 24f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(canvas, "没有匹配的应用", panel.centerX(), 544f, 24f, p.textDim, align = Ui.Align.CENTER)
         }
         for ((index, app) in shown.withIndex()) {
             val top = startTop + index * (rowH + gap) - scrollY

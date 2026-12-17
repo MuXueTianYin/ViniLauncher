@@ -405,7 +405,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             index = PAGE_SCENE
             onSelect = { showPage(it, userEntry = true) }
         }
-        addChild(dots, 886, ((Design.STATUS_BAR_H - 52f) / 2f).toInt(), 148, 52)
+        addChild(dots, 886, ((Design.STATUS_BAR_H - 36f) / 2f).toInt(), 148, 36)
 
         dock = DockBarView(context, state).apply {
             collapsed = prefs.dockCollapsed

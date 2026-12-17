@@ -1,0 +1,63 @@
+# v0.26.5 本地检查记录（2026-12-18）
+
+## 1. 反馈与整改思路
+
+用户反馈：v0.26.4 后状态栏仍然偏高。复核发现：
+
+- v0.26.4 只把 `Design.STATUS_BAR_H` 从 84 改为 64，但设置中心/抽屉/最近任务等面板顶边原本就在 64，设置页顶部高度视觉上完全没变；导航页卡片只上移 20 设计像素（约 17 设备像素），不明显。
+- 另外控件本身尺寸未缩（齿轮半径 21、驾驶模式胶囊高 40、页面胶囊高 36、时间字号 23、图标 26），视觉上仍是一整条大号状态栏。
+- 因此 v0.26.5 改为 **48 设计像素紧凑状态栏**（较 84 降 43%，较 64 再降 25%），同步缩小控件尺寸与字号，并把所有顶部锚定面板/标题一起上移适配。
+
+## 2. 代码改动
+
+- `core/Design.kt`：`STATUS_BAR_H = 48f`（原 64）。
+- `ui/shell/ShellStatusBar.kt`（1920×48，`cy=24`）：
+  - 齿轮：圆心 (56,24) 半径 18、图标 22；命中区 `rect(20,0,92,48)`。
+  - 驾驶模式胶囊：`modeRect=rect(86,8,260,40)`（高 32），圆点 x=104 半径 7/3.5，文字「驾驶模式 · 待命」字号 17 起点 x=118；命中区 `modeHit=rect(80,2,266,46)`。
+  - 右侧信息：时间 20 粗体、电量百分比 17、电池图标 22、WiFi 20、温度 18、太阳 18、城市 17、定位 18，间距收紧（16/7/14/14/5/14/5），全部沿 cy 居中。
+- `ui/shell/PageDotsView.kt`：胶囊 126×28、激活条 34×8（圆角 4）、圆点 8、间隔 10；命中区 ±15；`LauncherView` 放置 `(886,6,148,36)` 使胶囊在 48 高状态栏内居中（全局 y 10..38，中心 24）。
+- `ui/LauncherView.kt`：状态栏视图高度 48；页面胶囊位置/高度随 `STATUS_BAR_H`；壁纸横滑带顶部仍取 `STATUS_BAR_H`（自动变 48）。
+- `ui/pages/NavPage.kt`：`CARD_TOP=Design.STATUS_BAR_H=48`，卡片高 928（底边 976），内嵌地图/媒体区域自动增高。
+- `ui/pages/DrawerPage.kt`：面板 48..952；关闭/清空/搜索行 84..144；标题基线 114、副标题 162；网格裁剪 182..902、起始 y 190；页脚 922 不变。
+- `ui/pages/RecentsPage.kt`：`PANEL_TOP=48`、`PANEL_H=884`（底边仍 932），标题/内存/网格随之上移 16，清空按钮位置不变。
+- `ui/pages/SettingsCenter.kt`：左/右面板顶 48（`Design.STATUS_BAR_H`）；关闭按钮 1816..1868 × 70..122；底部 scrim 从 48 开始；页面标题中心 y 116→100（关闭按钮中心 96 与旧版相对关系一致）；左栏内容相对 `leftPanel.top` 自动上移。
+- `ui/pages/AppManagerPage.kt`：面板顶 48；返回/关闭/安装恢复按钮 78..134；筛选 88..660 × 170..226；搜索 1240..1832 × 170..226；列表裁剪 242..968；标题 98、副标题 142、空态 544。
+- `ui/pages/AutoStartPage.kt`：面板顶 48；返回/关闭 78..134；开关区 1296..1832 × 170..226；列表裁剪 242..944；标题 98、副标题 142、说明行 198。
+- `ui/pages/BootAppsPage.kt`：面板顶 48；返回/关闭 78..134；列表裁剪 224..968；标题 98、副标题 154、提示 188。
+- `ui/pages/ScenePage.kt`：首页顶部主视觉整体上移 16 保持与旧版的留白节奏：日期 104、大时钟 208、歌词 404/488/572（逐字擦除 clip 454..524，空态/加载 484）；天气温度 114、圆点 86、详情 182、海拔 216。
+- v0.26.4 的桌面单任务归一化逻辑保持不变（本轮只改布局尺寸）。
+
+## 3. 构建与单测
+
+```
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL
+JVM 单测：92 条 / 17 类，failures=0 errors=0
+```
+
+| 产物 | 大小 | SHA-256 |
+|---|---:|---|
+| `apk/debug/viniLauncher.apk` | 5,240,352 B | `f4d5c6cd907c7cff3b30b98c9365843d794ee9b09d524d261c26c08d52a94cb3` |
+| `apk/release/viniLauncher.apk` | 4,461,589 B | `cf9998ea51e238084b7970f388b88d42acb86cf0b372c42fd7062251023e0729` |
+| `apk/system/viniLauncher.apk` | 4,462,889 B | `0ad4ce38d15d3e5952e337d97aca82ce606e8501fc818db85bb7c4193d8b660f` |
+| `apk/release/viniLauncher-车机版.apk` | 4,462,889 B | `0ad4ce38d15d3e5952e337d97aca82ce606e8501fc818db85bb7c4193d8b660f` |
+
+车机副本与 system 同字节，验签通过。
+
+## 4. MuMu 实机验证（emulator-5560，Android 12，1600×900）
+
+安装 `apk/system/viniLauncher.apk` → `versionCode=35` / `versionName=0.26.5-system` / `userId=1000`。
+
+- 01-home-statusbar-48.png：首页顶部条明显收窄（48 设计 ≈ 40 设备像素），齿轮/驾驶模式胶囊/页面胶囊/右侧天气时间紧凑且同轴居中；日期/时钟/歌词/天气整体上移 16，无重叠。
+- 02-settings-statusbar-48.png：设置中心面板顶 48，标题与关闭按钮对齐，左栏导航与右栏内容无遮挡、无截断。
+- 03-nav-statusbar-48.png：第二页卡片顶 48（高 928），高德地图内嵌正常显示，6px 边框保留，右卡音乐信息/控制/提示无重叠。
+- 04-drawer-statusbar-48.png：抽屉面板 48..952，标题/搜索/关闭/清空/网格对齐；应用图标、滚动条正常。
+- 05-recents-statusbar-48.png：最近任务面板 48..932，标题/内存条/任务网格/清空按钮正常。
+- 06-appmanager-statusbar-48.png：应用管理面板顶 48，返回/安装恢复/关闭按钮、筛选/搜索、列表首页正常（69 个应用）。
+- 交互回归：点击齿轮（设备 47,20）成功打开设置；点击页面胶囊（825,20）成功切到导航页；返回键关闭浮层；未出现 FATAL/AndroidRuntime 崩溃。
+- 任务状态：安装后按 HOME 启动，`dumpsys activity activities` 仅 1 个 `type=home` 任务（#847，rootTaskId=846，visible=true），`topResumedActivity=com.e03.launcher/.MainActivity`；v0.26.4 重复标签修复保持有效。
+- 说明：用户上一轮设置页截图中出现 Android 系统状态栏（1:59/信号图标）叠在顶部；本轮实测打开设置未复现（沉浸式状态栏隐藏正常），若真机/模拟器偶发因手势唤起系统栏会自动隐藏，不属于布局问题。
+
+## 5. 未覆盖
+
+- Android 9/10 AVD 与 E03 实车未连接，未做本轮真机/AVD 回归；设计尺寸统一走 `Design.scaleFor`，与分辨率/DPI 解耦。

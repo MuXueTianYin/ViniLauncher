@@ -33,11 +33,11 @@ class AutoStartPage(
     private val prefs: Prefs,
     private val onBack: () -> Unit,
 ) : View(context) {
-    private val panel = Ui.rect(48f, 64f, 1872f, 1056f)
-    private val backRect = Ui.rect(88f, 94f, 252f, 150f)
-    private val closeRect = Ui.rect(1704f, 94f, 1832f, 150f)
-    private val switchContainer = Ui.rect(1296f, 186f, 1832f, 242f)
-    private val listClip = Ui.rect(84f, 258f, 1840f, 944f)
+    private val panel = Ui.rect(48f, 48f, 1872f, 1056f)
+    private val backRect = Ui.rect(88f, 78f, 252f, 134f)
+    private val closeRect = Ui.rect(1704f, 78f, 1832f, 134f)
+    private val switchContainer = Ui.rect(1296f, 170f, 1832f, 226f)
+    private val listClip = Ui.rect(84f, 242f, 1840f, 944f)
     private val clipPath = Path()
 
     private var includeSystem = false
@@ -98,7 +98,7 @@ class AutoStartPage(
         Ui.text(canvas, "设置", backRect.left + 52f, backRect.centerY(), 21f, p.text, bold = true)
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 21f, p.text, bold = true, align = Ui.Align.CENTER)
-        Ui.text(canvas, "自启动管理", panel.centerX(), 114f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(canvas, "自启动管理", panel.centerX(), 98f, 40f, p.text, bold = true, align = Ui.Align.CENTER)
 
         val enabledCount = items.count { it.enabled }
         val disabledCount = items.size - enabledCount
@@ -106,13 +106,13 @@ class AutoStartPage(
             canvas,
             "共 ${items.size} 个开机广播接收器 · 已启用 $enabledCount · 已禁止 $disabledCount",
             panel.centerX(),
-            158f,
+            142f,
             18f,
             p.textDim,
             align = Ui.Align.CENTER,
         )
 
-        Ui.text(canvas, "仅管理开机广播（BOOT_COMPLETED）自启，按接收器组件禁止/允许", 96f, 214f, 19f, p.textDim)
+        Ui.text(canvas, "仅管理开机广播（BOOT_COMPLETED）自启，按接收器组件禁止/允许", 96f, 198f, 19f, p.textDim)
 
         // 分段：个人应用 / 含系统应用
         Ui.pill(canvas, switchContainer, p.surfaceSoft, p.stroke)

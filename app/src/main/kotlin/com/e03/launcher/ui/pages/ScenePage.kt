@@ -132,8 +132,8 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     private fun drawClockBlock(c: Canvas) {
         val p = Skin.pal
         val now = Date()
-        Ui.text(c, dateFormat.format(now), 960f, 120f, 25f, Ui.withAlpha(p.text, if (p.dark) 0xD9 else 0xCC), align = Ui.Align.CENTER)
-        Ui.text(c, timeFormat.format(now), 960f, 224f, 122f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(c, dateFormat.format(now), 960f, 104f, 25f, Ui.withAlpha(p.text, if (p.dark) 0xD9 else 0xCC), align = Ui.Align.CENTER)
+        Ui.text(c, timeFormat.format(now), 960f, 208f, 122f, p.text, bold = true, align = Ui.Align.CENTER)
 
         val m = state.media
         val timeline = m.lyrics
@@ -141,7 +141,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             if (!lyricEnabled) return
             val idx = m.lyricIndex
             if (idx < 0) {
-                Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 500f, 28f, p.textDim, align = Ui.Align.CENTER)
+                Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 484f, 28f, p.textDim, align = Ui.Align.CENTER)
                 return
             }
             val scale = lyricScale.coerceIn(0.7f, 1.4f)
@@ -151,24 +151,24 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             val prev = Ui.fitText(timeline.prev(idx), 30f * scale, lyricMaxW - 100f)
             val current = Ui.fitText(timeline.current(idx), 42f * scale, lyricMaxW, bold = true)
             val next = Ui.fitText(timeline.next(idx), 30f * scale, lyricMaxW - 100f)
-            Ui.text(c, prev, 960f, 420f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
+            Ui.text(c, prev, 960f, 404f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
             val size = 42f * scale
             val fullW = Ui.textWidth(current, size, bold = true)
             val left = 960f - fullW / 2f
-            Ui.text(c, current, 960f, 504f, size, p.text, bold = true, align = Ui.Align.CENTER)
+            Ui.text(c, current, 960f, 488f, size, p.text, bold = true, align = Ui.Align.CENTER)
             if (m.lyricWipe > 0f) {
                 c.save()
-                c.clipRect(left, 470f, left + fullW * m.lyricWipe, 540f)
-                Ui.text(c, current, 960f, 504f, size, p.accentLight, bold = true, align = Ui.Align.CENTER)
+                c.clipRect(left, 454f, left + fullW * m.lyricWipe, 524f)
+                Ui.text(c, current, 960f, 488f, size, p.accentLight, bold = true, align = Ui.Align.CENTER)
                 c.restore()
             }
-            Ui.text(c, next, 960f, 588f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
+            Ui.text(c, next, 960f, 572f, 30f * scale, neighborColor, align = Ui.Align.CENTER)
             return
         }
         // 没有真实会话 / 没有真实歌词时不再画模拟歌词
         if (!m.real || !m.hasTrack) return
         if (lyricEnabled) {
-            Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 500f, 28f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(c, if (m.lyricPending) "歌词加载中…" else "暂无歌词", 960f, 484f, 28f, p.textDim, align = Ui.Align.CENTER)
         }
     }
 
@@ -178,14 +178,14 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         val p = Skin.pal
         val w = state.weather
         val right = 1872f
-        Ui.text(c, "${w.tempC}", 1842f, 130f, 96f, p.text, bold = true, align = Ui.Align.RIGHT)
-        Ui.ring(c, 1862f, 102f, 6.5f, p.text, 2.6f)
+        Ui.text(c, "${w.tempC}", 1842f, 114f, 96f, p.text, bold = true, align = Ui.Align.RIGHT)
+        Ui.ring(c, 1862f, 86f, 6.5f, p.text, 2.6f)
 
         val detail = "${w.city} · ${w.condition} · ${w.airQuality}"
         val detailW = Ui.textWidth(detail, 22f)
-        Ui.text(c, detail, right, 198f, 22f, Ui.withAlpha(p.text, if (p.dark) 0xCC else 0xC8), align = Ui.Align.RIGHT)
-        Icons.draw(c, Icons.Kind.SUN, right - detailW - 20f, 198f, 22f, Ui.withAlpha(p.text, if (p.dark) 0xCC else 0xC8))
-        Ui.text(c, "海拔 ${w.altitudeM}m", right, 232f, 20f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.RIGHT)
+        Ui.text(c, detail, right, 182f, 22f, Ui.withAlpha(p.text, if (p.dark) 0xCC else 0xC8), align = Ui.Align.RIGHT)
+        Icons.draw(c, Icons.Kind.SUN, right - detailW - 20f, 182f, 22f, Ui.withAlpha(p.text, if (p.dark) 0xCC else 0xC8))
+        Ui.text(c, "海拔 ${w.altitudeM}m", right, 216f, 20f, Ui.withAlpha(p.text, if (p.dark) 0x8C else 0x99), align = Ui.Align.RIGHT)
     }
 
     // ---------------------------------------------------------------- 卡片：快捷应用
