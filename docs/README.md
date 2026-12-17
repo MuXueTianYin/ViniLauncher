@@ -2,7 +2,7 @@
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.26.2`（`versionCode 32`）
+- 版本：`0.26.3`（`versionCode 33`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
 - 更新：2026-12-17
 
@@ -15,7 +15,7 @@
 | [接口文档.md](./接口文档.md) | 分层结构、页面与交互、**v0.24.3 卸载回调修复与 ADB 真机联调增强**、CloudApi/CloudCenter 云端应用与在线更新、MapEmbed/SplitLaunchPolicy、CardLayout、权限自检、AppManager/应用管理/自启动管理、Dock、媒体、SystemOps、360 独立开关、方控媒体键、开机启动应用、DIM 投屏、VehicleAuto、Wallpapers、Prefs、日志规范、单测（74 条/14 类） |
 | [调研案例.md](./调研案例.md) | E03 打包配置结论、60 个开源案例速览、v0.24.0 云端应用商店/在线更新 56 例、v0.24.2 抽屉长按菜单 18 例、**v0.24.3 真机联调（ADB 增强 + 非 ADB 方案 72 例）**、许可声明 |
 | [验收对照.md](./验收对照.md) | **v0.24.3 卸载误报修复/ADB 真机联调/调研验收**、历史版本结果、自动化检查、MuMu 实测、已知限制、真机验收清单 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（v0.26.2 → v0.1.0） |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（v0.26.3 → v0.1.0） |
 | [reference/dudu-e03-1.015017/README.md](./reference/dudu-e03-1.015017/README.md) | 嘟嘟桌面（领克专享 1.015017）APK 反编译参考资料归档；仅本地研究，不参与构建 |
 | [reference/appmanager-1.9.0-gongqian/README.md](./reference/appmanager-1.9.0-gongqian/README.md) | 应用管家 1.9.0 公签版解析：公签证书/101 项权限、应用/自启动/媒体授权、重启命令列表与本项目取舍 |
 | [reference/hywebview-3.7/README.md](./reference/hywebview-3.7/README.md) | HYWebview 3.7 解析：360 加固、环境检测 check.html（含 360 车机卫士/官方 OTA 包名）、悬浮菜单 18 项、组件与取舍 |
@@ -34,6 +34,10 @@
 ### v0.26.2
 
 [日间云蓝与手动分屏检查记录](./evidence/v0.26.2/00-verify-v0262.txt) · 本轮未做设备测试。
+
+### v0.26.3
+
+[分屏加载占位、打包命名与云端默认 system 检查记录](./evidence/v0.26.3/00-verify-v0263.txt) · MuMu 热切换分屏无占位闪烁。
 
 ### v0.26.1
 

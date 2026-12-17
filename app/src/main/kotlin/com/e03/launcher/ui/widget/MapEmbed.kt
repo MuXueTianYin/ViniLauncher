@@ -196,6 +196,9 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
 
     fun diagnosticSummary(): String = "${debugState()} vd=${virtualDisplaySnapshot()} main=${mainDisplaySnapshot()}"
 
+    /** 宿主延迟加载占位用：输出面已重新挂上（此时才应开始等待新首帧）。 */
+    fun hasOutputSurface(): Boolean = textureSurface?.isValid == true
+
     private fun displaySnapshot(display: Display?): String {
         if (display == null) return "none"
         val dm = android.util.DisplayMetrics()

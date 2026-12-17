@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.26.3] - 2026-12-17
+
+- 分屏加载占位延迟：左右 `MapEmbed` 已有首帧时，切回分屏/重载只保留画面并排程 500ms；新首帧到达即取消，`onFailed` 仍立即回退失败占位。超过 500ms 才显示「正在加载 / 选择分屏应用」，并写 `E03/NavUI` 日志供验证。未改 `MapEmbed` 的 VirtualDisplay/PiP 逻辑。
+- 默认打包名统一为项目名：debug/release/system 各自输出 `viniLauncher.apk`，验签车机副本为 `viniLauncher-车机版.apk`；`tools/install_device.sh` 与文档路径同步。
+- 云端更新默认发布 system 变体（版本名带 `-system`），不再上传 debug/release；在线更新检查接口参数保持 `platform=e03&channel=stable`。
+- 调研：Android `ContentLoadingProgressBar`（延迟显示避免 flash）、Apple HIG Loading / Progress Indicators、Material 3 与 NN/g 的 200ms/1s 反馈门槛；未复制外部代码或引入依赖。
+
 ## [0.26.2] - 2026-12-17
 
 - 新装默认日间云蓝，保留旧模式与配色。新增色号编辑、色块预览和输入校验，调整琉璃高光与边缘反射。拖动色带复用壁纸模糊缓存。

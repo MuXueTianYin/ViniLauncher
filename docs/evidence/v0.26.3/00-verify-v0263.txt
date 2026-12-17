@@ -1,0 +1,45 @@
+# v0.26.3 本地检查记录（2026-12-17）
+
+## 1. 变更范围
+
+- `ui/LauncherView.kt`：左右 `MapEmbed` 分屏加载占位延迟 500ms；已有首帧时切回分屏保留画面，`onReady` 取消排程，`onFailed` 立即回退失败占位。
+- `ui/widget/MapEmbed.kt`：新增 `hasOutputSurface()`，宿主只在输出面重挂后开始等待新首帧计时。
+- `app/build.gradle.kts`：debug/release/system 统一输出 `viniLauncher.apk`；验签车机副本 `viniLauncher-车机版.apk`。
+- `tools/install_device.sh`：默认安装 `app/build/outputs/apk/system/viniLauncher.apk`。
+- 文档：云端更新默认发布 system 变体，不再上传 debug/release；更新打包文件名与版本。
+
+## 2. 构建与单测
+
+```
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL
+JVM 单测：92 条全部通过
+```
+
+| 产物 | 大小 | SHA-256 |
+|---|---:|---|
+| `apk/debug/viniLauncher.apk` | 5,236,564 B | `03f7888611081e003c67c945c08ace7f4d29ec2c73f94eed83f02db2e62b059e` |
+| `apk/release/viniLauncher.apk` | 4,459,269 B | `4e09c4c85d314746efe0fd837b7c893562d78f8a65a8ad2ce418b9dc3cccc460` |
+| `apk/system/viniLauncher.apk` | 4,460,709 B | `7a1b9c47635b026b716178744e92d14e52a909129f7113ac0fb983e1d5f85e0b` |
+| `apk/release/viniLauncher-车机版.apk` | 4,460,709 B | `32e672e77e392538b29f6efdce43a6cb7c77c136786222b84c1862ca1f40420f` |
+
+`verifyCarPackage` 验签通过：证书 SHA-256 `c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8`，`sharedUserId=android.uid.system` 与分屏权限声明均在清单中。
+
+## 3. MuMu 实测（127.0.0.1:16512，Android 12）
+
+安装 `system/viniLauncher.apk`，冷启动高德分屏后回首页再切回分屏：
+
+```
+冷启动：E03/NavUI 分屏嵌入已出画面 elapsedMs=355 attachMs=355
+热切换（修复前）：E03/NavUI 分屏加载占位显示（等待首帧超时） side=left
+                  E03/NavUI 分屏嵌入已出画面 attachMs=169（占位先闪约 1.3s）
+热切换（修复后）：E03/NavUI 分屏嵌入已出画面 elapsedMs=6633 attachMs=148
+                  无「分屏加载占位显示」日志
+```
+
+结论：输出面重挂后 148ms 出画面，500ms 宽限期内 `onReady` 取消了占位排程，红框中的「正在加载 / 选择分屏应用」不再闪现；失败路径仍由 `onFailed` 立即显示原因，行为未变。
+
+## 4. 未覆盖
+
+- 右侧应用的实际热切换日志未单独采集（同一套延迟逻辑，代码路径对称）。
+- E03 实车、API 28/29 AVD 未在本轮回归；system 包权限仍以目标固件为准。

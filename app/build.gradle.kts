@@ -88,10 +88,17 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    // 默认打包名统一为项目名：三个变体各自目录内均为 viniLauncher.apk。
+    applicationVariants.all {
+        outputs.all {
+            (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName = "viniLauncher.apk"
+        }
+    }
 }
 
-// 普通版保留原名。签名与权限清单均通过校验后才在 release 目录交付车机副本。
-val carApk = layout.buildDirectory.file("outputs/apk/release/E03-system-车机版.apk")
+// 车机副本来自 system 变体（云端更新默认发布该版本）；验签通过后才在 release 目录单独交付。
+val carApk = layout.buildDirectory.file("outputs/apk/release/viniLauncher-车机版.apk")
 val requirePlatformKey = tasks.register("requirePlatformKey") {
     doLast {
         if (!hasPlatformKey) {
@@ -105,7 +112,7 @@ val carPackage = tasks.register("verifyCarPackage") {
     doLast {
         val dest = carApk.get().asFile
         dest.delete()
-        val apk = layout.buildDirectory.file("outputs/apk/system/app-system.apk").get().asFile
+        val apk = layout.buildDirectory.file("outputs/apk/system/viniLauncher.apk").get().asFile
         val tools = android.sdkDirectory.resolve("build-tools/${android.buildToolsVersion}")
         val cert = KeyStore.getInstance(platformKeyFile, platformKeyPassword.toCharArray()).getCertificate(platformKeyAlias)
         val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }

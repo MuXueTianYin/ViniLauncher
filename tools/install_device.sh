@@ -4,13 +4,13 @@ set -euo pipefail
 # 车机（或模拟器）安装辅助脚本。
 # 用法:
 #   tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]
-# 默认 APK: app/build/outputs/apk/system/app-system.apk（system 包，真机需提前用平台密钥构建）
+# 默认 APK: app/build/outputs/apk/system/viniLauncher.apk（system 包，真机需提前用平台密钥构建）
 # --set-home 会把本应用设为默认桌面（cmd package set-home-activity），属于系统状态修改，默认不执行。
 
 ADB_BIN="${ADB:-adb}"
 SERIAL=""
 SET_HOME=0
-APK="app/build/outputs/apk/system/app-system.apk"
+APK="app/build/outputs/apk/system/viniLauncher.apk"
 
 usage() {
   sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//'

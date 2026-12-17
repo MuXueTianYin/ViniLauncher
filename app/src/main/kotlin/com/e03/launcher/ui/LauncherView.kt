@@ -96,6 +96,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
     companion object {
         // 完全透明时硬件渲染可能跳过 TextureView 更新，保留一个 alpha 量级等待首帧。
         private const val LOADING_ALPHA = 1f / 255f
+        /** 切回分屏先保留上一帧；超过该时长仍无新首帧才显示加载占位，避免几帧闪烁。 */
+        private const val SPLIT_LOADING_GRACE_MS = 500L
         const val PAGE_SCENE = 0
         const val PAGE_NAV = 1
         const val PAGE_COUNT = 2
@@ -160,6 +162,38 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var prewarmScheduled = false
     private var prewarmDone = false
     private val prewarmRunnable = Runnable { runPrewarm() }
+
+    // 分屏加载占位延迟：已出过画面的实例在重接期间保留上一帧，500ms 无新首帧才回退占位。
+    private var leftFrameReady = false
+    private var rightFrameReady = false
+    private val splitLoadingRunnable = Runnable {
+        if (!mapEmbed.failed && mapEmbed.available && nav.mapEmbedded) {
+            nav.mapEmbedded = false
+            leftFrameReady = false
+            mapEmbed.alpha = LOADING_ALPHA
+            nav.invalidate()
+            Logx.i(LogTags.NAV_UI, "分屏加载占位显示（等待首帧超时）", "side" to "left")
+        }
+    }
+    private val rightLoadingRunnable = Runnable {
+        if (!rightEmbed.failed && rightPanelActive && nav.rightEmbedded) {
+            nav.rightEmbedded = false
+            rightFrameReady = false
+            rightEmbed.alpha = LOADING_ALPHA
+            nav.invalidate()
+            Logx.i(LogTags.NAV_UI, "分屏加载占位显示（等待首帧超时）", "side" to "right")
+        }
+    }
+
+    private fun scheduleSplitLoading(right: Boolean) {
+        val runnable = if (right) rightLoadingRunnable else splitLoadingRunnable
+        handler.removeCallbacks(runnable)
+        handler.postDelayed(runnable, SPLIT_LOADING_GRACE_MS)
+    }
+
+    private fun cancelSplitLoading(right: Boolean) {
+        handler.removeCallbacks(if (right) rightLoadingRunnable else splitLoadingRunnable)
+    }
     private val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
     private var dockScreen = -1
     private var dockWidth = 0
@@ -286,6 +320,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             addChild(embed, inner.left.toInt(), inner.top.toInt(), inner.width().toInt(), inner.height().toInt())
             embed.visibility = View.GONE
             embed.onReady = {
+                cancelSplitLoading(false)
+                leftFrameReady = true
                 nav.mapEmbedded = true
                 nav.splitFailed = false
                 nav.splitFailReason = ""
@@ -293,13 +329,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 embed.alpha = 1f
             }
             embed.onLoading = {
-                nav.mapEmbedded = false
                 nav.splitFailed = false
                 nav.splitFailReason = ""
-                embed.alpha = LOADING_ALPHA
-                nav.invalidate()
+                when {
+                    leftFrameReady && embed.hasOutputSurface() -> scheduleSplitLoading(false)
+                    leftFrameReady -> Unit // 输出面尚未重挂：保持上一帧，等真正开始等首帧再计时
+                    else -> {
+                        nav.mapEmbedded = false
+                        embed.alpha = LOADING_ALPHA
+                        nav.invalidate()
+                    }
+                }
             }
             embed.onFailed = { reason ->
+                cancelSplitLoading(false)
+                leftFrameReady = false
                 nav.mapEmbedded = false
                 nav.splitFailed = true
                 nav.splitOccupied = embed.occupied
@@ -314,6 +358,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             addChild(embed, r.left.toInt(), r.top.toInt(), r.width().toInt(), r.height().toInt())
             embed.visibility = View.GONE
             embed.onReady = {
+                cancelSplitLoading(true)
+                rightFrameReady = true
                 nav.rightEmbedded = true
                 nav.rightFailed = false
                 nav.rightFailReason = ""
@@ -321,13 +367,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 embed.alpha = 1f
             }
             embed.onLoading = {
-                nav.rightEmbedded = false
                 nav.rightFailed = false
                 nav.rightFailReason = ""
-                embed.alpha = LOADING_ALPHA
-                nav.invalidate()
+                when {
+                    rightFrameReady && embed.hasOutputSurface() -> scheduleSplitLoading(true)
+                    rightFrameReady -> Unit // 输出面尚未重挂：保持上一帧，等真正开始等首帧再计时
+                    else -> {
+                        nav.rightEmbedded = false
+                        embed.alpha = LOADING_ALPHA
+                        nav.invalidate()
+                    }
+                }
             }
             embed.onFailed = { reason ->
+                cancelSplitLoading(true)
+                rightFrameReady = false
                 nav.rightEmbedded = false
                 nav.rightFailed = true
                 nav.rightOccupied = embed.occupied
@@ -1188,12 +1242,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         nav.splitConfigured = pkg != null || explicitMissing
         nav.splitAppLabel = label
-        nav.mapEmbedded = false
+        cancelSplitLoading(false)
+        // 热重接不在这里计时：输出面重挂后 MapEmbed 的 onLoading 才开始等待新首帧。
+        if (!restart || !leftFrameReady || pkg == null) {
+            nav.mapEmbedded = false
+            leftFrameReady = false
+        }
         nav.splitFailed = explicitMissing
         nav.splitOccupied = false
         nav.splitFailReason = if (explicitMissing) "未找到所选分屏应用：$label" else ""
         nav.invalidate()
-        mapEmbed.alpha = LOADING_ALPHA
+        if (!leftFrameReady) mapEmbed.alpha = LOADING_ALPHA
         if (pkg != null) {
             mapEmbed.setTarget(pkg, restart, reclaim)
             if (mapEmbed.failed) {
@@ -1201,7 +1260,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 nav.splitFailReason = mapEmbed.failReason
             }
             mapEmbed.visibility = if (page == PAGE_NAV && mapEmbed.available && !mapEmbed.failed) View.VISIBLE else View.GONE
-            mapEmbed.alpha = LOADING_ALPHA
+            if (!leftFrameReady) mapEmbed.alpha = LOADING_ALPHA
         } else {
             mapEmbed.setTarget(null, true)
             mapEmbed.visibility = View.GONE
@@ -1234,7 +1293,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
             nav.rightAppPkg = ""
             nav.rightAppLabel = ""
             nav.rightAppIcon = null
+            cancelSplitLoading(true)
             nav.rightEmbedded = false
+            rightFrameReady = false
             nav.rightFailed = false
             nav.rightOccupied = false
             nav.rightFailReason = ""
@@ -1256,7 +1317,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         nav.rightAppPkg = pref
         nav.rightAppLabel = label
         nav.rightAppIcon = if (installed) runCatching { context.packageManager.getApplicationIcon(pref) }.getOrNull() else null
-        nav.rightEmbedded = false
+        cancelSplitLoading(true)
+        // 热重接不在这里计时：输出面重挂后 MapEmbed 的 onLoading 才开始等待新首帧。
+        if (!restart || !rightFrameReady || !installed) {
+            nav.rightEmbedded = false
+            rightFrameReady = false
+        }
         nav.rightOccupied = false
         nav.rightFailReason = ""
         if (!installed) {
@@ -1274,14 +1340,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (page != PAGE_NAV) {
             // 不在第二页：仅登记卡片状态，不创建虚拟屏（避免开机/首页拉起右侧应用）
             rightPanelActive = false
-            rightEmbed.alpha = LOADING_ALPHA
+            if (!rightFrameReady) rightEmbed.alpha = LOADING_ALPHA
             if (rightEmbed.available || rightEmbed.failed) rightEmbed.setTarget(null, true)
             rightEmbed.visibility = View.GONE
             Logx.i(LogTags.NAV_UI, "右侧面板配置", "mode" to "app", "pkg" to pref, "label" to label, "deferred" to true)
             return
         }
         rightPanelActive = true
-        rightEmbed.alpha = LOADING_ALPHA
+        if (!rightFrameReady) rightEmbed.alpha = LOADING_ALPHA
         rightEmbed.setTarget(pref, restart, reclaim)
         if (rightEmbed.failed) {
             nav.rightFailed = true
@@ -1290,7 +1356,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         val show = page == PAGE_NAV && rightEmbed.available && !rightEmbed.failed
         rightEmbed.visibility = if (show) View.VISIBLE else View.GONE
-        rightEmbed.alpha = LOADING_ALPHA
+        if (!rightFrameReady) rightEmbed.alpha = LOADING_ALPHA
         Logx.i(
             LogTags.NAV_UI,
             "右侧面板配置",
@@ -1307,10 +1373,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun deactivateRightPane() {
         if (!rightPanelActive && !rightEmbed.available && !rightEmbed.failed) return
         rightPanelActive = false
-        nav.rightEmbedded = false
+        cancelSplitLoading(true)
+        if (!rightFrameReady) {
+            nav.rightEmbedded = false
+            rightFrameReady = false
+        }
         nav.rightFailed = false
         nav.rightFailReason = ""
-        rightEmbed.alpha = LOADING_ALPHA
+        if (!rightFrameReady) rightEmbed.alpha = LOADING_ALPHA
         rightEmbed.visibility = View.GONE
         nav.invalidate()
         Logx.i(LogTags.NAV_UI, "离开第二页暂停右侧输出", "pkg" to prefs.rightPanelPkg.ifEmpty { "none" })
