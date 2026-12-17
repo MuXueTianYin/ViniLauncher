@@ -411,16 +411,24 @@ class SettingsCenter(
         val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
         Ui.text(c, title, 460f, 116f, 44f, Skin.pal.text, bold = true)
-        // 360 环影 / 云端应用内容较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
-        if (selectedKey == "p360" || selectedKey == "apkstore") {
-            rightMaxScroll = if (selectedKey == "p360") 870f else apkStoreScrollMax()
+        // 360 环影 / 云端应用 / 关于 内容较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
+        if (selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about") {
+            rightMaxScroll = when (selectedKey) {
+                "p360" -> 870f
+                "apkstore" -> apkStoreScrollMax()
+                else -> 180f
+            }
             rightScroll = rightScroll.coerceIn(0f, rightMaxScroll)
             c.save()
             c.clipRect(rightPanel.left, 150f, rightPanel.right, rightPanel.bottom)
             c.translate(0f, -rightScroll)
             hitOffsetY = -rightScroll
             scrollHitFilter = true
-            if (selectedKey == "p360") drawCamera360(c) else drawApkStore(c)
+            when (selectedKey) {
+                "p360" -> drawCamera360(c)
+                "apkstore" -> drawApkStore(c)
+                else -> drawAbout(c)
+            }
             scrollHitFilter = false
             hitOffsetY = 0f
             c.restore()
@@ -449,7 +457,6 @@ class SettingsCenter(
             "p360" -> drawCamera360(c)
             "dock" -> drawSystemBars(c)
             "native" -> drawNative(c)
-            "about" -> drawAbout(c)
             "daynight" -> drawDayNight(c)
             "wallpaper" -> drawWallpaper(c)
             "cards" -> drawCards(c)
@@ -1739,6 +1746,24 @@ class SettingsCenter(
         ).forEachIndexed { i, lineText ->
             Ui.text(c, Ui.fitText(lineText, 19f, 1360f), 460f, 812f + i * 34f, 19f, p.textDim)
         }
+
+        section(c, "关于作者", 964f)
+        group(c, 984f, 1200f)
+        Ui.text(c, "作者：Suzuriel", 460f, 1022f, 25f, p.text, bold = true)
+        Ui.text(c, "个人爱好开发 · E03 车机桌面", 1856f, 1022f, 18f, p.textDim, align = Ui.Align.RIGHT)
+        line(c, 1052f)
+        val disclaimer = listOf(
+            "本桌面为个人爱好开发，功能仅供大家测试与交流使用，完全免费，不构成任何商业承诺或担保。",
+            "使用本软件产生的一切后果由使用者自行承担；涉及车辆控制的功能请在安全环境下测试，行车中请遵守交通规则。",
+            "欢迎交流反馈与提出建议，转载请注明作者：Suzuriel。",
+        )
+        var dy = 1082f
+        for (para in disclaimer) {
+            for (ln in wrapText(para, 18f, 1380f)) {
+                Ui.text(c, ln, 460f, dy, 18f, p.textDim)
+                dy += 30f
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 分屏与画中画
@@ -2707,7 +2732,7 @@ class SettingsCenter(
         CloudCenter.ensureApps()
         section(c, "云端应用货架", 166f)
         group(c, 186f, 252f)
-        Ui.text(c, "来源 muxuetianyin.cn · 已上架 ${CloudCenter.apps?.size ?: 0} 款", 460f, 208f, 20f, p.text, bold = true)
+        Ui.text(c, "已上架 ${CloudCenter.apps?.size ?: 0} 款应用", 460f, 208f, 20f, p.text, bold = true)
         val hint = when {
             CloudCenter.lastMessage.isNotEmpty() -> CloudCenter.lastMessage
             CloudCenter.appsError.isNotEmpty() -> "刷新失败：${CloudCenter.appsError}${if (CloudCenter.apps != null) "（显示上次缓存）" else ""}"
@@ -2816,7 +2841,7 @@ class SettingsCenter(
 
         if (CloudCenter.updateLoading && upd == null) {
             group(c, 340f, 420f)
-            Ui.text(c, "正在连接 muxuetianyin.cn 检查更新…", 460f, 380f, 20f, p.textDim)
+            Ui.text(c, "正在检查更新…", 460f, 380f, 20f, p.textDim)
             return
         }
         if (CloudCenter.updateError.isNotEmpty() && upd == null) {
@@ -2878,7 +2903,7 @@ class SettingsCenter(
             Ui.text(c, Ui.fitText("下载后自动校验 SHA-256 并静默安装，安装完成桌面自动重启", 17f, 1140f), 460f, btn.centerY(), 17f, p.textFaint)
         }
         if (bottom + 34f < rightPanel.bottom) {
-            Ui.text(c, "更新包来源：https://muxuetianyin.cn · 校验失败会自动删除残包并提示重试", 460f, bottom + 34f, 16f, p.textFaint)
+            Ui.text(c, "下载后会自动校验大小与 SHA-256，校验失败会删除残包并提示重试", 460f, bottom + 34f, 16f, p.textFaint)
         }
     }
 

@@ -2,7 +2,7 @@
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.24.0`（`versionCode 25`）
+- 版本：`0.24.1`（`versionCode 26`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
 - 更新：2026-12-17
 
@@ -30,6 +30,15 @@
 - **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.23.1/00-verify-v0231.txt`（360 移除挡位联动/转向灯合并/设置页无参考来源标注/反编译归档）、`docs/evidence/v0.23.0/00-verify-v0230.txt`（360 全套独立开关/方控媒体键接管/开机启动应用/DIM 投屏/应用备份恢复/低风险车控）、`docs/evidence/v0.22.0/00-verify-v0220.txt`（Dock 重排/重启关机/音乐自启/环境优化/360 车速联动）、`docs/evidence/v0.21.0/00-verify-v0210.txt`（公签研究/应用管理/自启动/媒体自动授权/Dock 收起）、`docs/evidence/v0.20.0/00-verify-v0200.txt`（权限自检与一键申请）与 `docs/evidence/v0.19.0/00-verify-v0190.txt`（右侧分屏隔离/卡片新布局/日志 UI）
 
 ## 证据目录（`docs/evidence/`）
+
+### v0.24.1（`docs/evidence/v0.24.1/`，`00-verify-v0241.txt` + 3 张截图）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v0241.txt` | 云端应用替换（高德地图/ES文件浏览器 APK 哈希与接口输出）、去来源网址、关于页作者/免责声明、70 条单测与三变体构建、MuMu 实测 |
+| `01-cloud-apps.png` | 云端应用货架：高德地图 9.5.0（已安装）/ ES文件浏览器 4.4.3.6（更新），顶部无来源网址 |
+| `02-about-top.png` | 关于页顶部（v0.24.1-system (26)，底部可见「关于作者」） |
+| `03-about-author-disclaimer.png` | 关于页上滑后：作者 Suzuriel + 三行免责声明完整显示 |
 
 ### v0.24.0（`docs/evidence/v0.24.0/`，`00-verify-v0240.txt` + 7 张截图）
 

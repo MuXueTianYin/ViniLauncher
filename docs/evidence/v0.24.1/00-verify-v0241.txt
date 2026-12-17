@@ -1,0 +1,52 @@
+e03-launcher v0.24.1 验收记录 2026-12-17
+
+== 需求 ==
+1. 云端应用列表两个应用替换为：高德-9.5.0.600013.apk、ES文件浏览器 4.4.3.6 @Balatan.apk；车机云端应用/在线更新页面取消来源网站显示。
+2. 设置→关于 新增作者 Suzuriel 与免责声明（个人爱好开发、仅供测试交流、免费、欢迎交流反馈等）。
+
+== 服务端数据替换与 APK 部署 ==
+上传至 /www/wwwroot/muxeutianyin.cn/launcher/apk/（旧示例 light-navigation-2.6.2.apk / hy-playkeytool-1.6.apk 与 e03-launcher-0.24.0-system.apk 已删除）：
+  amap-auto-9.5.0.600013.apk       bytes=154947836 sha256=f2855369c11b346756ff828fa453447c812563b0cda678fcc6a36326d385fa00
+    package=com.autonavi.amapauto versionName=9.5.0.600013 versionCode=26000001 label=高德地图
+  es-file-explorer-4.4.3.6.apk     bytes=64302116  sha256=a169f1bb66f9c291aeb85533f9b56d1425db1abbbedf20cb6ee0619aa2729b6f
+    package=com.estrongs.android.pop versionName=4.4.3.6 versionCode=10352 label=ES File Explorer
+  e03-launcher-0.24.1-system.apk   bytes=4307477   sha256=9d383dcdc42cc5aada0ae57a9118cebb7f8b18e2ce94703b5e8e88980b67c3cd
+APK 公网访问：三者 Range 请求均 HTTP 206（1024 B）。
+数据库（DELETE 旧种子后重跑 pgsql/launcher_cloud_seed.sql）：
+  biz_launcher_app: id=4 高德地图 com.autonavi.amapauto 26000001 size=154947836；id=5 ES文件浏览器 com.estrongs.android.pop 10352 size=64302116
+  biz_launcher_version: version_code=26 version_name=0.24.1 size=4307477（已发布）
+公网接口：
+  GET https://muxuetianyin.cn/app-api/launcher/app/list -> code=200 count=2，按 sort_order 返回高德地图/ES文件浏览器（含版本、大小、sha256、downloadUrl）
+  GET .../update/check?versionCode=25 -> hasUpdate=true, latestVersionCode=26, latestVersionName=0.24.1, downloadUrl=.../e03-launcher-0.24.1-system.apk
+
+== 车机端构建与测试 ==
+JVM 单测：13 类 / 70 条，failures=0 errors=0
+三变体（离线构建）：
+  debug   app-debug.apk    bytes=5050252 sha256=f9695d97c4ccfa750dcd32b74dee3f402f6e7514e4fa71500a8944167544f8f9
+  release app-release.apk  bytes=4306177 sha256=2f49a323d5bebd0be22b0dcf044304dce17040cc645861daeefe30278fb2ce67
+  system  app-system.apk   bytes=4307477 sha256=9d383dcdc42cc5aada0ae57a9118cebb7f8b18e2ce94703b5e8e88980b67c3cd (versionCode 26 / 0.24.1-system)
+MuMu emulator-5562 安装 app-system.apk 覆盖 0.24.0-system -> Success（无需卸载）；pm dump: versionCode=26 versionName=0.24.1-system userId=1000 sharedUser=android.uid.system/1000；crash=0。
+
+== 车机端实测 ==
+云端应用（截图 01）：
+  - 打开 设置→网络与升级→云端应用：E03/ApkStore 云端应用清单拉取 ok=true count=2
+  - 顶部仅显示「已上架 2 款应用」，不再显示「来源 muxuetianyin.cn」/网址；副标题保留校验与静默安装提示
+  - 列表：高德地图 v9.5.0.600013 · 147.8 MB · 导航（已安装，本机已装同版本 26000001）→ 按钮「已安装」
+          ES文件浏览器 v4.4.3.6 · 61.3 MB · 工具（本机已装 4.3.0.1 versionCode=10257）→ 按钮「更新」
+  - SettingsCenter 源码已无 muxuetianyin.cn 界面字符串（grep 无匹配）；在线更新加载文案改为「正在检查更新…」，底部说明改为不含域名的校验提示
+关于页（截图 02-03）：
+  - 关于页改为可上下滚动（rightMaxScroll=180，复用设置页滚动/惯性机制）
+  - 顶部原有外观与平台/系统信息/媒体授权/数据来源保留；版本显示 v0.24.1-system (26)
+  - 新增「关于作者」分组：作者：Suzuriel（右侧：个人爱好开发 · E03 车机桌面）；分割线；三行免责声明：
+    1) 本桌面为个人爱好开发，功能仅供大家测试与交流使用，完全免费，不构成任何商业承诺或担保。
+    2) 使用本软件产生的一切后果由使用者自行承担；涉及车辆控制的功能请在安全环境下测试，行车中请遵守交通规则。
+    3) 欢迎交流反馈与提出建议，转载请注明作者：Suzuriel。
+  - 实测上滑后作者与三行文字完整显示在圆角分组内，未截断，右侧滚动条可见。
+
+== 说明 ==
+- 上传的 ES文件浏览器 4.4.3.6 @Balatan 为第三方修改签名（证书 0cfb4663…），与模拟器已装旧版 ES（4.3.0.1）签名不同；页面按 versionCode 显示「更新」，如直接覆盖安装会被 PackageInstaller 拒绝（签名不一致），需先卸载旧版 ES 再安装。高德地图 APK 与本机已装 9.5.0.600013 同版本，直接显示「已安装」。
+
+== 截图 ==
+docs/evidence/v0.24.1/01-cloud-apps.png                  高德地图/ES文件浏览器 货架（无来源网站）
+docs/evidence/v0.24.1/02-about-top.png                   关于页顶部（版本 0.24.1-system，底部露出关于作者）
+docs/evidence/v0.24.1/03-about-author-disclaimer.png     关于页上滑后作者 Suzuriel 与免责声明完整显示

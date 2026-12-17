@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.24.1] - 2026-12-17
+
+按反馈替换云端应用列表、去掉界面来源网站，并在关于页补充作者与免责声明。
+
+### 变更
+
+- **云端应用列表替换（服务端数据 + 种子）**：`biz_launcher_app` 与 `pgsql/launcher_cloud_seed.sql` 由 2 个示例替换为 **高德地图**（`com.autonavi.amapauto` 9.5.0.600013 / versionCode 26000001 / 154,947,836 B / `amap-auto-9.5.0.600013.apk` / 导航）与 **ES文件浏览器**（`com.estrongs.android.pop` 4.4.3.6 / versionCode 10352 / 64,302,116 B / `es-file-explorer-4.4.3.6.apk` / 工具）；旧示例 APK 与 0.24.0 包从站点移除；线上版本表更新为 0.24.1（26）。
+- **界面去掉来源网站显示（`SettingsCenter`）**：云端应用顶部改为「已上架 N 款应用」；在线更新加载文案改为「正在检查更新…」、底部说明改为「下载后会自动校验大小与 SHA-256，校验失败会删除残包并提示重试」；界面不再出现 `muxuetianyin.cn`。
+- **关于页作者与免责声明（`SettingsCenter.drawPage/drawAbout`）**：`about` 纳入右侧滚动分支（`rightMaxScroll=180`）；新增「关于作者」分组（984..1200）：作者 **Suzuriel** + 「个人爱好开发 · E03 车机桌面」+ 三行免责声明（个人爱好开发、仅供测试交流、免费不担保；风险自负、车控注意安全、遵守交规；欢迎反馈、转载请注明作者）。
+- 版本 `0.24.0`（25）→ `0.24.1`（26）；更新 README/docs 配置/接口/验收/索引/证据 `docs/evidence/v0.24.1/`。
+
+### 验证
+
+- 70 条 JVM 单测（13 类）通过；debug 5,050,252 B / release 4,306,177 B / system 4,307,477 B（`9d383dcd…67c3cd`，`0.24.1-system`/26）构建成功。
+- 公网接口 `app/list` 返回高德地图/ES文件浏览器；三 APK Range 请求 206；`update/check?versionCode=25` 返回 `hasUpdate=true` 0.24.1；模拟器覆盖安装 0.24.1-system 成功（uid 1000、crash=0），云端应用页无来源网址、关于页滚动显示作者与免责声明完整。
+- 说明：ES 4.4.3.6 @Balatan 为第三方修改签名，与模拟器旧版 ES 4.3.0.1 签名不同，直接覆盖安装会被 PackageInstaller 拒绝，需先卸载旧版 ES；高德与本机已装版本一致显示「已安装」。
+
 ## [0.24.0] - 2026-12-17
 
 补充云端应用与在线更新（车机端页面 + 后端接口 + 部署到 `muxuetianyin.cn`），并按图一红框优化按键增强页 UI。
