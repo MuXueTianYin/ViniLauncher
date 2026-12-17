@@ -58,6 +58,7 @@ object LogTags {
     const val TASK = "E03/Task"
     const val LAN = "E03/Lan"
     const val APK_STORE = "E03/ApkStore"
+    const val UPDATE = "E03/Update"
     const val WEATHER = "E03/Weather"
     const val KEYS = "E03/Keys"
     const val SYS = "E03/Sys"
@@ -72,7 +73,7 @@ object LogTags {
     /** 全部 tag（导出诊断包时列出，方便排查「哪个域没日志」）。 */
     val ALL: List<String> = listOf(
         APP, VEHICLE, HVAC, CAM360, WINDOW, SIGNAL, MEDIA, AMBIENT, MUSIC_UI, NAV_UI,
-        SCENE, DOCK, DRAWER, SETTING, TASK, LAN, APK_STORE, WEATHER, KEYS, SYS, THEME, FLOAT,
+        SCENE, DOCK, DRAWER, SETTING, TASK, LAN, APK_STORE, UPDATE, WEATHER, KEYS, SYS, THEME, FLOAT,
         CLUSTER, CAR3D, ALT, HOME, LOG,
     )
 }

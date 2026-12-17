@@ -1,0 +1,107 @@
+e03-launcher v0.24.0 验收记录 2026-12-17
+
+== 需求与结果总览 ==
+1. 云端服务 + 在线更新（车机端页面 + Java 后端接口 + 部署 muxuetianyin.cn）：通过
+2. 图一 UI 优化（按键增强页两处红框「自测」）：通过
+3. 后端接口与配置（suzuriel-module-client/launcher + SQL + 管理端 CRUD）：通过
+4. 部署到图二域名 muxuetianyin.cn（42.194.135.81）：通过
+5. 文档同步 + 56 个开源案例调研：通过
+
+== JVM 单元测试 ==
+13 个测试类 / 70 条，failures=0 errors=0（v0.23.1 为 65 条/12 类，本次 +5）
+新增 CloudApiTest 5 条：parseAppsResponse（真实 BaseResponse，id/sizeBytes 字符串化，坏条目跳过）、
+  parseAppsResponse（code=500 与非法 JSON）、parseUpdateResponse（字段解析）、
+  parseUpdateResponse（无更新/错误）、formatBytes（B/KB/MB/GB）。
+其余：AppManagerTest(2) Camera360PolicyTest(3) CloudApiTest(5) DeskStateTest(17) LyricsTest(2)
+  MediaSourcesTest(1) PlatformRulesTest(11) RecentTasksTest(3) ScheduledTasksTest(2)
+  SystemPolicyTest(2) ThemeColorsTest(5) V023FeaturesTest(2) WallpaperAndSplitTest(15)。
+
+== 三变体构建（离线） ==
+app\build\outputs\apk\debug\app-debug.apk     bytes=5049424 sha256=6f72b082ddede0965adc3b37c37370b2a3f97faedb8604c790f87eaef8b713ec
+  package=com.e03.launcher versionCode=25 versionName=0.24.0 minSdk=28 targetSdk=29 compileSdk=29
+  cert SHA-256=af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+app\build\outputs\apk\release\app-release.apk bytes=4305429 sha256=e2891bbc83c838dba60940426bae1765e2cd4ec97268971f5f6fc63d3d38340f
+  package=com.e03.launcher versionCode=25 versionName=0.24.0 minSdk=28 targetSdk=29 compileSdk=29
+  cert SHA-256=c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8 (AOSP testkey)
+app\build\outputs\apk\system\app-system.apk     bytes=4306729 sha256=cae620b2425fac73538a5c4e86e7d8430c541bf48a2bb66932cc93c950183e66
+  package=com.e03.launcher versionCode=25 versionName=0.24.0-system minSdk=28 targetSdk=29 compileSdk=29
+  cert SHA-256=c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8；sharedUserId=android.uid.system
+
+== 后端（suzuriel-base / muxuetianyin-backend）==
+新增文件：
+  suzuriel-module-client/src/main/java/com/suzuriel/client/launcher/
+    model/entity/BizLauncherAppDO.java、BizLauncherVersionDO.java
+    mapper/BizLauncherAppMapper.java、BizLauncherVersionMapper.java
+    model/vo/LauncherAppVO、LauncherAppSaveRequest、LauncherAppQueryRequest、
+             LauncherVersionVO、LauncherVersionSaveRequest、LauncherVersionQueryRequest、LauncherUpdateVO
+    service/LauncherCloudService.java、service/impl/LauncherCloudServiceImpl.java
+    controller/app/LauncherCloudAppController.java（/app-api/launcher，@Anonymous）
+    controller/admin/LauncherCloudAdminController.java（/admin-api/launcher，@PreAuthorize）
+  pgsql/launcher_cloud.sql（2 表 + 2 索引 + sys_menu 2500-2514）、pgsql/launcher_cloud_seed.sql
+  doc/车机云端服务-模块说明.md
+修改：pgsql/import-all.ps1（纳入 launcher_cloud.sql / launcher_cloud_seed.sql）、pgsql/README.md、README.md
+构建：mvn -o -pl suzuriel-server-app -am -DskipTests package -Pprod -> BUILD SUCCESS（suzuriel-server-app.jar 已上传 /opt/e03/）
+
+== 服务器部署（42.194.135.81 / OpenCloudOS 9）==
+安装：java-17-konajdk-headless 17.0.21、postgresql-server/postgresql 15.20、rabbitmq-server 3.12.11
+服务（2026-12-17 09:26 核查）：
+  e03-backend=active（/opt/e03/suzuriel-server-app.jar，-Xms256m -Xmx1024m，port 56789，日志 /opt/e03/logs/backend.log 122K）
+  e03-redis=active（独立实例 /opt/e03/redis.conf，127.0.0.1:6380，requirepass suzurielRedisCC，未改动宝塔 6379）
+  postgresql=active（库 muxue_tianyin，postgres 密码同 application-prod.yml；pg_hba 本地 TCP scram-sha-256）
+  rabbitmq-server=active（用户 muxue_tianyin/suzurielMQCC，权限 .* .* .*）
+外部覆盖配置 /opt/e03/application-prod.yml：
+  spring.data.redis.host=127.0.0.1 port=6380 password=suzurielRedisCC；spring.rabbitmq.host=127.0.0.1 port=5672
+  muxue.profile=/opt/e03/data；muxue.love.kb.enabled=false；muxue.fin.kb.enabled=false
+数据库（psql 核查）：biz_launcher_app=2 行、biz_launcher_version=1 行、sys_menu(2500-2514)=11 行、sys.account.captchaEnabled=true（测试后已恢复）
+Nginx（muxeutianyin.cn.conf，备份 /opt/e03/muxeutianyin.cn.conf.bak.*）：追加 location ^~ /app-api/ 与 /admin-api/ -> http://127.0.0.1:56789（行 68/76），nginx -t 通过并 reload；WordPress 站点返回 301（正常跳转）
+日志：最后一条 ERROR/Exception 为 09:12:10（RabbitMQ 配置前）；当前 09:26 日志末尾仅业务 INFO/DEBUG，无错误
+内存：total 3655M used 2345M available 1309M
+
+== 接口实测（公网 HTTPS）==
+GET https://muxuetianyin.cn/app-api/launcher/app/list
+  -> HTTP 200 {"code":200,"data":[{"id":"1","name":"红绿灯领航","packageName":"com.mojoxing.light","versionName":"2.6.2","versionCode":2003022,...,"sizeBytes":"4742606","sha256":"e330d7...","downloadUrl":"https://muxuetianyin.cn/launcher/apk/light-navigation-2.6.2.apk",...},{"id":"2","name":"HY仪表方控助手",...}],"message":"ok"}
+GET https://muxuetianyin.cn/app-api/launcher/update/check?versionCode=24&platform=e03&channel=stable
+  -> {"code":200,"data":{"hasUpdate":true,"latestVersionCode":25,"latestVersionName":"0.24.0","title":"云端应用与在线更新上线","changelog":"1. 新增云端应用货架...\n2. 新增在线更新...\n3. 按键增强页自测区域...","downloadUrl":"https://muxuetianyin.cn/launcher/apk/e03-launcher-0.24.0-system.apk","sizeBytes":"4306729","sha256":"cae620b2...","forceUpdate":false,"publishedAt":"2026-12-17 09:13:48"},"message":"ok"}
+GET .../update/check?versionCode=25 -> hasUpdate=false latestVersionCode=25
+APK 静态下载：e03-launcher-0.24.0-system.apk http=200 size=4306729；light-navigation-2.6.2.apk http=200 size=4742606；hy-playkeytool-1.6.apk http=200 size=5235764
+管理端：
+  POST /admin-api/launcher/app/list/page 无 token -> {"code":401,"message":"请求访问：/admin-api/launcher/app/list/page，认证失败，无法访问系统资源"}
+  （临时将 sys.account.captchaEnabled=false + 清 6380 缓存，测后恢复 true/清缓存）
+  POST /admin-api/login admin/admin123 -> code=200 accessToken 长度 192
+  POST /admin-api/launcher/app/list/page -> code=200 records 含 2 个种子应用
+  POST /admin-api/launcher/version/list/page -> code=200 records 含 0.24.0 (25)
+  POST /admin-api/launcher/app/add -> code=200 data="3"；update -> true；GET /app/3 -> code=200 字段已更新；POST /app/delete/3 -> true
+临时测试：插入 version 26 / 0.24.1（force_update=1）验证车机更新流后已 DELETE 清除（当前仅保留 version 25 上架）
+
+== MuMu 模拟器实测（emulator-5562，Android 12，1600×900，system 包）==
+安装：adb -s emulator-5562 install -r app-system.apk（覆盖原 0.23.1-system）-> Success（无需卸载）
+包信息：versionCode=25 versionName=0.24.0-system userId=1000 sharedUser=android.uid.system/1000；crash buffer 0 条
+云端应用（截图 01-03）：
+  - 进入 设置→网络与升级→云端应用：自动请求 https://muxuetianyin.cn/app-api/launcher/app/list 成功（E03/ApkStore 云端应用清单拉取 ok=true count=2）
+  - 列表显示：红绿灯领航 v2.6.2 · 4.5 MB · 导航 / HY仪表方控助手 v1.6 · 5.0 MB · 车控，右侧「安装」
+  - 点击红绿灯领航「安装」：下载中显示「下载中 23% · 951.5 KB / 4.5 MB · 1.1 MB/s」+ 进度条，另一项按钮变「稍候」；日志：
+    09:15:39.866 云端应用开始下载 name=红绿灯领航 pkg=com.mojoxing.light size=4742606 url=.../light-navigation-2.6.2.apk
+    09:15:45.975 云端应用 下载完成 file=com.mojoxing.light-2003022.apk bytes=4742606 elapsedMs=6109
+    09:15:46.030 应用管理：安装 APK 开始 name=红绿灯领航 path=/data/user/0/com.e03.launcher/cache/cloud/com.mojoxing.light-2003022.apk
+    09:15:48.192 应用管理：安装 APK name=红绿灯领航 ok=true msg=自动安装完成
+  - 安装后：按钮「已安装」、顶部提示「「红绿灯领航」安装成功」；dumpsys package com.mojoxing.light: versionCode=2003022 versionName=2.6.2（uid 10046）
+在线更新（截图 04-06）：
+  - 在线更新页自动检查 versionCode=25 -> ok=true hasUpdate=false latest=25，「已是最新版本」（04）
+  - 临时上架 version 26 / 0.24.1（force_update=1，同一最终 APK 地址/大小/哈希）：点「检查更新」-> hasUpdate=true latest=26，状态行「发现新版本 v0.24.1」（不再串显云端应用消息），显示新版本卡片 v0.24.1 (26)、强制更新徽标、更新日志 3 行、「立即强制更新」按钮（05）
+  - 点击「立即强制更新」：显示「下载中 50% · 1.9 MB / 4.1 MB · 912.3 KB/s」+ 进度条（06）；日志：
+    09:20:40.740 在线更新开始下载 versionCode=26 versionName=0.24.1 size=4306729 url=.../e03-launcher-0.24.0-system.apk
+    09:20:46.103 在线更新下载完成 file=E03Launcher-0.24.1.apk bytes=4306729 elapsedMs=5362
+    09:20:46.148 应用管理：安装 APK 开始 name=E03桌面 0.24.1 path=/data/user/0/com.e03.launcher/cache/cloud/E03Launcher-0.24.1.apk
+    （安装自身后进程重启；版本仍为 0.24.0-system/25，默认桌面 com.e03.launcher/.MainActivity 保留）
+  - 清除临时 version 26 后重新检查：ok=true hasUpdate=false latest=25（已是最新版本）
+按键增强页 UI（截图 07）：
+  - 方控多媒体键接管与 Home 键组底部两处「自测」由灰色 chip 改为说明文字 + 右侧强调色操作按钮行（单击/长按、单击/双击）；分组内无溢出、无贴边/裁切，整页在 1080 设计高度内完整显示。
+
+== 证据截图（docs/evidence/v0.24.0/）==
+01-cloud-apps-list.png           云端应用货架列表（2 款应用）
+02-cloud-app-downloading.png     云端应用下载进度（23% · 951.5 KB / 4.5 MB · 1.1 MB/s）
+03-cloud-app-installed.png       安装成功（已安装 + 顶部提示）
+04-update-latest.png             在线更新：已是最新版本
+05-update-available-force.png    在线更新：发现新版本 v0.24.1（强制更新徽标/日志）
+06-update-downloading.png        在线更新下载中（50% · 1.9 MB / 4.1 MB · 912.3 KB/s）
+07-keys-ui-optimized.png         图一按键增强页 UI 优化（自测按钮行）

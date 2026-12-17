@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.24.0] - 2026-12-17
+
+补充云端应用与在线更新（车机端页面 + 后端接口 + 部署到 `muxuetianyin.cn`），并按图一红框优化按键增强页 UI。
+
+### 新增
+
+- **云端服务客户端（`core/cloud/CloudApi.kt`、`core/cloud/CloudCenter.kt`、`LogTags.UPDATE`）**：
+  - `CloudApi`：`BASE_URL=https://muxuetianyin.cn`、`GET /app-api/launcher/app/list`、`GET /app-api/launcher/update/check?versionCode=&platform=e03&channel=stable`；`CloudApp`/`UpdateInfo`/`Result` 数据类；纯 Kotlin `parseAppsResponse/parseUpdateResponse`（校验 `code==200`、兼容 Jackson 长整型字符串、跳过缺字段坏条目）、`formatBytes`；10 秒超时 HttpURLConnection。
+  - `CloudCenter`：单例状态机（应用列表/更新检查/下载安装进度/速度/阶段/结果消息，云端应用与更新消息分离）、单线程后台执行 + 主线程回调、`bind/unbind` 驱动设置页刷新；`installApp/installUpdate` 下载到 `cacheDir/cloud/`，复用 `FileDownload` 校验长度 + SHA-256（本地同大小同摘要缓存直接复用），通过主线程 `AppManager.installApk` 静默安装；日志 `E03/ApkStore`、`E03/Update`。
+- **云端应用页（`SettingsCenter.drawApkStore`）**：替换占位；货架信息组（来源/已上架数量/刷新按钮）、应用卡片（首字色块图标/名称/版本/大小/分类/描述/按钮状态：安装、更新、已安装、进度%、稍候）、下载进度条与详情、加载/空/错误占位、>6 项上下滚动（复用 p360 滚动与命中过滤）。
+- **在线更新页（`SettingsCenter.drawUpdate`）**：替换占位；当前版本卡片 + 状态文本（检查中/检查失败/下载安装中/结果/发现新版本/已是最新版本）+ 检查更新按钮；新版本卡片（版本号、强制更新徽标、标题、大小、发布时间、自动换行更新日志最多 9 行、下载进度条/速度或立即更新/立即强制更新按钮）；进入页面自动检查一次。
+- **图一按键增强页 UI 优化（`SettingsCenter.drawKeys`）**：方控与 Home 两组「自测」由灰色 `chipRow` 改为 `actionRow`（左侧「自测」+ 说明文字，右侧强调色操作按钮 单击/长按、单击/双击），重排分组高度与行距（方控组 586..756、Home 组 808..1052）消除按钮溢出分组底框/贴边。
+- **测试**：新增 `CloudApiTest` 5 条（BaseResponse 解析含字符串数值、错误码/坏 JSON、更新字段、无更新/错误、formatBytes）；全仓 70 条 / 13 类。
+- **文档与证据**：根 README、docs（配置 §4.1 云端服务、接口文档 §0、验收对照 §0、索引、调研案例 §13 云端应用商店/在线更新 56 案例）、`docs/evidence/v0.24.0/`（`00-verify-v0240.txt` + 7 张截图）。
+
+### 变更
+
+- `version.properties`：`0.23.1`（24）→ `0.24.0`（25）。
+- `SettingsCenter`：`drawPage` 将 `apkstore` 纳入右侧滚动分支并接入 `drawApkStore/drawUpdate`；`onDetachedFromWindow` 解绑 `CloudCenter`。
+- **配套后端（suzuriel-base 仓库）**：`suzuriel-module-client` 新增 `com.suzuriel.client.launcher`（`BizLauncherAppDO`/`BizLauncherVersionDO`、Mapper、VO、Service/Impl、`LauncherCloudAppController`、`LauncherCloudAdminController`）；`pgsql/launcher_cloud.sql` + `launcher_cloud_seed.sql` + `import-all.ps1`；部署 `e03-backend`/`e03-redis`/PostgreSQL 15/RabbitMQ 3.12 与 Nginx `/app-api/`、`/admin-api/` 反代至 `muxuetianyin.cn`。
+
+### 修复
+
+- 修正设置页在线更新状态行显示云端应用安装结果串页问题（拆分为 `updateMessage` / `lastMessage`）。
+- 后端 `LauncherCloudServiceImpl` 清理命名并统一 ID 校验。
+
+### 验证
+
+- 70 条 JVM 单测（13 类）全部通过；`assembleDebug`（5,049,424 B）、`assembleRelease`（4,305,429 B）、`assembleSystem`（4,306,729 B，`0.24.0-system`/versionCode 25）构建成功。
+- `muxuetianyin.cn` 实测：`/app-api/launcher/app/list` 返回 2 款应用、`/update/check?versionCode=24` 返回 hasUpdate=true 0.24.0、`versionCode=25` 返回 false；管理端登录后 app 列表分页/版本分页/新增/修改/详情/删除全部 code=200（无 token 401）。
+- MuMu Android 12 `system` 包（`emulator-5562`）实测：云端应用列表加载 2 款 → 下载红绿灯领航 4.7MB（速度/进度/进度条）→ SHA-256 校验 → 自动安装成功（`com.mojoxing.light` 2.6.2）；在线更新显示已是最新 0.24.0、临时上架 0.24.1（强制更新）显示新版本卡 → 下载 4,306,729 B 校验后静默自更新并重启；按键增强页自测行布局正常；crash=0。证据见 `docs/evidence/v0.24.0/`。
+
 ## [0.23.1] - 2026-12-17
 
 按使用反馈精简 360 环影设置并清理界面参考来源标注：挡位联动交给原车避免冲突、左右转向灯合并为单开关；仅改设置页文案，不改变其它功能逻辑；反编译产物归档入库。

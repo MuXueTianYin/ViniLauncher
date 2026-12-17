@@ -1,35 +1,33 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.23.1
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.24.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.23.1`（`versionCode 24`，单一来源 `version.properties`）
+- 版本：`0.24.0`（`versionCode 25`，单一来源 `version.properties`）
 - 更新：2026-12-17
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## v0.23.1 要点
+## v0.24.0 要点
 
-1. **360 影像增强全套独立开关**：取消总开关一票控制，碰撞预警(雷达)触发 / 雷达消失延时关闭 / 减速触发(阈值 10-30 km/h + 自动关闭 3-10s) / 转向灯(左·右合并) / 双闪（各自独立开关 + 消失延时关闭 1/3/5s）/ 车门联动 / 超速提醒 全部独立；自动关闭只关闭对应触发源打开的 360；旧 v0.22/v0.23 配置首次升级自动迁移（旧转向灯左/右开关合并）；新增「忽略 360 触发 5 分钟」语音键动作。**v0.23.1 调整**：移除挡位联动（倒档/R→D/D 挡/N·P 关闭及对应视角、模拟挡位），挡位交给原车自行处理以避免冲突；左/右转向灯合并为一个「转向灯触发 360」开关（双闪仍独立）；设置页所有参考来源标注已移除（仅保留在文档与代码注释）。
-2. **方控多媒体键接管 + 按键增强**（参考 E03Tools 1.5.4 `KeyInjectService`）：静态最高优先级接收 ecarx 媒体广播与 MEDIA_BUTTON，extras 媒体键码解析 + 500ms 去重后直连 MediaBridge 并 `abortBroadcast`，解决第三方工具箱自定义方控时好时坏；RMULTIFUNCTION/RSRC/CUSTOM 未带媒体键码时保留 OEM 语音键分发不抢占；语音键动作扩展为 7 种（无 / 切换驾驶模式 / 360 环影 / 唤起语音助手 / 忽略 360 5 分钟 / 启停开关 / 打开指定应用）。
-3. **开机自启应用列表**（参考 E03Tools `BootLaunch` 与车速事件 `START_APP`）：设置→启动与开机新增「开机启动应用」开关、延时 5/10/15/30 秒与选择页（任意可启动应用，勾选即保存）；开机广播与桌面就绪双触发、按顺序拉起、跳过前台与默认音乐源（由音乐自启动状态机接管）、失败最多重试 3 次、每次开机只执行一次。
-4. **仪表盘投屏（DIM 导航 + 媒体）**（参考 E03Tools `DimApi/DimClient/NavCastService/MediaCastService`）：方控仪表页新增导航投屏（高德广播箭头/路名/本段距离/剩余时间距离，12 秒无数据自动收回）与媒体投屏（歌名/歌手/专辑/播放状态/进度）独立开关；新 AdaptAPI `DimInteraction` + 旧 `DiServer` 双反射接口；开启媒体投屏自动关闭原车 MediaCenter 桥接避免仪表媒体来源冲突；模拟器无 DIM 服务显示不可用且不崩溃。
-5. **应用管理备份恢复 / 安装 APK**（参考 E03Tools `AppsActivity`）：应用管理页顶部新增「安装/恢复」弹层，扫描 `Download` 与 `Download/E03Backup` 的 APK 并静默安装/恢复（system 清单新增 `INSTALL_PACKAGES`）；卸载确认文案提示并自动先备份 APK 到 `Download/E03Backup` 再卸载，可随时从备份恢复；对部分 ROM 先回调 PENDING_USER_ACTION 再自动安装的情况延迟复查目标包版本如实上报。
-6. **低风险车控 3 项**（车速事件 2.40，均标注实车待验证）：车门联动显示 360（独立开关 + 模拟车门）；车控「空调联动」页自动切换内外循环（内循环 15/30/45/60 分、外循环 3/5/10/15 分，空调开先内循环并按时切换）；启停持续守护（启用后每 6 秒检查，检测到启停开启自动关闭）。
-7. **稳定性与冲突检查修复**：修复减速触发默认视角为「无」时未安排自动关闭；修复安装回调误报需用户确认；修复多 LauncherView 实例残留常驻 Dock 悬浮窗遮挡设置页；DIM 媒体投屏 ↔ MediaCenter 桥接互斥；方控媒体键 ↔ 语音键分流；360 自动关闭按触发源归属；开机应用列表跳过默认音乐源。
-8. **解析文档入库**：[E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40](docs/reference/e03tools-ltools-speed240/README.md)。
-9. **验证**：65 条单测（12 类）通过、三变体构建通过；MuMu 实测 360 双闪/转向灯自动关闭/车门/减速+自动关闭（v0.23.0 5560），方控媒体键接管（显式广播）与语音键不抢占、按键忽略 360 动作、开机启动应用、DIM 投屏降级与桥接互斥、应用安装/卸载前备份/恢复、Dock 残留清理（v0.23.0）；v0.23.1 在 MuMu 实测 360 页已移除挡位联动与模拟挡位、转向灯左右合并为单开关、设置页无参考来源文字。详见 [验收对照](docs/验收对照.md)、[v0.23.1 记录](docs/evidence/v0.23.1/00-verify-v0231.txt) 与 [v0.23.0 记录](docs/evidence/v0.23.0/00-verify-v0230.txt)。
+1. **云端应用 + 在线更新（车机端）**：新增 `core/cloud/CloudApi` 与 `CloudCenter`，对接后端 `https://muxuetianyin.cn/app-api/launcher` 匿名只读接口（`/app/list`、`/update/check`）；设置→网络与升级的「云端应用」「在线更新」占位页替换为真实页面：
+   - **云端应用**：iOS 分组风格货架卡片（应用名/包名/版本/大小/分类/描述），自动识别已安装/可更新/未安装状态；点击安装后 `FileDownload` 下载（弹出进度条 + 已下载/总大小 + 实时速度）→ 校验长度与 SHA-256 → 复用 `AppManager.installApk` 静默安装，失败提示自动删除残包；列表 >6 项时支持上下滚动与惯性滚动。
+   - **在线更新**：当前版本卡片 + 检查更新按钮 + 新版本卡片（版本号、标题、大小、发布时间、换行更新日志、强制更新徽标/按钮）+ 下载进度/速度 + 静默安装；进入页面自动检查一次并支持重试；`E03/Update`、`E03/ApkStore` 独立日志域。
+2. **按键增强页 UI 优化（图一红框）**：方控多媒体键接管与 Home 键分组的两处「自测」行由灰色 chip 改为与其它设置一致的右侧操作按钮行（单击/长按、单击/双击 + 功能说明文字），修正原按钮溢出分组底部边框/贴边问题，分组高度与行距重新排布。
+3. **后端与部署（配套 `suzuriel-base`）**：新增 `biz_launcher_app` / `biz_launcher_version` 表、车机端 `/app-api/launcher/**` 匿名接口与 `/admin-api/launcher/**` 管理端 CRUD（`launcher:app:*` / `launcher:version:*` 权限），已部署到 `42.194.135.81` 并在 `muxuetianyin.cn` 下由 Nginx 反代 `/app-api/`、`/admin-api/`；APK 放站点目录 `https://muxuetianyin.cn/launcher/apk/`。后端模块与部署文档见 `suzuriel-base/backend/muxuetianyin-backend/doc/车机云端服务-模块说明.md`。
+4. **验证**：70 条单测（13 类，新增 `CloudApiTest` 5 条）通过、三变体构建通过；MuMu Android 12 `system` 包实测云端应用列表/下载（4.5MB、1.1MB/s、SHA-256 校验）/静默安装成功、在线更新检查最新/发现新版本（强制更新徽标）/下载/静默自更新重启、按键增强页 UI 优化；后端在 `muxuetianyin.cn` 实测车机接口与登录后管理端 CRUD 均通过。详见 [验收对照](docs/验收对照.md) 与 [v0.24.0 记录](docs/evidence/v0.24.0/00-verify-v0240.txt)。
 
 ## 当前状态
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | 12 个测试类、65 条用例，failures=0 errors=0 |
-| 三变体构建 | debug 4,988,448 B，release 4,258,421 B，system 4,259,717 B，均已验签（v0.23.1） |
-| 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装必须安装 system 包** |
-| MuMu | Android 12，1600×900：`app-system.apk`（uid 1000）v0.23.0 确认 360 全套独立开关、方控媒体键接管、开机启动应用列出/拉起、DIM 投屏不可用降级与桥接互斥、应用管理安装/卸载前备份/恢复、Dock 残留清理；v0.23.1 确认 360 页移除挡位联动/倒车视角/R→D 视角/模拟挡位、转向灯左·右合并为单开关、设置页无参考来源标注、滚动完整；最终安装 0.23.1-system（versionCode 24）、首页干净单实例 |
+| JVM 单测 | 13 个测试类、70 条用例，failures=0 errors=0（新增 `CloudApiTest` 5 条） |
+| 三变体构建 | debug 5,049,424 B，release 4,305,429 B，system 4,306,729 B，均已验签（v0.24.0） |
+| 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新必须安装 system 包** |
+| MuMu | Android 12，1600×900，`emulator-5562`：安装最终 `0.24.0-system`（uid 1000，versionCode 25）；实测云端应用加载 2 款、下载红绿灯领航（4,742,606 B）→ SHA-256 校验 → 自动安装成功（`com.mojoxing.light` 2.6.2）；在线更新检查最新 0.24.0 / 临时上架 0.24.1（强制更新）显示新版本卡与下载进度（4,306,729 B）→ 静默自更新重启；按键增强页自测按钮行无溢出；crash=0 |
+| 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与[v0.23.1 构建/设备记录](docs/evidence/v0.23.1/00-verify-v0231.txt)（4 张截图）、[v0.23.0 记录](docs/evidence/v0.23.0/00-verify-v0230.txt)（11 张截图） |
+| 证据 | [验收对照](docs/验收对照.md) 与 [v0.24.0 构建/设备记录](docs/evidence/v0.24.0/00-verify-v0240.txt)（含 7 张截图）、[v0.23.1 记录](docs/evidence/v0.23.1/00-verify-v0231.txt) |
 
 ## 功能一览
 
@@ -44,7 +42,7 @@
 | 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开 |
 | 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词；**v0.22.0 开机自启动状态机**（多触发点 + 10s 轮询重试 + 自动补齐通知使用权）；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
 | 壁纸 | 9 张 `drawable-nodpi` 原创风景（WebP 1672×941，质量 86）+ 夜间罩层；自定义静态日/夜图；视频/GIF 动图壁纸日/夜导入；预设轮播（15s/30s/1min/5min）；优先级 GIF > 视频 > 自定义 > 预设 |
-| 设置中心 | 双栏可滚动 Canvas 设置：启动与开机（v0.23.0 开机启动应用开关/延时/选择页）、按键增强（v0.23.0 7 动作 + 方控多媒体键接管）、方控仪表（v0.23.0 MediaCenter 桥 + DIM 导航/媒体投屏）、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、应用（应用管理 + 自启动管理，含统计概览；v0.23.0 应用管理安装/恢复备份/卸载前备份）、局域网传输、氛围灯、360 环影（独立开关 + 模拟输入；v0.23.1 移除挡位联动、合并左右转向灯、去掉界面参考来源标注）、启停控制（v0.23.0 持续守护）、空调联动（v0.23.0 自动内外循环）、车辆信息、自动热点、ADB 调试、原厂设置、默认设置（权限自检清单 + 一键申请；媒体授权自动开启）、环境优化（权限检测 + 360 车机卫士/官方 OTA 禁用恢复）、系统诊断、重启车机（重启/关机多路径 + 尝试记录）、诊断日志（v0.19.0 排版优化）、关于 |
+| 设置中心 | 双栏可滚动 Canvas 设置：启动与开机（v0.23.0 开机启动应用开关/延时/选择页）、按键增强（v0.23.0 7 动作 + 方控多媒体键接管；v0.24.0 自测操作按钮行 UI 优化）、方控仪表（v0.23.0 MediaCenter 桥 + DIM 导航/媒体投屏）、自动任务、媒体源、日夜模式（日/夜/自动 + 强调色）、壁纸、桌面卡片（4 布局新缩略图 + 透明度/圆角/颜色）、歌词、分屏与画中画（四行：分屏应用（左）/右侧应用/左侧自动选择/分屏控制）、Dock 与导航栏、弹窗与浮层、应用（应用管理 + 自启动管理，含统计概览；v0.23.0 应用管理安装/恢复备份/卸载前备份）、局域网传输、**云端应用（v0.24.0 货架列表/下载进度/静默安装）、在线更新（v0.24.0 检查/更新日志/下载/静默安装）**、氛围灯、360 环影（独立开关 + 模拟输入；v0.23.1 移除挡位联动、合并左右转向灯、去掉界面参考来源标注）、启停控制（v0.23.0 持续守护）、空调联动（v0.23.0 自动内外循环）、车辆信息、自动热点、ADB 调试、原厂设置、默认设置（权限自检清单 + 一键申请；媒体授权自动开启）、环境优化（权限检测 + 360 车机卫士/官方 OTA 禁用恢复）、系统诊断、重启车机（重启/关机多路径 + 尝试记录）、诊断日志（v0.19.0 排版优化）、关于 |
 | 默认桌面与后台 | `HomeGuard` 启动强制默认 HOME（可关）；`SystemPolicy` 隐藏状态栏/导航栏；`LauncherBackendService` 前台保活；`BootReceiver` 开机自启；诊断日志落盘与导出 |
 
 ## 快速开始
@@ -78,8 +76,9 @@ e03-launcher/
 │  │         SplitScreen(+SplitLaunchPolicy), PlatformRules/PlatformProfile, RecentTasks,
 │  │         HomeGuard, SystemPolicy, SystemOps, HotspotController, AdbBridge/AdbAutoStart,
 │  │         AppManager（应用管理/自启动管理/安装备份恢复）, BootApps（开机启动应用列表）,
+│  │         cloud/（CloudApi：云端应用/在线更新接口解析；CloudCenter：状态/下载/静默安装）,
 │  │         log/（Logx/LogTags/...）, media/, live/（含 VehicleAuto/InstrumentCast/Camera360）,
-│  │         key/, net/LanServer
+│  │         key/, net/（FileDownload/Digest/LanServer）
 │  ├─ ui/    Ui, Icons, AppIcons, CarTop, LauncherView
 │  │  ├─ widget/  BackgroundView, MapEmbed, WallpaperRenderer, VideoFrameLuma
 │  │  ├─ shell/   ShellStatusBar, PageDotsView, DockBarView
@@ -87,8 +86,8 @@ e03-launcher/
 │  │               MusicSourcePickerPage, WallpaperPickerPage, AppManagerPage, AutoStartPage, BootAppsPage
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system + 平台权限）
-├─ app/src/test/java/com/e03/launcher/core/（12 个测试类 65 条）
-├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.23.1、reference 解析资料与 jadx-output.zip）
+├─ app/src/test/java/com/e03/launcher/core/（13 个测试类 70 条）
+├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.24.0、reference 解析资料与 jadx-output.zip）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
 
@@ -99,7 +98,8 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=24`、`versionName=0.23.1` |
+| 版本 | `version.properties`：`versionCode=25`、`versionName=0.24.0` |
+| 云端服务 | `CloudApi.BASE_URL = https://muxuetianyin.cn`；`GET /app-api/launcher/app/list`、`GET /app-api/launcher/update/check?versionCode=&platform=e03&channel=stable`；APK 站点目录 `/launcher/apk/` |
 | Dock 状态 | `dock_collapsed`（默认 false，展开；true=缩为右下角小胶囊把手，桌面内与常驻悬浮窗共用） |
 | 360 独立开关键 | `camera360_radar_open`（默认 false）/ `radar_auto_close` / `radar_close_sec(3)`、`camera360_speed_trigger` / `speed_kmh(15)` / `speed_auto_close` / `speed_close_sec(5)`、`camera360_turn_trigger`（转向灯左/右合并）/ `hazard` / `turn_auto_close` / `turn_close_sec(3)`、`camera360_door_trigger`、`camera360_over_speed_kmh(0)` / `over_speed_repeat_min(5)`、`camera360_sim_*`（雷达/车速/转向灯/车门）；旧 `camera360_enabled_v2`、`camera360_turn_left/right`、`camera360_turnlamp_trigger` 仅用于迁移；挡位联动键已移除 |
 | v0.23 模块键 | `media_key_takeover`(true)、`voice_open_app_pkg`、`boot_apps_enabled` / `boot_apps_delay_sec(10)` / `boot_apps_list` / `boot_apps_last_boot_at`、`dim_nav_cast` / `dim_media_cast`、`auto_recirc_enabled` / `auto_recirc_inner_min(30)` / `auto_recirc_outer_min(5)` |
@@ -124,8 +124,8 @@ e03-launcher/
 | [docs/reference/hywebview-3.7/README.md](docs/reference/hywebview-3.7/README.md) | HYWebview 3.7 解析（环境检测 check.html、悬浮菜单 menu.html、组件/权限/取舍） |
 | [docs/reference/speed-event-1.5/README.md](docs/reference/speed-event-1.5/README.md) | 车速事件 v1.5 解析（Dashboard、设置键表、无障碍说明、360 联动取舍） |
 | [docs/reference/e03tools-ltools-speed240/README.md](docs/reference/e03tools-ltools-speed240/README.md) | E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40 解析（方控接管、开机自启、DIM 投屏、360 全偏好与本轮取舍）；同目录 `jadx-output.zip` 为三 APK 反编译产物归档 |
-| [docs/验收对照.md](docs/验收对照.md) | v0.23.1 需求逐条验收、自动化与模拟器实测、已知限制、真机验收清单 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.23.1 → v0.1.0） |
+| [docs/验收对照.md](docs/验收对照.md) | v0.24.0 云端服务/在线更新/图一 UI 验收、自动化与模拟器实测、已知限制、真机验收清单 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（v0.24.0 → v0.1.0） |
 
 ## 独立实现与参考声明
 
@@ -147,4 +147,5 @@ e03-launcher/
 - **低风险车控 3 项**：自动内外循环（依赖空调电源信号与内外循环写入）、启停持续守护（依赖启停读取/写入）、车门联动显示（依赖车门信号）均需实车 eCarX 句柄验证，模拟器不做写入、不伪造状态。
 - **第三方工具共存**：若 E03Tools / L工具箱 / 车速事件仍安装，请关闭其同名功能（方控接管、360 触发、开机自启等）避免广播/车控竞争；本桌面内部已做方控媒体键与语音键分流、DIM 与 MediaCenter 互斥、360 触发源归属与开机应用跳过默认音乐源。车速事件 2.40 其余车控（车窗/天窗/座椅/后视镜/转向助力/LKA/主题亮度等）与加速计时/壁纸/应用市场/系统工具（DPI/分辨率/开机动画/priv-app）本轮未采纳。
 - **主题 Wallpaper 夜间罩层**：预设与自定义壁纸夜间统一叠 40% 黑 + 顶部渐深，不再为每张预设单独维护夜间配色。
-- **其它**：Android 12+ 最近任务可见范围受系统限制；Android 9 全局单 resumed，内嵌应用唤醒走虚拟屏栈焦点（不抢主屏）；视频/GIF 壁纸导入沿用应用内文件选择器与规格限制；在线更新/云端应用为占位入口。
+- **云端应用与在线更新**：依赖后端服务 `https://muxuetianyin.cn/app-api/launcher` 与站点 `/launcher/apk/` 文件；车机需联网访问该域名，无网络/接口异常时页面提示失败并可重试（不崩溃）。下载校验长度与 SHA-256 失败自动删除残包；安装走 PackageInstaller，普通 debug/release 包无 `INSTALL_PACKAGES` 会回退系统确认或失败提示，需 `system` 包静默安装。云端应用图标暂用首字彩色块（接口已预留 `iconUrl`）；管理端 CRUD 已提供 `/admin-api/launcher/app/**` 与 `/admin-api/launcher/version/**`（需管理员登录与对应权限），暂无独立管理后台页面，可先用接口/SQL 上架。在线更新为整包覆盖安装（静默安装成功会重启桌面进程）。
+- **其它**：Android 12+ 最近任务可见范围受系统限制；Android 9 全局单 resumed，内嵌应用唤醒走虚拟屏栈焦点（不抢主屏）；视频/GIF 壁纸导入沿用应用内文件选择器与规格限制。

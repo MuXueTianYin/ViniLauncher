@@ -56,6 +56,8 @@ import com.e03.launcher.core.log.LogLevel
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.LogTools
 import com.e03.launcher.core.log.Logx
+import com.e03.launcher.core.cloud.CloudApi
+import com.e03.launcher.core.cloud.CloudCenter
 import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
@@ -121,6 +123,7 @@ class SettingsCenter(
     private val editorHits = ArrayList<Hit>()
     private val sliders = ArrayList<SliderHit>()
     private val cardStore = CardLayout.PrefsStore(prefs)
+    private val cloudListener: () -> Unit = { invalidate() }
     private var pickerOpen = false
     private var taskEditorOpen = false
     private var draftConditionIdx = 1
@@ -408,16 +411,16 @@ class SettingsCenter(
         val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
         Ui.text(c, title, 460f, 116f, 44f, Skin.pal.text, bold = true)
-        // 360 环影页选项较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
-        if (selectedKey == "p360") {
-            rightMaxScroll = 870f
+        // 360 环影 / 云端应用内容较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
+        if (selectedKey == "p360" || selectedKey == "apkstore") {
+            rightMaxScroll = if (selectedKey == "p360") 870f else apkStoreScrollMax()
             rightScroll = rightScroll.coerceIn(0f, rightMaxScroll)
             c.save()
             c.clipRect(rightPanel.left, 150f, rightPanel.right, rightPanel.bottom)
             c.translate(0f, -rightScroll)
             hitOffsetY = -rightScroll
             scrollHitFilter = true
-            drawCamera360(c)
+            if (selectedKey == "p360") drawCamera360(c) else drawApkStore(c)
             scrollHitFilter = false
             hitOffsetY = 0f
             c.restore()
@@ -461,6 +464,8 @@ class SettingsCenter(
             "env" -> drawEnv(c)
             "carinfo" -> drawVehicleInfo(c)
             "lan" -> drawLan(c)
+            "apkstore" -> drawApkStore(c)
+            "update" -> drawUpdate(c)
             "diagnostics" -> drawDiagnostics(c)
             "restart" -> drawRestart(c)
             "logs" -> drawLogs(c)
@@ -576,40 +581,62 @@ class SettingsCenter(
 
         val baseY = if (enabled) 0f else -248f
         section(c, "方控多媒体键接管", 566f + baseY)
-        group(c, 586f + baseY, 742f + baseY)
-        switchRow(c, 618f + baseY, "接管方向盘多媒体键（上/下一曲、播放暂停）", prefs.mediaKeyTakeover) {
+        group(c, 586f + baseY, 756f + baseY)
+        switchRow(c, 616f + baseY, "接管方向盘多媒体键（上/下一曲、播放暂停）", prefs.mediaKeyTakeover) {
             prefs.mediaKeyTakeover = it
             invalidate()
         }
-        line(c, 650f + baseY)
+        line(c, 646f + baseY)
         val lastKey = prefs.lastKeyDiag.ifEmpty { "还没收到（在车上按一下语音/方控键）" }
-        valueRow(c, 678f + baseY, "最近按键", lastKey)
-        line(c, 704f + baseY)
-        chipRow(c, 728f + baseY, "自测", listOf("单击", "长按"), -1) { idx ->
-            KeyRuntimeBridge.simulate(context, if (idx == 0) "CLICK" else "LONG")
-            invalidate()
-        }
+        valueRow(c, 674f + baseY, "最近按键", lastKey)
+        line(c, 700f + baseY)
+        actionRow(
+            c,
+            728f + baseY,
+            "自测",
+            "模拟一次方控按键，验证接管是否生效",
+            listOf(
+                "单击" to {
+                    KeyRuntimeBridge.simulate(context, "CLICK")
+                    invalidate()
+                },
+                "长按" to {
+                    KeyRuntimeBridge.simulate(context, "LONG")
+                    invalidate()
+                },
+            ),
+        )
 
-        section(c, "Home 键", 782f + baseY)
-        group(c, 802f + baseY, 1052f + baseY)
-        switchRow(c, 830f + baseY, "双击 Home 打开最近任务", prefs.homeDoubleRecents) {
+        section(c, "Home 键", 790f + baseY)
+        group(c, 808f + baseY, 1052f + baseY)
+        switchRow(c, 838f + baseY, "双击 Home 打开最近任务", prefs.homeDoubleRecents) {
             prefs.homeDoubleRecents = it
             HomeKeyRuntime.reset()
             if (!it) RecentsSuppressor.release(context, prefs) else RecentsSuppressor.sync(context, prefs)
             invalidate()
         }
-        line(c, 860f + baseY)
-        valueRow(c, 888f + baseY, "Home 键接管", HomeKeyRuntime.interceptorStatus)
-        line(c, 914f + baseY)
-        valueRow(c, 940f + baseY, "原车最近任务", RecentsSuppressor.status(context, prefs))
+        line(c, 866f + baseY)
+        valueRow(c, 892f + baseY, "Home 键接管", HomeKeyRuntime.interceptorStatus)
+        line(c, 918f + baseY)
+        valueRow(c, 942f + baseY, "原车最近任务", RecentsSuppressor.status(context, prefs))
         line(c, 966f + baseY)
-        valueRow(c, 988f + baseY, "最近 Home", prefs.lastHomeDiag.ifEmpty { "还没收到（在车上按一下 Home 键）" })
-        chipRow(c, 1026f + baseY, "自测", listOf("单击", "双击"), -1) { idx ->
-            repeat(if (idx == 0) 1 else 2) { i ->
-                HomeKeyRuntime.simulate(prefs, dispatch = (idx == 0) || i == 1)
-            }
-            invalidate()
-        }
+        valueRow(c, 990f + baseY, "最近 Home", prefs.lastHomeDiag.ifEmpty { "还没收到（在车上按一下 Home 键）" })
+        actionRow(
+            c,
+            1020f + baseY,
+            "自测",
+            "模拟 Home 单击 / 双击事件",
+            listOf(
+                "单击" to {
+                    HomeKeyRuntime.simulate(prefs, dispatch = true)
+                    invalidate()
+                },
+                "双击" to {
+                    repeat(2) { i -> HomeKeyRuntime.simulate(prefs, dispatch = i == 1) }
+                    invalidate()
+                },
+            ),
+        )
     }
 
     private fun keySlot(
@@ -2652,6 +2679,228 @@ class SettingsCenter(
         }
     }
 
+    // ---------------------------------------------------------------- 云端应用 / 在线更新
+
+    private val cloudAppColors = intArrayOf(
+        0xFF0A84FF.toInt(), 0xFF30D158.toInt(), 0xFFFF9F0C.toInt(), 0xFF5E5CE6.toInt(),
+        0xFFFF375F.toInt(), 0xFF64D2FF.toInt(), 0xFFBF5AF2.toInt(), 0xFFFFD60A.toInt(),
+    )
+
+    private fun appTint(key: String): Int = cloudAppColors[(key.hashCode() and 0x7FFFFFFF) % cloudAppColors.size]
+
+    private fun installedVersionCode(pkg: String): Int = runCatching {
+        val info = context.packageManager.getPackageInfo(pkg, 0)
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else {
+            @Suppress("DEPRECATION")
+            info.versionCode
+        }
+    }.getOrDefault(-1)
+
+    private fun apkStoreScrollMax(): Float {
+        val n = CloudCenter.apps?.size ?: 0
+        return (272f + n * 124f - 1032f).coerceAtLeast(0f)
+    }
+
+    private fun drawApkStore(c: Canvas) {
+        val p = Skin.pal
+        CloudCenter.bind(this, cloudListener)
+        CloudCenter.ensureApps()
+        section(c, "云端应用货架", 166f)
+        group(c, 186f, 252f)
+        Ui.text(c, "来源 muxuetianyin.cn · 已上架 ${CloudCenter.apps?.size ?: 0} 款", 460f, 208f, 20f, p.text, bold = true)
+        val hint = when {
+            CloudCenter.lastMessage.isNotEmpty() -> CloudCenter.lastMessage
+            CloudCenter.appsError.isNotEmpty() -> "刷新失败：${CloudCenter.appsError}${if (CloudCenter.apps != null) "（显示上次缓存）" else ""}"
+            else -> "下载完成自动校验大小与 SHA-256，校验通过后静默安装（需 system 包）"
+        }
+        val hintColor = if (CloudCenter.lastMessageIsError || CloudCenter.appsError.isNotEmpty()) p.danger else p.textFaint
+        Ui.text(c, Ui.fitText(hint, 16f, 1180f), 460f, 234f, 16f, hintColor)
+        val refresh = Ui.rect(1688f, 196f, 1856f, 242f)
+        Ui.pill(c, refresh, p.accentSoft, null)
+        Ui.text(c, if (CloudCenter.appsLoading) "刷新中…" else "刷新", refresh.centerX(), refresh.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        if (!CloudCenter.appsLoading) hit(refresh) { CloudCenter.refreshApps() }
+
+        val apps = CloudCenter.apps
+        if (apps == null) {
+            group(c, 272f, 384f)
+            Ui.text(c, if (CloudCenter.appsLoading) "正在获取云端应用…" else "云端应用尚未加载", 460f, 308f, 22f, p.textDim)
+            if (!CloudCenter.appsLoading && CloudCenter.appsError.isNotEmpty()) {
+                Ui.text(c, "原因：${Ui.fitText(CloudCenter.appsError, 18f, 1200f)}", 460f, 346f, 18f, p.danger)
+            }
+            return
+        }
+        if (apps.isEmpty()) {
+            group(c, 272f, 380f)
+            Ui.text(c, "云端暂无上架应用，可在管理端上架后点击刷新。", 460f, 324f, 21f, p.textDim)
+            return
+        }
+        val busy = CloudCenter.busyKey
+        apps.forEachIndexed { i, app ->
+            val top = 272f + i * 124f
+            val card = Ui.rect(440f, top, 1876f, top + 112f)
+            Ui.fillRound(c, card, 22f, if (p.dark) Ui.withAlpha(p.text, 0x1C) else 0xE8FFFFFF.toInt())
+            Ui.strokeRound(c, card, 22f, p.stroke, 1.1f)
+            val icon = Ui.rect(card.left + 20f, top + 24f, card.left + 84f, top + 88f)
+            Ui.fillRound(c, icon, 18f, appTint(app.packageName))
+            Ui.text(c, app.name.take(1), icon.centerX(), icon.centerY(), 30f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+            val textX = card.left + 102f
+            val btn = Ui.rect(card.right - 140f, top + 32f, card.right - 20f, top + 80f)
+            val textMax = btn.left - 16f - textX
+            Ui.text(c, Ui.fitText(app.name, 23f, textMax, bold = true), textX, top + 34f, 23f, p.text, bold = true)
+            val meta = buildString {
+                if (app.versionName.isNotBlank()) append("v${app.versionName} · ")
+                append(CloudApi.formatBytes(app.sizeBytes))
+                if (app.category.isNotBlank()) append(" · ").append(app.category)
+            }
+            Ui.text(c, Ui.fitText(meta, 17f, textMax), textX, top + 62f, 17f, p.textDim)
+            val busyThis = busy == "app:${app.id}"
+            val desc = when {
+                busyThis && CloudCenter.phase.isNotEmpty() ->
+                    "${CloudCenter.phase} ${CloudCenter.progress}%${if (CloudCenter.detail.isNotEmpty()) " · ${CloudCenter.detail}" else ""}"
+                app.description.isNotBlank() -> app.description
+                else -> "包名 ${app.packageName}"
+            }
+            Ui.text(c, Ui.fitText(desc, 16f, card.right - 36f - textX), textX, top + 86f, 16f, if (busyThis) p.accentLight else p.textFaint)
+            val installedVc = installedVersionCode(app.packageName)
+            val installed = installedVc >= 0
+            val needUpdate = installed && app.versionCode > installedVc
+            val canInstall = busy.isEmpty() && (!installed || needUpdate)
+            val label = when {
+                busyThis -> "${CloudCenter.progress}%"
+                busy.isNotEmpty() -> "稍候"
+                needUpdate -> "更新"
+                installed -> "已安装"
+                else -> "安装"
+            }
+            Ui.pill(c, btn, if (canInstall) p.accent else Ui.withAlpha(p.text, if (p.dark) 0x24 else 0x16), if (canInstall) null else p.stroke)
+            Ui.text(c, label, btn.centerX(), btn.centerY(), 19f, if (canInstall) p.accentInk else p.textDim, bold = true, align = Ui.Align.CENTER)
+            if (busyThis) {
+                val track = Ui.rect(textX, top + 99f, card.right - 20f, top + 104f)
+                Ui.fillRound(c, track, 2.5f, Ui.withAlpha(p.text, 0x22))
+                val w = track.width() * (CloudCenter.progress.coerceIn(0, 100) / 100f)
+                if (w > 0f) Ui.fillRound(c, Ui.rect(track.left, track.top, track.left + w, track.bottom), 2.5f, p.accent)
+            }
+            if (canInstall) hit(btn) { CloudCenter.installApp(context, app) }
+        }
+    }
+
+    private fun drawUpdate(c: Canvas) {
+        val p = Skin.pal
+        CloudCenter.bind(this, cloudListener)
+        CloudCenter.ensureUpdate(versionCode.toInt())
+        section(c, "当前版本", 166f)
+        group(c, 186f, 316f)
+        Ui.text(c, "E03桌面 v$versionName ($versionCode)", 460f, 228f, 30f, p.text, bold = true)
+        val upd = CloudCenter.update
+        val stateText = when {
+            CloudCenter.updateLoading -> "正在检查更新…"
+            CloudCenter.updateError.isNotEmpty() -> "检查失败：${CloudCenter.updateError}"
+            CloudCenter.busyKey == "update" ->
+                "${CloudCenter.phase} ${CloudCenter.progress}%${if (CloudCenter.detail.isNotEmpty()) " · ${CloudCenter.detail}" else ""}"
+            CloudCenter.updateMessage.isNotEmpty() -> CloudCenter.updateMessage
+            upd?.hasUpdate == true -> "发现新版本 v${upd.versionName}"
+            upd != null -> "已是最新版本"
+            else -> "点击右侧按钮检查是否有新版本"
+        }
+        val stateColor = when {
+            CloudCenter.updateError.isNotEmpty() || CloudCenter.updateMessageIsError -> p.danger
+            CloudCenter.busyKey == "update" || upd?.hasUpdate == true -> p.accentLight
+            else -> p.textDim
+        }
+        Ui.text(c, Ui.fitText(stateText, 19f, 1180f), 460f, 274f, 19f, stateColor)
+        val checkBtn = Ui.rect(1688f, 218f, 1856f, 264f)
+        Ui.pill(c, checkBtn, p.accentSoft, null)
+        Ui.text(c, if (CloudCenter.updateLoading) "检查中…" else "检查更新", checkBtn.centerX(), checkBtn.centerY(), 19f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        val canCheck = !CloudCenter.updateLoading && CloudCenter.busyKey.isEmpty()
+        if (canCheck) hit(checkBtn) { CloudCenter.refreshUpdate(versionCode.toInt()) }
+
+        if (CloudCenter.updateLoading && upd == null) {
+            group(c, 340f, 420f)
+            Ui.text(c, "正在连接 muxuetianyin.cn 检查更新…", 460f, 380f, 20f, p.textDim)
+            return
+        }
+        if (CloudCenter.updateError.isNotEmpty() && upd == null) {
+            group(c, 340f, 444f)
+            Ui.text(c, "无法获取版本信息", 460f, 372f, 22f, p.text, bold = true)
+            Ui.text(c, "原因：${Ui.fitText(CloudCenter.updateError, 18f, 1300f)}", 460f, 406f, 18f, p.danger)
+            return
+        }
+        if (upd == null) return
+        if (!upd.hasUpdate) {
+            group(c, 340f, 440f)
+            Ui.circle(c, 502f, 390f, 22f, p.accentSoft)
+            Icons.draw(c, Icons.Kind.CHECK, 502f, 390f, 24f, p.accentLight)
+            Ui.text(c, "已是最新版本", 542f, 376f, 24f, p.text, bold = true)
+            Ui.text(c, "当前已安装 v$versionName ($versionCode)，与云端发布版本一致。", 542f, 410f, 18f, p.textDim)
+            return
+        }
+        section(c, "发现新版本", 338f)
+        val lines = wrapText(upd.changelog.ifBlank { upd.title.ifBlank { "常规维护更新" } }, 19f, 1376f).take(9)
+        val top = 356f
+        val linesStart = top + 158f
+        val bottom = linesStart + lines.size * 30f + 92f
+        group(c, top, bottom)
+        Ui.text(c, "v${upd.versionName} (${upd.versionCode})", 460f, top + 42f, 30f, p.text, bold = true)
+        if (upd.forceUpdate) {
+            val badge = Ui.rect(1740f, top + 24f, 1856f, top + 60f)
+            Ui.pill(c, badge, Ui.withAlpha(p.danger, 0x24), null)
+            Ui.text(c, "强制更新", badge.centerX(), badge.centerY(), 17f, p.danger, bold = true, align = Ui.Align.CENTER)
+        }
+        if (upd.title.isNotBlank()) {
+            Ui.text(c, Ui.fitText(upd.title, 20f, 1360f), 460f, top + 80f, 20f, p.textDim)
+        }
+        val meta = buildString {
+            append("大小 ").append(CloudApi.formatBytes(upd.sizeBytes))
+            if (upd.publishedAt.isNotBlank()) append(" · 发布于 ").append(upd.publishedAt)
+        }
+        Ui.text(c, meta, 460f, top + 112f, 17f, p.textFaint)
+        lines.forEachIndexed { idx, ln ->
+            Ui.text(c, ln, 460f, linesStart + idx * 30f, 19f, p.text)
+        }
+        if (CloudCenter.busyKey == "update") {
+            val track = Ui.rect(460f, bottom - 68f, 1856f, bottom - 60f)
+            Ui.fillRound(c, track, 4f, Ui.withAlpha(p.text, 0x24))
+            val w = track.width() * (CloudCenter.progress.coerceIn(0, 100) / 100f)
+            if (w > 0f) Ui.fillRound(c, Ui.rect(track.left, track.top, track.left + w, track.bottom), 4f, p.accent)
+            val text = if (CloudCenter.detail.isNotEmpty()) {
+                "${CloudCenter.phase} ${CloudCenter.progress}% · ${CloudCenter.detail}"
+            } else {
+                "${CloudCenter.phase} ${CloudCenter.progress}%"
+            }
+            Ui.text(c, Ui.fitText(text, 18f, 1380f), 460f, bottom - 40f, 18f, p.accentLight)
+        } else {
+            val can = CloudCenter.busyKey.isEmpty()
+            val btn = Ui.rect(1636f, bottom - 78f, 1856f, bottom - 28f)
+            Ui.pill(c, btn, if (can) (if (upd.forceUpdate) p.danger else p.accent) else Ui.withAlpha(p.text, 0x24), null)
+            val ink = if (can) (if (upd.forceUpdate) 0xFFFFFFFF.toInt() else p.accentInk) else p.textDim
+            Ui.text(c, if (upd.forceUpdate) "立即强制更新" else "立即更新", btn.centerX(), btn.centerY(), 20f, ink, bold = true, align = Ui.Align.CENTER)
+            if (can) hit(btn) { CloudCenter.installUpdate(context, upd) }
+            Ui.text(c, Ui.fitText("下载后自动校验 SHA-256 并静默安装，安装完成桌面自动重启", 17f, 1140f), 460f, btn.centerY(), 17f, p.textFaint)
+        }
+        if (bottom + 34f < rightPanel.bottom) {
+            Ui.text(c, "更新包来源：https://muxuetianyin.cn · 校验失败会自动删除残包并提示重试", 460f, bottom + 34f, 16f, p.textFaint)
+        }
+    }
+
+    private fun wrapText(text: String, size: Float, maxWidth: Float): List<String> {
+        val out = ArrayList<String>()
+        for (raw in text.split('\n')) {
+            val line = raw.trimEnd()
+            if (line.isEmpty()) {
+                out.add("")
+                continue
+            }
+            var start = 0
+            while (start < line.length) {
+                var end = start + 1
+                while (end < line.length && Ui.textWidth(line.substring(start, end + 1), size) <= maxWidth) end++
+                out.add(line.substring(start, end))
+                start = end
+            }
+        }
+        return out
+    }
+
     // ---------------------------------------------------------------- 车辆信息
 
     private fun drawVehicleInfo(c: Canvas) {
@@ -3241,6 +3490,7 @@ class SettingsCenter(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(permRuntimeFallback)
+        CloudCenter.unbind(this)
     }
 
     override fun computeScroll() {
