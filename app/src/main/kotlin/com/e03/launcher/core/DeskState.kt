@@ -76,9 +76,8 @@ data class WeatherState(
 )
 
 data class VehicleState(
-    val rangeKm: Int = 386,
-    val fuelL: Float = 34.3f,
-    val fuelPct: Int = 62,
+    val rangeKm: Int? = null,
+    val fuelPct: Int? = null,
     val tiresKpa: List<Int> = listOf(240, 240, 238, 235),
     val odoKm: Int = 12846,
     val tripKm: Float = 38.4f,

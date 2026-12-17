@@ -1,12 +1,20 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.24.3
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.25.0
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.24.3`（`versionCode 28`，单一来源 `version.properties`）
+- 版本：`0.25.0`（`versionCode 29`，单一来源 `version.properties`）
 - 更新：2026-12-17
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.25.0 要点
+
+- 常驻 Dock 跟随显示区域调整，保留手动收起。MuMu 独立应用标签按物理屏挂载，系统限制悬浮窗的页面仍遵守系统策略。
+- 已选右侧应用可从快捷应用、抽屉和播放器入口打开。回首页断开输出，返回复用任务。网易云车机版避免双开，已有外部单任务时保留占用提示。
+- 点击续航卡可估算加满升数和费用。保存油箱容量和油价，油量缺失时可手填升数或百分比。移除示例续航和油量。
+
+[构建与回归记录](docs/evidence/v0.25.0/00-verify-v0250.txt) · OEM 实车验收待完成。
 
 ## v0.24.3 要点
 
@@ -41,10 +49,10 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | 14 个测试类、74 条用例，failures=0 errors=0（新增 `AdbDebugTest` 3 条 + `AppManagerTest.uninstallSucceeded` 1 条） |
-| 三变体构建 | debug 5,083,180 B，release 4,332,261 B，system 4,333,557 B，均已验签（v0.24.3） |
+| JVM 单测 | debug、release、system 各 15 类 77 条，全部通过 |
+| 三变体构建 | debug 5,409,100 B，release 4,347,917 B，system 4,349,217 B，均已验签（v0.25.0） |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
-| MuMu | Android 12，1600×900，`emulator-5562`：安装最终 `0.24.3-system`（uid 1000，versionCode 28）；v0.24.3 实测卸载 HY仪表方控助手成功并弹「已卸载」（修复前复现 status=1 误报）、应用管理安装备份 APK 成功、ADB 页连接卡片复制命令/刷新状态/开启无线 ADB（5555 监听、恢复记录 有/无/有）/恢复全部设置（重启后原值恢复、恢复记录清空）；v0.24.2 长按菜单/禁用恢复、v0.24.1/v0.24.0 云端应用/在线更新/关于页/按键增强 UI 均已验证；crash=0 |
+| MuMu | v0.25.0 见本页首节回归记录。历史验证包括 Android 12，1600×900，`emulator-5562`：安装 `0.24.3-system`（uid 1000，versionCode 28）；v0.24.3 实测卸载 HY仪表方控助手成功并弹「已卸载」（修复前复现 status=1 误报）、应用管理安装备份 APK 成功、ADB 页连接卡片复制命令/刷新状态/开启无线 ADB（5555 监听、恢复记录 有/无/有）/恢复全部设置（重启后原值恢复、恢复记录清空）；v0.24.2 长按菜单/禁用恢复、v0.24.1/v0.24.0 云端应用/在线更新/关于页/按键增强 UI 均已验证；crash=0 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
 | 证据 | [验收对照](docs/验收对照.md) 与 [v0.24.3 记录](docs/evidence/v0.24.3/00-verify-v0243.txt)（8 张截图）、[v0.24.2 记录](docs/evidence/v0.24.2/00-verify-v0242.txt)、[v0.24.1 记录](docs/evidence/v0.24.1/00-verify-v0241.txt)、[v0.24.0 记录](docs/evidence/v0.24.0/00-verify-v0240.txt) |

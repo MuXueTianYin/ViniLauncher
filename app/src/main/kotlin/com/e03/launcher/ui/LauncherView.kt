@@ -66,6 +66,7 @@ import com.e03.launcher.ui.pages.AutoStartPage
 import com.e03.launcher.ui.pages.BootAppsPage
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
+import com.e03.launcher.ui.pages.FuelPage
 import com.e03.launcher.ui.pages.MusicSourcePickerPage
 import com.e03.launcher.ui.pages.NavPage
 import com.e03.launcher.ui.pages.RecentsPage
@@ -87,6 +88,8 @@ import kotlin.math.abs
 class LauncherView(context: Context) : FrameLayout(context) {
 
     companion object {
+        // 完全透明时硬件渲染可能跳过 TextureView 更新，保留一个 alpha 量级等待首帧。
+        private const val LOADING_ALPHA = 1f / 255f
         const val PAGE_SCENE = 0
         const val PAGE_NAV = 1
         const val PAGE_COUNT = 2
@@ -151,7 +154,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var prewarmScheduled = false
     private var prewarmDone = false
     private val prewarmRunnable = Runnable { runPrewarm() }
-    private val windowManager by lazy { context.getSystemService(Context.WINDOW_SERVICE) as WindowManager }
+    private val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+    private var dockScreen = -1
+    private var dockWidth = 0
+    private var dockHeight = 0
+    private var dockRetryAt = 0L
+    private val nemuTabs by lazy {
+        android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
+            Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+                .invoke(null, "nemuinit") != null
+        }.getOrDefault(false)
+    }
 
     private var downX = 0f
     private var downY = 0f
@@ -164,6 +177,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             checkAutoTheme()
             checkWallpaperCarousel()
             if (hostForeground) {
+                if (overlay is FuelPage) overlay?.invalidate()
                 status.invalidate()
                 if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
                 if (page == PAGE_NAV && overlay == null) {
@@ -172,6 +186,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 }
                 dock.invalidate()
             }
+            if (!hostForeground || nemuTabs || overlayDockAttached) syncPersistentDock()
             overlayDock?.invalidate()
             handler.postDelayed(this, 1000L)
         }
@@ -208,6 +223,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onClimateChanged = { invalidateClimate() }
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
+            onRange = { showOverlay(FuelPage(context, prefs, state) { closeOverlay() }) }
             onQuickApp = { app ->
                 if (!openInSplit(app.pkg) && !InstalledApps.launch(context, app)) {
                     toast("无法打开「${app.label}」")
@@ -273,7 +289,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 nav.mapEmbedded = false
                 nav.splitFailed = false
                 nav.splitFailReason = ""
-                embed.alpha = 0f
+                embed.alpha = LOADING_ALPHA
                 nav.invalidate()
             }
             embed.onFailed = { reason ->
@@ -301,7 +317,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 nav.rightEmbedded = false
                 nav.rightFailed = false
                 nav.rightFailReason = ""
-                embed.alpha = 0f
+                embed.alpha = LOADING_ALPHA
                 nav.invalidate()
             }
             embed.onFailed = { reason ->
@@ -580,7 +596,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
         mapEmbed.onHostStopped()
         rightEmbed.onHostStopped()
-        if (prefs.persistentDock) showPersistentDock()
+        syncPersistentDock()
     }
 
     /** Activity.onDestroy：清理悬浮窗，避免窗口泄漏。 */
@@ -604,7 +620,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     // ---------------------------------------------------------------- 底部 Dock 常驻悬浮窗（参考嘟嘟会员底座）
 
-    private fun createOverlayDock(): DockBarView = DockBarView(context, state).apply {
+    private fun createOverlayDock(screen: Context): DockBarView = DockBarView(screen, state).apply {
         collapsed = prefs.dockCollapsed
         onCollapseToggle = { toggleDockCollapsed() }
         onSplitToggle = { runOnLauncherFront { showPage(PAGE_NAV) } }
@@ -632,11 +648,52 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun showPersistentDock() {
-        if (overlayDockAttached || !prefs.persistentDock) return
-        val dm = context.resources.displayMetrics
+    // MuMu 为独立应用标签分配物理显示屏，桌面可能一直处于 resumed。
+    @Suppress("DEPRECATION")
+    private fun dockDisplay(): android.view.Display? {
+        if (!prefs.persistentDock) return null
+        if (nemuTabs) {
+            // 只跟随前台应用的物理屏，排除左右分屏、投屏和私有屏。
+            val target = runCatching {
+                val task = context.getSystemService(android.app.ActivityManager::class.java)
+                    .getRunningTasks(1).firstOrNull() ?: return@runCatching null
+                if (task.topActivity?.packageName == context.packageName) return null
+                val id = task.javaClass.getField("displayId").getInt(task)
+                val screen = displays.getDisplay(id) ?: return@runCatching null
+                val type = android.view.Display::class.java.getMethod("getType").invoke(screen)
+                if ((id != 0 && type != 2) || screen.flags and android.view.Display.FLAG_PRIVATE != 0) return null
+                screen
+            }.getOrNull()
+            if (target != null) return target
+        }
+        return if (hostForeground) null else display ?: displays.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+    }
+
+    private fun syncPersistentDock(force: Boolean = false) {
+        val display = dockDisplay()
+        if (overlayDockAttached && (dockScreen != display?.displayId || overlayDock?.isAttachedToWindow != true)) {
+            hidePersistentDock()
+        }
+        if (display == null) return
+        val dm = android.util.DisplayMetrics()
+        display.getRealMetrics(dm)
         val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
-        val view = overlayDock ?: createOverlayDock().also { overlayDock = it }
+        if (overlayDockAttached) {
+            if (!force && dockWidth == dm.widthPixels && dockHeight == dm.heightPixels) return
+            val view = overlayDock ?: return
+            view.designScale = scale
+            runCatching {
+                view.context.getSystemService(WindowManager::class.java).updateViewLayout(view, overlayDockParams(dm.widthPixels, scale, overlayDockType, prefs.dockCollapsed))
+                dockWidth = dm.widthPixels
+                dockHeight = dm.heightPixels
+                view.invalidate()
+            }.onFailure { hidePersistentDock() }
+            return
+        }
+        if (android.os.SystemClock.uptimeMillis() < dockRetryAt) return
+        val screen = context.applicationContext.createDisplayContext(display)
+        val windowManager = screen.getSystemService(WindowManager::class.java)
+        val view = createOverlayDock(screen)
         view.designScale = scale
         view.splitActive = page == PAGE_NAV
         view.collapsed = prefs.dockCollapsed
@@ -647,8 +704,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
         for (type in types) {
             val lp = overlayDockParams(dm.widthPixels, scale, type, prefs.dockCollapsed)
             val ok = runCatching {
-                if (view.parent != null) windowManager.removeView(view)
                 windowManager.addView(view, lp)
+                overlayDock = view
+                dockScreen = display.displayId
+                dockWidth = dm.widthPixels
+                dockHeight = dm.heightPixels
                 overlayDockAttached = true
                 overlayDockType = type
                 activeOverlayDockView = view
@@ -667,6 +727,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 return
             }
         }
+        dockRetryAt = android.os.SystemClock.uptimeMillis() + 5000L
         if (!overlayDockWarned) {
             overlayDockWarned = true
             Logx.w(LogTags.SYS, "底部 Dock 悬浮窗显示失败", "reason" to "${lastError?.javaClass?.simpleName}: ${lastError?.message}")
@@ -708,18 +769,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             view.windowOffsetX = if (next) DockBarView.COLLAPSED_SLICE_LEFT else 0f
             view.invalidate()
         }
-        if (overlayDockAttached && overlayDockType != 0) {
-            val view = overlayDock
-            val dm = context.resources.displayMetrics
-            val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
-            if (view != null && view.parent != null) {
-                runCatching {
-                    windowManager.updateViewLayout(view, overlayDockParams(dm.widthPixels, scale, overlayDockType, next))
-                }.onFailure {
-                    Logx.w(LogTags.SYS, "底部 Dock 悬浮窗布局更新失败", "err" to it)
-                }
-            }
-        }
+        if (overlayDockAttached) syncPersistentDock(force = true)
         Logx.i(LogTags.SYS, "底部状态栏收起状态切换", "collapsed" to next)
     }
 
@@ -727,7 +777,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val ownAttached = overlayDockAttached
         val ownView = overlayDock
         if (ownAttached) {
-            runCatching { if (ownView != null && ownView.parent != null) windowManager.removeView(ownView) }
+            runCatching { if (ownView != null && ownView.parent != null) ownView.context.getSystemService(WindowManager::class.java).removeViewImmediate(ownView) }
         }
         // 兼容多实例/异常任务栈：清理其它 LauncherView 实例残留的 Dock 悬浮窗，避免遮住设置/桌面。
         val staleView = activeOverlayDockView
@@ -740,6 +790,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (!ownAttached && !removedStale) return
         activeOverlayDockView = null
         activeOverlayDockWm = null
+        overlayDock = null
         overlayDockAttached = false
         overlayDockType = 0
         Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏（回到桌面）")
@@ -1027,7 +1078,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
         page = next
         if (next != PAGE_SCENE && scene.quickEditing) scene.quickEditing = false
-        // 右侧分屏隔离：仅进入第二页才按配置启动；离开第二页立即释放虚拟屏与任务
+        // 右侧分屏隔离：仅进入第二页才按配置启动；离开第二页只断开输出，保留任务
         if (next == PAGE_NAV) refreshRightPanelTarget() else deactivateRightPane()
         syncMapEmbedVisibility()
         dock.splitActive = next == PAGE_NAV
@@ -1125,7 +1176,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         nav.splitOccupied = false
         nav.splitFailReason = if (explicitMissing) "未找到所选分屏应用：$label" else ""
         nav.invalidate()
-        mapEmbed.alpha = 0f
+        mapEmbed.alpha = LOADING_ALPHA
         if (pkg != null) {
             mapEmbed.setTarget(pkg, restart, reclaim)
             if (mapEmbed.failed) {
@@ -1133,7 +1184,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 nav.splitFailReason = mapEmbed.failReason
             }
             mapEmbed.visibility = if (page == PAGE_NAV && mapEmbed.available && !mapEmbed.failed) View.VISIBLE else View.GONE
-            mapEmbed.alpha = 0f
+            mapEmbed.alpha = LOADING_ALPHA
         } else {
             mapEmbed.setTarget(null, true)
             mapEmbed.visibility = View.GONE
@@ -1172,13 +1223,18 @@ class LauncherView(context: Context) : FrameLayout(context) {
             nav.rightFailReason = ""
             nav.invalidate()
             rightPanelActive = false
-            rightEmbed.alpha = 0f
+            rightEmbed.alpha = LOADING_ALPHA
             if (rightEmbed.available || rightEmbed.failed) rightEmbed.setTarget(null, true)
             rightEmbed.visibility = View.GONE
             Logx.i(LogTags.NAV_UI, "右侧面板配置", "mode" to "music", "pkg" to "none")
             return
         }
         val installed = runCatching { context.packageManager.getPackageInfo(pref, 0) }.isSuccess
+        if (installed && !restart && nav.rightAppPkg == pref && rightEmbed.available && !rightEmbed.failed) {
+            rightPanelActive = page == PAGE_NAV
+            syncMapEmbedVisibility()
+            return
+        }
         val label = SplitScreen.label(context, pref)
         nav.rightAppPkg = pref
         nav.rightAppLabel = label
@@ -1189,7 +1245,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (!installed) {
             nav.rightFailed = true
             rightPanelActive = false
-            rightEmbed.alpha = 0f
+            rightEmbed.alpha = LOADING_ALPHA
             if (rightEmbed.available || rightEmbed.failed) rightEmbed.setTarget(null, true)
             rightEmbed.visibility = View.GONE
             nav.invalidate()
@@ -1201,14 +1257,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (page != PAGE_NAV) {
             // 不在第二页：仅登记卡片状态，不创建虚拟屏（避免开机/首页拉起右侧应用）
             rightPanelActive = false
-            rightEmbed.alpha = 0f
+            rightEmbed.alpha = LOADING_ALPHA
             if (rightEmbed.available || rightEmbed.failed) rightEmbed.setTarget(null, true)
             rightEmbed.visibility = View.GONE
             Logx.i(LogTags.NAV_UI, "右侧面板配置", "mode" to "app", "pkg" to pref, "label" to label, "deferred" to true)
             return
         }
         rightPanelActive = true
-        rightEmbed.alpha = 0f
+        rightEmbed.alpha = LOADING_ALPHA
         rightEmbed.setTarget(pref, restart, reclaim)
         if (rightEmbed.failed) {
             nav.rightFailed = true
@@ -1217,7 +1273,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         val show = page == PAGE_NAV && rightEmbed.available && !rightEmbed.failed
         rightEmbed.visibility = if (show) View.VISIBLE else View.GONE
-        rightEmbed.alpha = 0f
+        rightEmbed.alpha = LOADING_ALPHA
         Logx.i(
             LogTags.NAV_UI,
             "右侧面板配置",
@@ -1230,28 +1286,27 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
-    /** 离开第二页：释放右侧虚拟屏并清理其自身任务，保留偏好与卡片状态（下次进入第二页重新启动）。 */
+    /** 离开第二页时由 MapEmbed 断开输出，下次进入复用同一任务。 */
     private fun deactivateRightPane() {
         if (!rightPanelActive && !rightEmbed.available && !rightEmbed.failed) return
         rightPanelActive = false
         nav.rightEmbedded = false
         nav.rightFailed = false
         nav.rightFailReason = ""
-        rightEmbed.alpha = 0f
-        rightEmbed.setTarget(null, true)
+        rightEmbed.alpha = LOADING_ALPHA
         rightEmbed.visibility = View.GONE
         nav.invalidate()
-        Logx.i(LogTags.NAV_UI, "离开第二页释放右侧内嵌应用", "pkg" to prefs.rightPanelPkg.ifEmpty { "none" })
+        Logx.i(LogTags.NAV_UI, "离开第二页暂停右侧输出", "pkg" to prefs.rightPanelPkg.ifEmpty { "none" })
     }
 
     /** 只切换内嵌分屏视图可见性：加载中保持透明（露出占位），出帧后 [MapEmbed.onReady] 把 alpha 置 1。 */
     private fun syncMapEmbedVisibility() {
         val show = page == PAGE_NAV && mapEmbed.available && !mapEmbed.failed
         mapEmbed.visibility = if (show) View.VISIBLE else View.GONE
-        mapEmbed.alpha = if (show && nav.mapEmbedded) 1f else 0f
+        mapEmbed.alpha = if (show && nav.mapEmbedded) 1f else LOADING_ALPHA
         val showRight = page == PAGE_NAV && rightEmbed.available && !rightEmbed.failed
         rightEmbed.visibility = if (showRight) View.VISIBLE else View.GONE
-        rightEmbed.alpha = if (showRight && nav.rightEmbedded) 1f else 0f
+        rightEmbed.alpha = if (showRight && nav.rightEmbedded) 1f else LOADING_ALPHA
     }
 
     private fun reloadSplitApp() {
@@ -1360,10 +1415,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 currentId = if (state.media.real && state.media.hasTrack) state.media.sourceId else prefs.musicSource,
                 opacity = prefs.dialogOpacity,
                 onPick = { source ->
-                    val canLaunch = MediaSources.launchIntent(context, source) != null
+                    val launch = MediaSources.launchIntent(context, source)
+                    val canLaunch = launch != null
                     prefs.musicSource = source.id
                     prefs.defaultMusicSource = source.id
-                    mediaBridge.selectSource(context, source.id, launch = canLaunch)
+                    mediaBridge.selectSource(context, source.id, launch = canLaunch && !openInSplit(launch?.component?.packageName.orEmpty()))
                     toast(
                         when {
                             canLaunch -> "已切换音乐来源：${source.label}"
@@ -1384,6 +1440,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun openInSplit(pkg: String): Boolean {
         // 普通 debug/release 包没有平台签名权限，无法把应用启动到虚拟屏；应用入口退回普通全屏启动
         if (!MapEmbed.canSplit(context)) return false
+        if (pkg.isNotBlank() && pkg == prefs.rightPanelPkg && MapEmbed.canSplitRight(context)) {
+            openSplit()
+            return true
+        }
         val splitPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg) ?: return false
         val running = pkg == splitPkg && !SplitScreen.onDemand(pkg) && mapEmbed.isEmbeddedRunning(pkg)
         if (!SplitScreen.openInSplit(pkg, splitPkg, running)) return false
@@ -1831,7 +1891,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** 媒体卡空态 / 点击卡片：拉起真实播放器。 */
     private fun openPlayer() {
-        if (!mediaBridge.openPlayer(context)) toast("没有可用的播放器应用")
+        if (!mediaBridge.openPlayer(context, ::openInSplit)) toast("没有可用的播放器应用")
     }
 
     /** 顶栏驾驶模式胶囊：经济 → 舒适 → 运动 循环，并真实下发到车控通道。 */
@@ -1917,11 +1977,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
         state.vehicleReal = VehicleBridge.isReal
         val vehicle = VehicleBridge.snapshot()
-        vehicle.tiresKpa?.let { state.vehicle = state.vehicle.copy(tiresKpa = it) }
+        state.vehicle = state.vehicle.copy(
+            tiresKpa = vehicle.tiresKpa ?: state.vehicle.tiresKpa,
+            rangeKm = vehicle.rangeKm.takeIf { state.vehicleReal },
+            fuelPct = vehicle.fuelPct.takeIf { state.vehicleReal },
+        )
         if (VehicleBridge.isReal) {
             state.vehicle = state.vehicle.copy(
-                rangeKm = vehicle.rangeKm ?: state.vehicle.rangeKm,
-                fuelPct = vehicle.fuelPct ?: state.vehicle.fuelPct,
                 odoKm = vehicle.odoKm ?: state.vehicle.odoKm,
             )
             state.vehicleSource = "AdaptAPI · ${VehicleBridge.source}"

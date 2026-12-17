@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.e03.launcher.core.ClimateState
+import com.e03.launcher.core.Refuel
 import com.e03.launcher.core.VehicleState
 
 data class VehicleSnapshot(
@@ -56,6 +57,7 @@ object VehicleBridge {
 
     private var car: Any? = null
     private var function: Any? = null
+    private var fuelCapacity: Float? = null
     private var sensor: Any? = null
     private var tpms: Any? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -83,7 +85,9 @@ object VehicleBridge {
                     val iCar = invoke(instance, "getICar") ?: return@runCatching null
                     invoke(iCar, "getICarFunction")
                 }.getOrNull()
-            sensor = runCatching { invoke(instance, "getSensorManager") }.getOrNull()
+            val iCar = invoke(instance, "getICar") ?: instance
+            sensor = invoke(iCar, "getSensorManager") ?: invoke(instance, "getSensorManager")
+            fuelCapacity = invoke(iCar, "getCarInfoManager")?.let { invoke(it, "getCarInfoFloat", 2097408) as? Float }
             isReal = function != null
             source = if (isReal) "AdaptAPI" else "模拟（未取得车控句柄）"
             if (!isReal) lastError = "getICarFunction() 返回 null"
@@ -126,12 +130,7 @@ object VehicleBridge {
             rangeRaw <= 3000f -> rangeRaw.toInt()
             else -> (rangeRaw / 1000f).toInt()
         }?.coerceIn(1, 2999)
-        val fuelRaw = read(SENSOR_FUEL)
-        val fuel = when {
-            fuelRaw == null || fuelRaw <= 0f -> null
-            fuelRaw <= 100f -> fuelRaw.toInt()
-            else -> (fuelRaw / 1000f).toInt()
-        }?.coerceIn(0, 100)
+        val fuel = Refuel.sensorPercent(read(SENSOR_FUEL), fuelCapacity)
         val odoRaw = read(SENSOR_ODO)
         val odo = if (odoRaw != null && odoRaw > 0f) odoRaw.toInt() else null
         return VehicleSnapshot(range, fuel, odo, tirePressures())

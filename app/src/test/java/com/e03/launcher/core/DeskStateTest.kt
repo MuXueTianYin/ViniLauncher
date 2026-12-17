@@ -186,8 +186,8 @@ class DeskStateTest {
         assertEquals(58_000L, MockData.media.positionMs)
         assertEquals("广州市", WeatherState().city)
         assertEquals(19, WeatherState().tempC)
-        assertEquals(386, VehicleState().rangeKm)
-        assertEquals(62, VehicleState().fuelPct)
+        assertEquals(null, VehicleState().rangeKm)
+        assertEquals(null, VehicleState().fuelPct)
         assertEquals(listOf(240, 240, 238, 235), VehicleState().tiresKpa)
     }
 

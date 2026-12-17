@@ -49,7 +49,7 @@ class ShellStatusBar(context: Context, private val state: DeskState) : View(cont
         val tw = Ui.text(canvas, time, x, cy, 23f, p.text, bold = true, align = Ui.Align.RIGHT)
         x -= tw + 20f
 
-        val pct = "${state.vehicle.fuelPct}%"
+        val pct = state.vehicle.fuelPct?.let { "$it%" } ?: "—"
         val pw = Ui.text(canvas, pct, x, cy, 19f, p.text, align = Ui.Align.RIGHT)
         x -= pw + 9f
         Icons.draw(canvas, Icons.Kind.BATTERY, x - 13f, cy, 26f, p.text)

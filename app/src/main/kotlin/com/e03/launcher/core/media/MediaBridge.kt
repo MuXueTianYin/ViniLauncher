@@ -264,6 +264,7 @@ object MediaBridge {
         val targetPkg = intent.component?.packageName
             ?: runCatching { intent.resolveActivity(ctx.packageManager)?.packageName }.getOrNull()
             ?: ""
+        if (targetPkg.isNotEmpty() && targetPkg == p.rightPanelPkg && com.e03.launcher.ui.widget.MapEmbed.canSplitRight(ctx)) return
         autoLaunchRunning = true
         autoLaunchDone = false
         autoLaunchToken++
@@ -513,7 +514,7 @@ object MediaBridge {
      * 拉起播放器：先正在播放 / 上次播放过的播放器包，再按当前源 / 默认源 / **任意已安装**的音乐源退底。
      * 供媒体卡空态的「打开播放器」使用（9 个来源里有哪个装了就用哪个）。
      */
-    fun openPlayer(context: Context): Boolean {
+    fun openPlayer(context: Context, openSplit: (String) -> Boolean): Boolean {
         val ctx = context.applicationContext
         val p = prefs ?: Prefs(ctx).also { prefs = it }
         // 先正在播放的会话，再最近一次真实播放过的播放器包，最后当前绑定会话（可能是空闲态）
@@ -521,6 +522,7 @@ object MediaBridge {
         val packages = listOf(playing, lastPkg, currentPackage()).filter { it.isNotBlank() }.distinct()
         for (pkg in packages) {
             val intent = runCatching { ctx.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
+            if (openSplit(intent.component?.packageName.orEmpty())) return true
             if (runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
                 Logx.d(LogTags.MEDIA, "打开播放器", "pkg" to pkg)
                 return true
@@ -534,6 +536,7 @@ object MediaBridge {
         for (id in candidates.distinct()) {
             val source = MediaSources.byId(id)
             val intent = MediaSources.launchIntent(ctx, source) ?: continue
+            if (openSplit(intent.component?.packageName.orEmpty())) return true
             if (runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
                 return true
             }

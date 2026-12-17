@@ -2950,9 +2950,9 @@ class SettingsCenter(
         val v = state.vehicle
         val real = state.vehicleReal
         group(c, 452f, 628f)
-        valueRow(c, 486f, "续航", if (real) "${v.rangeKm} km" else "—")
+        valueRow(c, 486f, "续航", v.rangeKm?.let { "$it km" } ?: "—")
         line(c, 510f)
-        valueRow(c, 530f, "燃料", if (real) String.format(Locale.US, "%.1f L · %d%%", v.fuelL, v.fuelPct) else "—")
+        valueRow(c, 530f, "燃料", v.fuelPct?.let { "$it%" } ?: "—")
         line(c, 554f)
         valueRow(c, 574f, "总里程", if (real) "${v.odoKm} km" else "—")
         line(c, 598f)

@@ -31,6 +31,7 @@ import kotlin.math.abs
 class ScenePage(context: Context, private val state: DeskState) : View(context) {
     var onPlayPause: (() -> Unit)? = null
     var onClimateChanged: (() -> Unit)? = null
+    var onRange: (() -> Unit)? = null
     var onQuickApp: ((InstalledApp) -> Unit)? = null
     var onQuickToggleEdit: (() -> Unit)? = null
     var onQuickPick: ((Int) -> Unit)? = null
@@ -470,24 +471,20 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             Ui.text(c, "未连接", badge.centerX(), badge.centerY(), 13f, p.textDim, align = Ui.Align.CENTER)
         }
 
-        val value = if (state.vehicleReal) "${v.rangeKm}" else "—"
+        val value = v.rangeKm?.toString() ?: "—"
         val vw = Ui.textWidth(value, 50f, bold = true)
         Ui.text(c, value, x, r.top + 74f, 50f, ink, bold = true)
         Ui.text(c, "km", x + vw + 8f, r.top + 82f, 15f, p.textDim)
 
         val track = Ui.rect(x, r.top + 102f, x + innerW, r.top + 110f)
         Ui.fillRound(c, track, 4f, Ui.withAlpha(p.text, 0x1F))
-        val ratio = if (state.vehicleReal) v.fuelPct.coerceIn(0, 100) / 100f else 0f
+        val ratio = (v.fuelPct ?: 0) / 100f
         if (ratio > 0f) {
             Ui.fillRound(c, Ui.rect(x, r.top + 102f, x + innerW * ratio, r.top + 110f), 4f, p.accent)
             Ui.circle(c, (x + innerW * ratio).coerceIn(x + 4f, x + innerW - 4f), r.top + 106f, 4.5f, 0xFFFFFFFF.toInt())
         }
 
-        val footer = if (state.vehicleReal) {
-            String.format(Locale.US, "燃料剩余 · %.1f L · %d%%", v.fuelL, v.fuelPct)
-        } else {
-            "燃料剩余 · 未连接"
-        }
+        val footer = v.fuelPct?.let { "剩余 $it% · 点击估算加油" } ?: "点击估算加油  ›"
         Ui.text(c, Ui.fitText(footer, 15f, innerW), x, r.top + 127f, 15f, p.textDim)
     }
 
@@ -574,6 +571,10 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
     }
 
     private fun handleTap(x: Float, y: Float) {
+        if (cardRects[CardLayout.RANGE]?.contains(x, y) == true) {
+            onRange?.invoke()
+            return
+        }
         cardRects[CardLayout.MUSIC]?.takeIf { it.contains(x, y) }?.let { r ->
             if (sourcePill.contains(x, y)) {
                 onPickSource?.invoke()

@@ -6,6 +6,13 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.applicationContext.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE)
 
+    val tankLiters get() = sp.getString("tank_liters", "").orEmpty()
+    val fuelPrice get() = sp.getString("fuel_price", "").orEmpty()
+
+    fun saveFuel(tank: String, price: String) {
+        sp.edit().putString("tank_liters", tank).putString("fuel_price", price).apply()
+    }
+
     /** 主题模式：日间 / 夜间 / 自动（06:00–18:00 日间），持久化。 */
     var themeMode: String
         get() {

@@ -1,0 +1,61 @@
+2026-12-17 · v0.25.0 (29) · 本地验收
+基线 b47cd5e。仅模拟器测试，未推送、未发布、未连接 OEM 车机。
+.\gradlew.bat :app:testDebugUnitTest :app:testReleaseUnitTest :app:testSystemUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline --console=plain
+BUILD SUCCESSFUL in 34s
+122 actionable tasks: 23 executed, 99 up-to-date
+JUnit XML 汇总 / Get-FileHash SHA256 / aapt2 dump badging 与 xmltree / apksigner verify --print-certs
+debug classes=15 tests=77 failures=0 errors=0 skipped=0
+app/build/outputs/apk/debug/app-debug.apk 5409100 B SHA256=1B07A25D3273D4BF29A380273053884D974F0DAA283340A76C18CE9AEAA156CF
+package: name='com.e03.launcher' versionCode='29' versionName='0.25.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+verify exit=0
+release classes=15 tests=77 failures=0 errors=0 skipped=0
+app/build/outputs/apk/release/app-release.apk 4347917 B SHA256=3292E40B4C43F7FD51B46478D57FDC2FC92B30503BF8AB92FB45C87E6A81D70F
+package: name='com.e03.launcher' versionCode='29' versionName='0.25.0' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+Signer #1 certificate DN: EMAILADDRESS=android@android.com, CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+verify exit=0
+system classes=15 tests=77 failures=0 errors=0 skipped=0
+app/build/outputs/apk/system/app-system.apk 4349217 B SHA256=B5AD85B657C9E6A5DDCCACC361BB5F95165343F963141BBC359A59C7E1C9E0FE
+package: name='com.e03.launcher' versionCode='29' versionName='0.25.0-system' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+    A: http://schemas.android.com/apk/res/android:sharedUserId(0x0101000b)="android.uid.system" (Raw: "android.uid.system")
+Signer #1 certificate DN: EMAILADDRESS=android@android.com, CN=Android, OU=Android, O=Android, L=Mountain View, ST=California, C=US
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+verify exit=0
+
+API 28 与 29 只读 AVD，debug 变体，模拟器授予 SYSTEM_ALERT_WINDOW。
+portrait5580 / portrait5582 为竖屏 1080×1920，Dock 高 54。点收起再回到横屏 Requested w=192 h=96，点击把手 collapsed=false。
+saved5580 重新打开，50 与 7.88 保留，手填余量为空。两台 run-as 检查 launcher_prefs 均存在 tank_liters=50、fuel_price=7.88。
+MuMu Android 12，system userId=1000 versionCode=29 minSdk=28 targetSdk=29 versionName=0.25.0-system。
+finalDock 为甲壳虫助手独立屏。fuelPct / fuelL 两种输入均得 37.50 L 和 295.50 元。
+Dock、加油及 split 同屏截图含本轮中间验证，split 为覆盖安装前高德与哔哩哔哩同时运行。覆盖安装后原高德任务 593 位于主屏，后续保留占用保护。
+中间构建双开网易云后 12:14:56 发生 com.netease.cloudmusic.iot OutOfMemoryError (growth limit 201326592)，影响该进程的播放。已限制右侧该包双开。
+最终构建 12:16 后，网易云冷启动及四轮切页，任务 603、屏 35 复用，musicCycles 和 musicTouch 可见滑动前后内容变化。未复现进程 OOM。
+drawerSearch、quickSearch 各过滤 17 项至哔哩哔哩 1 项，drawerReturn 复用任务 604。未代用户接受第三方协议。测试后恢复右侧默认音乐卡。
+最终日志窗口未新增 crash。未模拟系统强制禁用覆盖层，未在实车验证 AdaptAPI 单位、OEM 权限、长时导航及双屏音频。
+以下为最终进程的日志节选，末行是对照用的 crash 缓冲区最近一次进程错误（修复前）。
+12-17 12:16:59.200  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=34 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=593,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x
+12-17 12:16:59.319  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.netease.cloudmusic.iot display=35 action=START_NEW singleTask=true otherTasks=0 reclaim=false prewarm=false tasks=none mainDisplay=rot=1,real=1600x900,density=24
+12-17 12:16:59.421  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=com.netease.cloudmusic.iot display=35 elapsedMs=838 attachMs=838 view=445x800 vd=id=35,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 tas
+12-17 12:17:14.471  6683  6683 I E03/NavUI: 分屏嵌入重新接上 Surface display=35 pkg=com.netease.cloudmusic.iot view=445x800 vd=id=35,rot=0,real=371x667,density=200 tasks=id=603,d=35,s=-1,296x533
+12-17 12:17:14.601  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=com.netease.cloudmusic.iot display=35 elapsedMs=16017 attachMs=280 view=445x800 vd=id=35,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 t
+12-17 12:17:14.689  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=36 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=593,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x
+12-17 12:17:19.723  6683  6683 I E03/NavUI: 分屏嵌入重新接上 Surface display=35 pkg=com.netease.cloudmusic.iot view=445x800 vd=id=35,rot=0,real=371x667,density=200 tasks=id=603,d=35,s=-1,296x533
+12-17 12:17:19.925  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=com.netease.cloudmusic.iot display=35 elapsedMs=21342 attachMs=432 view=445x800 vd=id=35,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 t
+12-17 12:17:20.090  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=37 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=593,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x
+12-17 12:17:24.849  6683  6683 I E03/NavUI: 分屏嵌入重新接上 Surface display=35 pkg=com.netease.cloudmusic.iot view=445x800 vd=id=35,rot=0,real=371x667,density=200 tasks=id=603,d=35,s=-1,296x533
+12-17 12:17:25.027  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=com.netease.cloudmusic.iot display=35 elapsedMs=26444 attachMs=355 view=445x800 vd=id=35,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 t
+12-17 12:17:25.085  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=38 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=593,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x
+12-17 12:17:30.146  6683  6683 I E03/NavUI: 分屏嵌入重新接上 Surface display=35 pkg=com.netease.cloudmusic.iot view=445x800 vd=id=35,rot=0,real=371x667,density=200 tasks=id=603,d=35,s=-1,296x533
+12-17 12:17:30.617  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=39 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=593,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x
+12-17 12:17:30.674  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=com.netease.cloudmusic.iot display=35 elapsedMs=32091 attachMs=788 view=445x800 vd=id=35,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 t
+12-17 12:18:10.610  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=tv.danmaku.bili display=40 action=START_NEW singleTask=false otherTasks=1 reclaim=false prewarm=false tasks=id=594,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x900,
+12-17 12:18:10.751  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=tv.danmaku.bili display=40 elapsedMs=859 attachMs=859 view=445x800 vd=id=40,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=604,d
+12-17 12:18:28.283  6683  6683 I E03/NavUI: 分屏嵌入重新接上 Surface display=40 pkg=tv.danmaku.bili view=445x800 vd=id=40,rot=0,real=371x667,density=200 tasks=id=604,d=40,s=-1,296x533;id=594,d=0,s=-1,1066x576
+12-17 12:18:28.350  6683  6683 I E03/NavUI: 分屏嵌入已出画面 pkg=tv.danmaku.bili display=40 elapsedMs=18455 attachMs=170 view=445x800 vd=id=40,rot=0,real=371x667,density=200 mainDisplay=rot=1,real=1600x900,density=240 tasks=id=604
+12-17 12:18:28.458  6683  6683 I E03/NavUI: 分屏嵌入启动决策 pkg=com.autonavi.amapauto display=41 action=OCCUPIED singleTask=true otherTasks=1 reclaim=false prewarm=false tasks=id=593,d=0,s=-1,1066x576 mainDisplay=rot=1,real=1600x
+12-17 12:14:56.884  2524  2800 E AndroidRuntime: Process: com.netease.cloudmusic.iot, PID: 2524

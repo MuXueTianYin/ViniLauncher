@@ -860,7 +860,8 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
             @Suppress("DEPRECATION")
             d.getRealMetrics(dm)
             d.isValid && if (rightPane) {
-                SplitLaunchPolicy.portraitReady(dm.widthPixels, dm.heightPixels, rotation)
+                if (vdW < vdH) SplitLaunchPolicy.portraitReady(dm.widthPixels, dm.heightPixels, rotation)
+                else rotation == 0 && dm.widthPixels == vdW && dm.heightPixels == vdH
             } else {
                 SplitLaunchPolicy.landscapeReady(dm.widthPixels, dm.heightPixels, rotation)
             }
@@ -877,7 +878,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
                 LogTags.NAV_UI,
                 "分屏嵌入启动时机",
                 "waits" to launchWaits,
-                (if (rightPane) "portrait" else "landscape") to orientationOk,
+                (if (rightPane) "rightOrientation" else "landscape") to orientationOk,
                 "rotation" to rotation,
                 "real" to "${dm.widthPixels}x${dm.heightPixels}",
                 "vd" to virtualDisplaySnapshot(),
@@ -1001,6 +1002,16 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
             val tasks = runningAppTasks()
             val states = tasks.map { isOnOurDisplay(it) }
             val hasOrUnknown = states.any { it != false }
+            // 右侧任务已落到本屏但没有首帧时只重接一次。重接后 surfaceAttachAt 晚于 lastLaunchAt。
+            if (rightPane && watchdogExtends == WATCHDOG_MAX_EXTENDS && surfaceAttachAt <= lastLaunchAt &&
+                states.contains(true) && texture.isAvailable) {
+                val st = surfaceTexture
+                if (st != null) {
+                    detachOutput()
+                    ensureDisplay(st, texture.width, texture.height)
+                    return
+                }
+            }
             if (surfaceAttachAt <= lastLaunchAt && watchdogExtends < WATCHDOG_MAX_EXTENDS && (hasOrUnknown || states.isEmpty())) {
                 watchdogExtends++
                 Logx.i(
@@ -1161,7 +1172,9 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
             if (prewarmMode) schedulePrewarmCheck() else scheduleWatchdog()
             return
         }
-        val singleTask = isSingleTaskApp()
+        // 网易云车机版允许多实例，但双开 RN 播放页实测会耗尽同一进程的堆。
+        val singleTask = isSingleTaskApp() ||
+            (rightPane && appPkg == com.e03.launcher.core.media.MediaSources.NETEASE_PACKAGE)
         val action = SplitLaunchPolicy.decide(
             hasOwnTask = false,
             otherTaskCount = others.size,
@@ -1357,7 +1370,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
                 Logx.i(
                     LogTags.NAV_UI, "已请求恢复桌面焦点",
                     "trigger" to trigger, "method" to m.name, "taskId" to taskId, "rootId" to rootId,
-                    "display" to displayId, "targetDisplay" to Display.DEFAULT_DISPLAY,
+                    "display" to displayId, "targetDisplay" to display?.displayId,
                 )
                 return
             }
