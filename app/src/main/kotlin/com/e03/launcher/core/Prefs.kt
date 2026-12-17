@@ -6,11 +6,16 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.applicationContext.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE)
 
-    val tankLiters get() = sp.getString("tank_liters", "").orEmpty()
+    /** 油箱容量默认 50 L（v0.26.0）；用户保存过则用保存值。 */
+    val tankLiters get() = sp.getString("tank_liters", DEFAULT_TANK_LITERS).orEmpty().ifBlank { DEFAULT_TANK_LITERS }
+    val hasSavedTank get() = sp.contains("tank_liters")
     val fuelPrice get() = sp.getString("fuel_price", "").orEmpty()
 
-    fun saveFuel(tank: String, price: String) {
-        sp.edit().putString("tank_liters", tank).putString("fuel_price", price).apply()
+    fun saveFuel(tank: String?, price: String) {
+        sp.edit().apply {
+            if (tank != null) putString("tank_liters", tank)
+            putString("fuel_price", price)
+        }.apply()
     }
 
     /** 主题模式：日间 / 夜间 / 自动（06:00–18:00 日间），持久化。 */
@@ -374,6 +379,11 @@ class Prefs(context: Context) {
         get() = intValue("card_radius", CardStyle.DEFAULT_RADIUS).coerceIn(CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS)
         set(v) = setIntValue("card_radius", v.coerceIn(CardStyle.MIN_RADIUS, CardStyle.MAX_RADIUS))
 
+    /** 玻璃琉璃质感（默认开）：背景模糊底 + 半透明磨砂卡片 + 高光描边。 */
+    var glassTheme: Boolean
+        get() = flag("glass_theme", true)
+        set(v) = setFlag("glass_theme", v)
+
     // ---------------------------------------------------------------- 弹窗与浮层透明度（参考 cardesk，独立于桌面卡片）
 
     var climateOpacity: Int
@@ -512,6 +522,7 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_TANK_LITERS = "50"
         const val KEY_NIGHT = "night_mode"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_OVERRIDE = "platform_override"

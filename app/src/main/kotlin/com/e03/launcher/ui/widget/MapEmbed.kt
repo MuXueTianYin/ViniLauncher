@@ -396,7 +396,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         }
         val permitted = if (rightPane) canSplitRight(context) else canSplit(context)
         if (available && !permitted) {
-            fail("分屏需安装 system 版（平台签名），当前为普通签名包")
+            fail("缺少分屏权限，请检查 system 版与车机平台证书")
             return
         }
         Logx.i(
@@ -1109,7 +1109,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
     }.onFailure {
         val msg = it.message.orEmpty()
         if (it is SecurityException || msg.contains("Permission Denial") || msg.contains("launchDisplayId")) {
-            launchFailureDetail = "分屏需安装 system 版（平台签名），当前为普通签名包"
+            launchFailureDetail = "缺少分屏权限，请检查 system 版与车机平台证书"
         }
         Logx.w(
             LogTags.NAV_UI, "分屏嵌入启动失败",

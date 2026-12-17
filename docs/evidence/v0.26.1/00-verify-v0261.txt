@@ -1,0 +1,51 @@
+2026-12-17 · v0.26.1 (31) · 本地验收
+保留现有 v0.26.0 未提交改动，未提交、未推送，未连接实车。
+.\gradlew.bat :app:testDebugUnitTest :app:testReleaseUnitTest :app:testSystemUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline --console=plain
+BUILD SUCCESSFUL in 53s
+124 actionable tasks: 28 executed, 96 up-to-date
+.\gradlew.bat :app:assembleRelease --offline
+BUILD SUCCESSFUL in 8s
+75 actionable tasks: 2 executed, 73 up-to-date
+反向检查 -PplatformKeyDir=app/build/missing-key-test261 命中 requirePlatformKey FAILED，release 目录未留下车机副本。恢复密钥后重新构建成功。
+JUnit XML / Get-FileHash SHA256 / aapt2 dump badging 与 xmltree / apksigner verify --verbose --print-certs
+debug classes=17 tests=90 failures=0 errors=0 skipped=0
+app/build/outputs/apk/debug/app-debug.apk 5836384 B SHA256=D59F1B049540A95A44B0B50B4897E5B6378B1C0FEA149BB48833E211B6000CC8
+package: name='com.e03.launcher' versionCode='31' versionName='0.26.1' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+verify exit=0
+release classes=17 tests=90 failures=0 errors=0 skipped=0
+app/build/outputs/apk/release/app-release.apk 4449361 B SHA256=8E56190CDDF549418416F2711B8C3639F53A4F92AD9804F1F15CF12276E3177B
+package: name='com.e03.launcher' versionCode='31' versionName='0.26.1' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+verify exit=0
+system classes=17 tests=90 failures=0 errors=0 skipped=0
+app/build/outputs/apk/system/app-system.apk 4450661 B SHA256=B864166CA420987B9536773BC2BE0C67B3BA91C6C7D3E685972279B7C9EC110E
+package: name='com.e03.launcher' versionCode='31' versionName='0.26.1-system' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+uses-permission: name='android.permission.INJECT_EVENTS'
+uses-permission: name='android.permission.INTERNAL_SYSTEM_WINDOW'
+    A: http://schemas.android.com/apk/res/android:sharedUserId(0x0101000b)="android.uid.system" (Raw: "android.uid.system")
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+verify exit=0
+Car package SHA256=B864166CA420987B9536773BC2BE0C67B3BA91C6C7D3E685972279B7C9EC110E
+
+MuMu Android 12，安装 release/E03-system-车机版.apk，查询 dumpsys package com.e03.launcher
+Success
+userId=1000
+versionName=0.26.1-system
+android.permission.INTERNAL_SYSTEM_WINDOW: granted=true
+android.permission.ADD_TRUSTED_DISPLAY: granted=true
+android.permission.INJECT_EVENTS: granted=true
+userId=1000
+普通 release 已验签，无共享身份，不具备 system 变体的分屏声明。仅在匹配的模拟器上验证权限，未确认任何 OEM 固件。
+MuMu 点击胎压不打开车况，点续航进入，未设油价时 50 L 参考容量 + 剩余 25% 仅显示需加 37.50 L。中间构建测试小数键盘与 ±0.10，关闭不保存。MuMu 无新增加油账目。
+Android 9 / 10 AVD e03_api28、e03_api29，只读，分别为 emulator-5580、5582。
+两台原有 0.4.0 debug 证书，普通 release 覆盖被系统拒绝 INSTALL_FAILED_UPDATE_INCOMPATIBLE。未卸载，改用 debug 同签名覆盖成功。API 29 启动期间系统界面和 Google 搜索进程有 ANR，恢复后完成回归。最终两台均未发现 com.e03.launcher ANR 或 crash。
+首次估算后取消录入无新增账目。选择 98# 确认保存 37.50 L × 7.88 = 295.50 元。覆盖更新后历史标号和价格带回，手动余量不继承。
+最终包再次选择 25% 后，带入 37.50 L 和 7.88 元/L，标号 98#，未连接时里程未预填。再次确认后两台各有 2 笔记录，75.00 L 合计 591.00 元。
+退出两台只读 AVD，未改动用户持久数据。实车待核对平台证书、权限、原车油量与容量单位和自动读取。

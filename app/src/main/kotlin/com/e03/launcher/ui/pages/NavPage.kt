@@ -268,7 +268,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
                 Ui.text(c, Ui.fitText(reason, 21f, maxTextW), cx, sub1Y, 21f, p.warn, align = Ui.Align.CENTER)
                 val hint = when {
                     splitOccupied -> "重启到分屏会结束主屏任务，可能中断导航"
-                    splitFailReason.contains("system") -> "可在应用列表全屏打开，或安装 system 签名版"
+                    splitFailReason.contains("system") -> "可全屏打开，或安装匹配本机的车机版"
                     else -> "可以重试或选择其他应用"
                 }
                 Ui.text(c, hint, cx, sub2Y, 20f, p.textDim, align = Ui.Align.CENTER)
@@ -417,7 +417,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
             }
             val hint = when {
                 rightOccupied -> "重启到分屏会结束主屏任务，可能中断播放浏览"
-                rightFailReason.contains("system") -> "可在应用列表全屏打开，或安装 system 签名版"
+                rightFailReason.contains("system") -> "可全屏打开，或安装匹配本机的车机版"
                 rightFailReason.startsWith("未找到所选") -> "应用可能已被卸载，请重新选择"
                 else -> "可以重试或切换其他应用"
             }

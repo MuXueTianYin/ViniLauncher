@@ -1609,7 +1609,7 @@ class SettingsCenter(
         val p = Skin.pal
         val mode = prefs.themeMode
         section(c, "外观主题", 166f)
-        group(c, 186f, 330f)
+        group(c, 186f, 382f)
         chipRow(c, 222f, "主题模式", listOf("日间", "夜间", "自动"), when (mode) {
             Themes.MODE_DAY -> 0
             Themes.MODE_NIGHT -> 1
@@ -1636,14 +1636,20 @@ class SettingsCenter(
             18f,
             p.textDim,
         )
+        line(c, 322f)
+        switchRow(c, 352f, "玻璃琉璃质感", prefs.glassTheme) {
+            prefs.glassTheme = !prefs.glassTheme
+            onCardStyleChanged()
+            invalidate()
+        }
 
-        section(c, "主题色", 362f)
-        group(c, 382f, 602f)
+        section(c, "主题色", 414f)
+        group(c, 434f, 654f)
         val current = prefs.accentColor
         val night = p.dark
         Themes.PRESETS.forEachIndexed { i, preset ->
             val cx = 608f + i * 220f
-            val cy = 440f
+            val cy = 492f
             val color = Themes.swatchColor(preset, night)
             val selected = if (preset.color == 0) current == 0 else current == preset.color
             if (selected) Ui.ring(c, cx, cy, 28f, p.accentLight, 2.6f)
@@ -1652,15 +1658,15 @@ class SettingsCenter(
             if (selected) {
                 Icons.draw(c, Icons.Kind.CHECK, cx, cy, 20f, if (Themes.luminance(color) > 0.62f) 0xFF06131A.toInt() else 0xFFFFFFFF.toInt())
             }
-            Ui.text(c, preset.label, cx, 484f, 16f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
-            hit(Ui.rect(cx - 58f, 408f, cx + 58f, 496f)) {
+            Ui.text(c, preset.label, cx, 536f, 16f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
+            hit(Ui.rect(cx - 58f, 460f, cx + 58f, 548f)) {
                 onAccentChange(preset.color)
                 invalidate()
             }
         }
-        line(c, 510f)
-        Ui.text(c, "自定义", 460f, 552f, 19f, p.text)
-        val strip = Ui.rect(640f, 540f, 1660f, 560f)
+        line(c, 562f)
+        Ui.text(c, "自定义", 460f, 604f, 19f, p.text)
+        val strip = Ui.rect(640f, 592f, 1660f, 612f)
         val baseColor = if (current != 0) current else if (night) 0xFF16C2B2.toInt() else 0xFF00857E.toInt()
         val hue = Themes.hueOf(baseColor)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -1675,15 +1681,15 @@ class SettingsCenter(
         Ui.circle(c, knobX, strip.centerY(), 13f, 0xFFFFFFFF.toInt())
         Ui.ring(c, knobX, strip.centerY(), 13f, Ui.withAlpha(p.text, 0x66), 1.2f)
         val preview = if (current != 0) current else p.accent
-        Ui.circle(c, 1740f, 550f, 20f, preview)
-        Ui.ring(c, 1740f, 550f, 20f, p.stroke, 1.2f)
-        Ui.text(c, Themes.toHex(preview), 1856f, 588f, 15f, p.textDim, align = Ui.Align.RIGHT)
+        Ui.circle(c, 1740f, 602f, 20f, preview)
+        Ui.ring(c, 1740f, 602f, 20f, p.stroke, 1.2f)
+        Ui.text(c, Themes.toHex(preview), 1856f, 640f, 15f, p.textDim, align = Ui.Align.RIGHT)
         sliders.add(SliderHit(strip, 0, 360, { v ->
             onAccentChange(Themes.hsvColor(v.toFloat(), 0.74f, 0.85f))
             invalidate()
         }))
-        Ui.text(c, "按钮 / 开关 / 选中态 / 进度条 / 高亮同步应用主题色；日/夜背景随主题模式切换。", 460f, 632f, 18f, p.textFaint)
-        Ui.text(c, "预设强调色：溯璃紫 #7C3AED、品牌蓝 #2563EB；青碧为当前默认强调色。", 460f, 664f, 18f, p.textFaint)
+        Ui.text(c, "按钮 / 开关 / 选中态 / 进度条 / 高亮同步应用主题色；日/夜背景随主题模式切换。", 460f, 684f, 18f, p.textFaint)
+        Ui.text(c, "预设强调色：溯璃紫 #7C3AED、品牌蓝 #2563EB；青碧为当前默认强调色。", 460f, 716f, 18f, p.textFaint)
     }
 
     private fun drawAbout(c: Canvas) {
@@ -2322,6 +2328,7 @@ class SettingsCenter(
             prefs.cardOpacity = CardStyle.DEFAULT_OPACITY
             prefs.cardRadius = CardStyle.DEFAULT_RADIUS
             prefs.cardColor = 0
+            prefs.glassTheme = true
             onCardStyleChanged()
             onCardLayoutChanged()
             Logx.i(LogTags.SETTING, "恢复默认卡片布局与风格")
@@ -2954,7 +2961,7 @@ class SettingsCenter(
         line(c, 510f)
         valueRow(c, 530f, "燃料", v.fuelPct?.let { "$it%" } ?: "—")
         line(c, 554f)
-        valueRow(c, 574f, "总里程", if (real) "${v.odoKm} km" else "—")
+        valueRow(c, 574f, "总里程", v.odoKm?.let { "$it km" } ?: "—")
         line(c, 598f)
         valueRow(c, 616f, "四轮胎压", if (real) v.tiresKpa.joinToString(" / ") { "$it" } + " kPa" else "—")
 

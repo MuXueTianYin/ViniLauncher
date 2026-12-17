@@ -1,3 +1,6 @@
+import java.io.ByteArrayOutputStream
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -12,7 +15,7 @@ val appVersionCode = versionProps.getProperty("versionCode").trim().toInt()
 val appVersionName = versionProps.getProperty("versionName").trim()
 
 // 平台签名密钥：-PplatformKeyDir > 环境变量 PLATFORM_KEY_DIR > 仓库根 platform-key/platform.jks。
-// 密钥不入库；找不到时 release / system 回落 debug 签名并告警（仅够模拟器验证）。
+// 密钥不入库；release / system 必须提供密钥，禁止回落 debug。
 val platformKeyDir = (project.findProperty("platformKeyDir") as String?)?.trim().orEmpty()
     .ifEmpty { (System.getenv("PLATFORM_KEY_DIR") ?: "").trim() }
 val platformKeyFile = if (platformKeyDir.isNotEmpty()) {
@@ -50,20 +53,14 @@ android {
 
     signingConfigs {
         create("platform") {
-            if (hasPlatformKey) {
-                storeFile = platformKeyFile
-                storePassword = platformKeyPassword
-                keyAlias = platformKeyAlias
-                keyPassword = platformKeyPassword
-            }
+            storeFile = platformKeyFile
+            storePassword = platformKeyPassword
+            keyAlias = platformKeyAlias
+            keyPassword = platformKeyPassword
         }
     }
 
-    val appSigning = if (hasPlatformKey) {
-        signingConfigs.getByName("platform")
-    } else {
-        signingConfigs.getByName("debug")
-    }
+    val appSigning = signingConfigs.getByName("platform")
 
     buildTypes {
         debug {
@@ -93,14 +90,49 @@ android {
     }
 }
 
-if (!hasPlatformKey) {
-    val wantsDeviceBuild = gradle.startParameter.taskNames.any {
-        val name = it.lowercase()
-        name.contains("system") || name.contains("release")
+// 普通版保留原名。签名与权限清单均通过校验后才在 release 目录交付车机副本。
+val carApk = layout.buildDirectory.file("outputs/apk/release/E03-system-车机版.apk")
+val requirePlatformKey = tasks.register("requirePlatformKey") {
+    doLast {
+        if (!hasPlatformKey) {
+            carApk.get().asFile.delete()
+            error("缺少 platform.jks，请设置 platformKeyDir 或 PLATFORM_KEY_DIR")
+        }
     }
-    if (wantsDeviceBuild) {
-        logger.warn("[e03] 未找到平台签名密钥 $platformKeyFile，system/release 回落 debug 签名（仅限模拟器验证）")
+}
+val carPackage = tasks.register("verifyCarPackage") {
+    dependsOn("assembleSystem", "packageRelease")
+    doLast {
+        val dest = carApk.get().asFile
+        dest.delete()
+        val apk = layout.buildDirectory.file("outputs/apk/system/app-system.apk").get().asFile
+        val tools = android.sdkDirectory.resolve("build-tools/${android.buildToolsVersion}")
+        val cert = KeyStore.getInstance(platformKeyFile, platformKeyPassword.toCharArray()).getCertificate(platformKeyAlias)
+        val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+        val output = ByteArrayOutputStream()
+        project.javaexec {
+            classpath = files(tools.resolve("lib/apksigner.jar"))
+            mainClass.set("com.android.apksigner.ApkSignerTool")
+            args("verify", "--print-certs", apk.absolutePath)
+            standardOutput = output
+        }
+        check(output.toString().contains("certificate SHA-256 digest: $digest")) { "system APK 与指定证书不匹配" }
+        output.reset()
+        project.exec {
+            val aapt = if (System.getProperty("os.name").startsWith("Windows")) "aapt2.exe" else "aapt2"
+            commandLine(tools.resolve(aapt), "dump", "xmltree", apk, "--file", "AndroidManifest.xml")
+            standardOutput = output
+        }
+        val manifest = output.toString()
+        listOf("android.uid.system", "android.permission.INJECT_EVENTS", "android.permission.INTERNAL_SYSTEM_WINDOW",
+            "android.permission.ADD_TRUSTED_DISPLAY").forEach { check(it in manifest) { "system APK 缺少 $it" } }
+        apk.copyTo(dest, overwrite = true)
+        logger.lifecycle("车机版已验签：$dest，证书 SHA-256=$digest，请与目标固件核对")
     }
+}
+tasks.configureEach {
+    if (name == "preReleaseBuild" || name == "preSystemBuild") dependsOn(requirePlatformKey)
+    if (name == "assembleRelease") dependsOn(carPackage)
 }
 
 dependencies {

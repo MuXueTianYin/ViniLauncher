@@ -9,8 +9,10 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
+import com.e03.launcher.core.GlassFx
 import com.e03.launcher.core.Shape
 import com.e03.launcher.core.Skin
+import com.e03.launcher.ui.widget.GlassBackdrop
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -23,6 +25,7 @@ object Ui {
         strokeJoin = Paint.Join.ROUND
     }
     private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val glassStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val fontMetrics = Paint.FontMetrics()
     private val boldFont = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -68,9 +71,29 @@ object Ui {
         c.drawOval(r, stroke)
     }
 
-    /** 玻璃卡片：半透明底 + 顶部微高光 + 细描边（参考 cardesk Glass.card）。 */
+    /** 玻璃卡片：半透明底 + 顶部微高光 + 细描边（参考 cardesk Glass.card）；玻璃主题下叠加壁纸模糊底 + 高光渐变描边。 */
     fun card(c: Canvas, r: RectF, radius: Float = Shape.CARD, strong: Boolean = false) {
         val p = Skin.pal
+        if (Skin.glass && GlassBackdrop.draw(c, r, radius)) {
+            fillRound(c, r, radius, GlassFx.tint(p, strong))
+            sheen.shader = LinearGradient(
+                r.left, r.top, r.left, r.top + r.height() * 0.55f,
+                GlassFx.sheenTop(p, strong), 0x00FFFFFF, Shader.TileMode.CLAMP,
+            )
+            c.drawRoundRect(r, radius, radius, sheen)
+            sheen.shader = null
+            val edge = GlassFx.stroke(p)
+            glassStroke.shader = LinearGradient(
+                r.left, r.top, r.right, r.bottom,
+                intArrayOf(GlassFx.glow(p), edge, edge),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            glassStroke.strokeWidth = 1.6f
+            c.drawRoundRect(r, radius, radius, glassStroke)
+            glassStroke.shader = null
+            return
+        }
         fillRound(c, r, radius, if (strong) p.surfaceStrong else p.surface)
         sheen.shader = LinearGradient(
             r.left, r.top, r.left, r.top + r.height() * 0.42f,

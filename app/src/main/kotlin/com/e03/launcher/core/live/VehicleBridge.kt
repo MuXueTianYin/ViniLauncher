@@ -19,6 +19,7 @@ object VehicleBridge {
     private const val CLS_CAR = "com.ecarx.xui.adaptapi.car.Car"
     private const val SENSOR_RANGE = 1050624
     private const val SENSOR_FUEL = 1050112
+    private const val INFO_FUEL_CAPACITY = 2097408
     private const val SENSOR_ODO = 1050368
 
     @Volatile
@@ -60,6 +61,7 @@ object VehicleBridge {
     private var fuelCapacity: Float? = null
     private var sensor: Any? = null
     private var tpms: Any? = null
+    val tankLiters get() = if (isReal) Refuel.capacityLiters(fuelCapacity) else null
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** TPMS 通道：领克 E03 胎压走独立接口，不在属性通道上。 */
@@ -87,7 +89,11 @@ object VehicleBridge {
                 }.getOrNull()
             val iCar = invoke(instance, "getICar") ?: instance
             sensor = invoke(iCar, "getSensorManager") ?: invoke(instance, "getSensorManager")
-            fuelCapacity = invoke(iCar, "getCarInfoManager")?.let { invoke(it, "getCarInfoFloat", 2097408) as? Float }
+            fuelCapacity = invoke(iCar, "getCarInfoManager")?.let { info ->
+                val raw = invoke(info, "getCarInfoFloat", INFO_FUEL_CAPACITY) as? Number
+                    ?: invoke(info, "getCarInfoInt", INFO_FUEL_CAPACITY) as? Number
+                raw?.toFloat()
+            }
             isReal = function != null
             source = if (isReal) "AdaptAPI" else "模拟（未取得车控句柄）"
             if (!isReal) lastError = "getICarFunction() 返回 null"
@@ -133,7 +139,7 @@ object VehicleBridge {
         val fuel = Refuel.sensorPercent(read(SENSOR_FUEL), fuelCapacity)
         val odoRaw = read(SENSOR_ODO)
         val odo = if (odoRaw != null && odoRaw > 0f) odoRaw.toInt() else null
-        return VehicleSnapshot(range, fuel, odo, tirePressures())
+        return VehicleSnapshot(range, fuel, odo, tires)
     }
 
     // ------------------------------------------------------------------ 胎压（TPMS）

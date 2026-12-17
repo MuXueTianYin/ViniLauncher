@@ -45,6 +45,8 @@ import com.e03.launcher.core.Skin
 import com.e03.launcher.core.SplitScreen
 import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.Themes
+import com.e03.launcher.core.TripLedgerStore
+import com.e03.launcher.core.TripSignals
 import com.e03.launcher.core.VideoProbe
 import com.e03.launcher.core.VideoSpec
 import com.e03.launcher.core.VideoWallpaper
@@ -66,19 +68,23 @@ import com.e03.launcher.ui.pages.AutoStartPage
 import com.e03.launcher.ui.pages.BootAppsPage
 import com.e03.launcher.ui.pages.ClimatePage
 import com.e03.launcher.ui.pages.DrawerPage
+import com.e03.launcher.ui.pages.FuelEntryPage
 import com.e03.launcher.ui.pages.FuelPage
 import com.e03.launcher.ui.pages.MusicSourcePickerPage
 import com.e03.launcher.ui.pages.NavPage
 import com.e03.launcher.ui.pages.RecentsPage
 import com.e03.launcher.ui.pages.ScenePage
 import com.e03.launcher.ui.pages.SettingsCenter
+import com.e03.launcher.ui.pages.VehicleStatusPage
 import com.e03.launcher.ui.pages.WallpaperPickerPage
 import com.e03.launcher.ui.shell.DockBarView
 import com.e03.launcher.ui.shell.PageDotsView
 import com.e03.launcher.ui.shell.ShellStatusBar
 import com.e03.launcher.ui.widget.BackgroundView
+import com.e03.launcher.ui.widget.GlassBackdrop
 import com.e03.launcher.ui.widget.MapEmbed
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -174,10 +180,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private val ticker = object : Runnable {
         override fun run() {
             syncLiveState()
+            syncTripLedger()
             checkAutoTheme()
             checkWallpaperCarousel()
             if (hostForeground) {
-                if (overlay is FuelPage) overlay?.invalidate()
+                if (overlay is FuelPage || overlay is VehicleStatusPage) overlay?.invalidate()
                 status.invalidate()
                 if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
                 if (page == PAGE_NAV && overlay == null) {
@@ -223,7 +230,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onClimateChanged = { invalidateClimate() }
             onOpenPlayer = { openPlayer() }
             onPickSource = { showMusicSourcePicker() }
-            onRange = { showOverlay(FuelPage(context, prefs, state) { closeOverlay() }) }
+            onRange = { openVehicleStatus() }
             onQuickApp = { app ->
                 if (!openInSplit(app.pkg) && !InstalledApps.launch(context, app)) {
                     toast("无法打开「${app.label}」")
@@ -870,6 +877,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val base = Themes.withAccent(Palettes.of(appliedNight), prefs.accentColor)
         Skin.pal = CardStyle.apply(base, prefs.cardColor, prefs.cardOpacity, prefs.cardRadius)
         CardStyle.applyRadius(prefs.cardRadius)
+        Skin.glass = prefs.glassTheme
+        GlassBackdrop.update(context, prefs, appliedNight, Skin.glass, background.videoActive)
     }
 
     /** 根据偏好与文件状态切换 GIF 动图 / 视频 / 自定义静态 / 预设风景 壁纸（优先级：GIF > 视频 > 自定义 > 预设）。 */
@@ -902,6 +911,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 background.invalidate()
             }
         }
+        GlassBackdrop.update(context, prefs, night, prefs.glassTheme, background.videoActive)
         scene.invalidate()
         nav.invalidate()
         (overlay as? SettingsCenter)?.invalidate()
@@ -957,6 +967,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             videoView.visibility = View.GONE
             background.videoActive = false
             background.invalidate()
+            GlassBackdrop.update(context, prefs, appliedNight, prefs.glassTheme, black = false)
             true
         }
         runCatching { videoView.setVideoPath(path) }
@@ -1028,6 +1039,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val current = overlay
         if (current != null) {
             when (current) {
+                is FuelPage -> current.close()
+                is FuelEntryPage -> current.close()
                 is AppManagerPage -> {
                     closeOverlay(immediate = true)
                     openSettings(initialKey = "apps")
@@ -1741,6 +1754,61 @@ class LauncherView(context: Context) : FrameLayout(context) {
         showOverlay(panel)
     }
 
+    // ---------------------------------------------------------------- 车辆状态 / 行程账本（v0.26.0）
+
+    private fun openVehicleStatus(tab: Int = VehicleStatusPage.TAB_STATUS, subTab: Int = VehicleStatusPage.SUB_TRIPS) {
+        lateinit var statusPage: VehicleStatusPage
+        statusPage = VehicleStatusPage(
+            context = context,
+            prefs = prefs,
+            state = state,
+            ledger = TripLedgerStore.get(context),
+            initialTab = tab,
+            initialSubTab = subTab,
+            onLedgerChanged = { TripLedgerStore.save(context) },
+            onClimateChanged = { invalidateClimate() },
+            onOpenFuelEstimate = { showOverlay(FuelPage(context, prefs, state, statusPage) { showOverlay(statusPage) }) },
+            onOpenFuelEntry = { liters -> openFuelEntry(statusPage, liters) },
+            onToast = { toast(it) },
+            close = { closeOverlay() },
+        )
+        showOverlay(statusPage)
+    }
+
+    private fun openFuelEntry(statusPage: VehicleStatusPage, liters: String?) {
+        showOverlay(
+            FuelEntryPage(
+                context = context,
+                prefs = prefs,
+                state = state,
+                estimateLiters = liters,
+                lastFuel = statusPage.lastFuel,
+                onSaved = { record ->
+                    val ledger = TripLedgerStore.get(context)
+                    ledger.addFuel(record)
+                    TripLedgerStore.save(context)
+                    Logx.i(LogTags.APP, "记录加油", "liters" to record.liters, "price" to record.price, "total" to record.totalYuan, "grade" to record.grade)
+                    toast("已记录加油 · ¥%.2f".format(Locale.US, record.totalYuan))
+                    openVehicleStatus(VehicleStatusPage.TAB_LEDGER, VehicleStatusPage.SUB_FUELS)
+                },
+                close = { showOverlay(statusPage) },
+            ),
+        )
+    }
+
+    /** 行程自动入账：只在检测到真实车辆数据（AdaptAPI）时喂给 [TripLedgerStore]，不伪造实车数据。 */
+    private fun syncTripLedger() {
+        if (!VehicleBridge.isReal) return
+        val vehicle = state.vehicle
+        val tank = (VehicleBridge.tankLiters ?: prefs.tankLiters).toFloatOrNull() ?: 50f
+        val signals = TripSignals(
+            odometerKm = vehicle.odoKm?.takeIf { it > 0 },
+            fuelLiters = vehicle.fuelPct?.let { it * tank / 100f },
+        )
+        val ledger = TripLedgerStore.get(context)
+        if (ledger.onSnapshot(signals, System.currentTimeMillis())) TripLedgerStore.save(context)
+    }
+
     // ---------------------------------------------------------------- 壁纸导入（系统选择器 / 应用内库）
 
     fun onWallpaperPicked(uri: Uri?, night: Boolean) {
@@ -1978,14 +2046,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         state.vehicleReal = VehicleBridge.isReal
         val vehicle = VehicleBridge.snapshot()
         state.vehicle = state.vehicle.copy(
-            tiresKpa = vehicle.tiresKpa ?: state.vehicle.tiresKpa,
+            tiresKpa = vehicle.tiresKpa.orEmpty(),
+            odoKm = vehicle.odoKm.takeIf { state.vehicleReal },
             rangeKm = vehicle.rangeKm.takeIf { state.vehicleReal },
             fuelPct = vehicle.fuelPct.takeIf { state.vehicleReal },
         )
         if (VehicleBridge.isReal) {
-            state.vehicle = state.vehicle.copy(
-                odoKm = vehicle.odoKm ?: state.vehicle.odoKm,
-            )
             state.vehicleSource = "AdaptAPI · ${VehicleBridge.source}"
         } else {
             state.vehicleSource = VehicleBridge.source

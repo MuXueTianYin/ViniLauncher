@@ -79,4 +79,8 @@ object Palettes {
 
 object Skin {
     var pal: Palette = Palettes.night
+
+    /** 玻璃琉璃质感开关（v0.26.0）：打开后 [com.e03.launcher.ui.Ui.card] 画模糊底 + 高光渐变描边。 */
+    @Volatile
+    var glass: Boolean = false
 }

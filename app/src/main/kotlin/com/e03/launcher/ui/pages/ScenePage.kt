@@ -428,9 +428,11 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
         Ui.card(c, r)
         Ui.text(c, "胎压监测", r.left + 18f, r.top + 25f, 15f, p.textDim, bold = true)
         if (!state.vehicleReal) {
-            val badge = Ui.rect(r.right - 86f, r.top + 12f, r.right - 14f, r.top + 38f)
+            val badge = Ui.rect(r.right - 96f, r.top + 12f, r.right - 14f, r.top + 38f)
             Ui.fillRound(c, badge, 13f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
-            Ui.text(c, "未连接", badge.centerX(), badge.centerY(), 13f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(c, "未连接 ›", badge.centerX(), badge.centerY(), 13f, p.textDim, align = Ui.Align.CENTER)
+        } else {
+            Ui.text(c, "车况 ›", r.right - 14f, r.top + 25f, 13f, p.textDim, bold = true, align = Ui.Align.RIGHT)
         }
         CarTop.draw(c, r.centerX(), r.top + 86f, 120f, 50f, horizontal = true)
         val left = r.left + 20f
@@ -484,7 +486,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             Ui.circle(c, (x + innerW * ratio).coerceIn(x + 4f, x + innerW - 4f), r.top + 106f, 4.5f, 0xFFFFFFFF.toInt())
         }
 
-        val footer = v.fuelPct?.let { "剩余 $it% · 点击估算加油" } ?: "点击估算加油  ›"
+        val footer = v.fuelPct?.let { "剩余 $it% · 车况与加油  ›" } ?: "车况与加油  ›"
         Ui.text(c, Ui.fitText(footer, 15f, innerW), x, r.top + 127f, 15f, p.textDim)
     }
 

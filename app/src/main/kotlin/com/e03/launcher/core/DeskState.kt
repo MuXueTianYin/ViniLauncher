@@ -79,7 +79,7 @@ data class VehicleState(
     val rangeKm: Int? = null,
     val fuelPct: Int? = null,
     val tiresKpa: List<Int> = listOf(240, 240, 238, 235),
-    val odoKm: Int = 12846,
+    val odoKm: Int? = null,
     val tripKm: Float = 38.4f,
     val tripMin: Int = 52,
     val avgEnergy: Float = 14.2f,

@@ -1,12 +1,19 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.25.0
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.1
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.25.0`（`versionCode 29`，单一来源 `version.properties`）
+- 版本：`0.26.1`（`versionCode 31`，单一来源 `version.properties`）
 - 更新：2026-12-17
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.1 要点
+
+- `assembleRelease` 同时交付普通包与 `release/E03-system-车机版.apk`。车机副本来自 system，校验 APK 签名、指定证书、共享身份和分屏权限声明。缺平台密钥时 release / system 构建失败。实车仍需匹配固件的 OEM 证书和系统授权。
+- 首页点续航进入车况、行程账本和场景，胎压卡只展示数据。首屏可选剩余油量，直接看需加升数和费用。油价、标号沿用最近输入，可带入记录并核对后保存。
+
+[构建与回归记录](docs/evidence/v0.26.1/00-verify-v0261.txt) · 基于 v0.26.0 行程账本和玻璃主题。实车验收待完成。
 
 ## v0.25.0 要点
 
@@ -49,10 +56,10 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | debug、release、system 各 15 类 77 条，全部通过 |
-| 三变体构建 | debug 5,409,100 B，release 4,347,917 B，system 4,349,217 B，均已验签（v0.25.0） |
+| JVM 单测 | debug、release、system 各 17 类 90 条，全部通过 |
+| 三变体构建 | debug 5,836,384 B，release 4,449,361 B，system 4,450,661 B，均已验签（v0.26.1） |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
-| MuMu | v0.25.0 见本页首节回归记录。历史验证包括 Android 12，1600×900，`emulator-5562`：安装 `0.24.3-system`（uid 1000，versionCode 28）；v0.24.3 实测卸载 HY仪表方控助手成功并弹「已卸载」（修复前复现 status=1 误报）、应用管理安装备份 APK 成功、ADB 页连接卡片复制命令/刷新状态/开启无线 ADB（5555 监听、恢复记录 有/无/有）/恢复全部设置（重启后原值恢复、恢复记录清空）；v0.24.2 长按菜单/禁用恢复、v0.24.1/v0.24.0 云端应用/在线更新/关于页/按键增强 UI 均已验证；crash=0 |
+| MuMu | v0.26.1 见本页首节回归记录。历史验证包括 Android 12，1600×900，`emulator-5562`：安装 `0.24.3-system`（uid 1000，versionCode 28）；v0.24.3 实测卸载 HY仪表方控助手成功并弹「已卸载」（修复前复现 status=1 误报）、应用管理安装备份 APK 成功、ADB 页连接卡片复制命令/刷新状态/开启无线 ADB（5555 监听、恢复记录 有/无/有）/恢复全部设置（重启后原值恢复、恢复记录清空）；v0.24.2 长按菜单/禁用恢复、v0.24.1/v0.24.0 云端应用/在线更新/关于页/按键增强 UI 均已验证；crash=0 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
 | 证据 | [验收对照](docs/验收对照.md) 与 [v0.24.3 记录](docs/evidence/v0.24.3/00-verify-v0243.txt)（8 张截图）、[v0.24.2 记录](docs/evidence/v0.24.2/00-verify-v0242.txt)、[v0.24.1 记录](docs/evidence/v0.24.1/00-verify-v0241.txt)、[v0.24.0 记录](docs/evidence/v0.24.0/00-verify-v0240.txt) |
@@ -87,8 +94,8 @@
 ```
 
 - 产物：`app/build/outputs/apk/{debug,release,system}/app-*.apk`；`system` 版本名带 `-system` 并合并 `src/system/AndroidManifest.xml`（`sharedUserId=android.uid.system`）。
-- 无平台密钥时 `release/system` 回落 debug 签名并告警，**仅限模拟器验证**。
-- **debug 与 system 权限差异（v0.15.0 重点）**：Android Studio/IDE 直接运行的是 `app-debug.apk`（debug 证书、普通应用 uid，例如 10043），没有 `INTERNAL_SYSTEM_WINDOW` / `INJECT_EVENTS` 等平台签名级权限，分屏内嵌、悬浮 Dock、系统策略等会受限；分屏页会提示「分屏需安装 system 版（平台签名）」并支持全屏打开高德。MuMu 请安装 `app-system.apk`（uid 1000；本机 `platform-key/platform.jks` 匹配 MuMu 平台证书）；真车 E03 用 OEM 平台密钥 `-PplatformKeyDir` / `PLATFORM_KEY_DIR` 构建 `:app:assembleSystem`，安装后用 `dumpsys package com.e03.launcher | grep userId` 确认是 1000。
+- 执行 `:app:assembleRelease` 后，车机请选 `app/build/outputs/apk/release/E03-system-车机版.apk`。缺少平台密钥时仅可构建 debug。
+- **debug 与 system 权限差异（v0.15.0 重点）**：Android Studio/IDE 直接运行的是 `app-debug.apk`（debug 证书、普通应用 uid，例如 10043），没有 `INTERNAL_SYSTEM_WINDOW` / `INJECT_EVENTS` 等平台签名级权限，分屏内嵌、悬浮 Dock、系统策略等会受限；分屏页会提示「缺少分屏权限，请检查 system 版与车机平台证书」并支持全屏打开高德。MuMu 请安装 `app-system.apk`（uid 1000；本机 `platform-key/platform.jks` 匹配 MuMu 平台证书）；真车 E03 用 OEM 平台密钥 `-PplatformKeyDir` / `PLATFORM_KEY_DIR` 构建 `:app:assembleSystem`，安装后用 `dumpsys package com.e03.launcher | grep userId` 确认是 1000。
 - 本机 MuMu Android 12（按 `adb devices` 结果选择序列号） `adb -s 127.0.0.1:16512 install -r app/build/outputs/apk/system/app-system.apk`，启动 `am start -W -n com.e03.launcher/.MainActivity`。MuMu 平台证书为 AOSP testkey；Android 9/10 兼容用 `e03_api28`/`e03_api29` Google Play x86 镜像 AVD（见 [docs/配置.md](docs/配置.md)）。
 - **覆盖升级（勿卸载）**：模拟器/车机已装 `system` 包时，日常更新只打 `.\gradlew.bat :app:assembleSystem --offline`，再 `adb -s <序列号> install -r app\build\outputs\apk\system\app-system.apk` 即可直接覆盖（同平台签名、同 `sharedUserId=android.uid.system`，桌面正在运行也不影响，设置与壁纸数据保留）。`app-debug.apk`（debug 证书、无 sharedUserId）和 `app-release.apk`（无 sharedUserId）与已装 `system` 包签名/共享用户不一致，覆盖会失败并提示卸载重装——不要混装。确实需要换签名/变体时才卸载：`adb -s <序列号> uninstall com.e03.launcher`（系统自动回到模拟器自带桌面）→ 再安装新包 → `adb -s <序列号> shell am start -W -n com.e03.launcher/.MainActivity`（默认桌面丢失时执行 `adb shell cmd package set-home-activity com.e03.launcher/.MainActivity`）。
 - 安装辅助：`tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]`（默认安装 `app-system.apk`，`--set-home` 顺带设为默认桌面）。
@@ -114,7 +121,7 @@ e03-launcher/
 │  │               MusicSourcePickerPage, WallpaperPickerPage, AppManagerPage, AutoStartPage, BootAppsPage
 │  └─ res/  values（strings/colors/styles）, drawable（ic_launcher）, drawable-nodpi（9 张 preset_wallpaper_*.webp）
 ├─ app/src/system/AndroidManifest.xml（sharedUserId=android.uid.system + 平台权限）
-├─ app/src/test/java/com/e03/launcher/core/（14 个测试类 74 条）
+├─ app/src/test/java/com/e03/launcher/core/（17 个测试类 90 条）
 ├─ docs/（索引、配置、接口、调研、验收、evidence/v0.1.0..v0.24.3、reference 解析资料与 jadx-output.zip）
 └─ version.properties / CHANGELOG.md / tools/install_device.sh
 ```
