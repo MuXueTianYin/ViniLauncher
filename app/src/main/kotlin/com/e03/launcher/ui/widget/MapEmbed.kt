@@ -47,8 +47,8 @@ import kotlin.math.roundToInt
  * 任务隔离：
  * - 绝不自动把其它屏任务迁移进虚拟屏（高德 MainMapActivity 是 singleTask，跨屏搬运会触发
  *   配置重建/焦点错乱导致桌面冻结）；
- * - 其它屏已有 singleTask 应用任务时改为占位提示，只有用户显式点「重启到分屏」才回收主屏任务后在
- *   虚拟屏新开；支持多实例的应用用 FLAG_ACTIVITY_MULTIPLE_TASK 在虚拟屏开独立任务；
+ * - 仅主动进入或点「重启到分屏」时允许回收唯一、归属明确的主屏任务。自动进入不回收，
+ *   单任务应用已占用时显示提示，多实例应用可在虚拟屏独立启动；
  * - 高德按需启动。其它应用支持桌面就绪 10 秒后后台预热（离屏 ImageReader Surface），切到分屏页时
  *   直接重绑 TextureView Surface。
  */
@@ -363,7 +363,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
     fun setTarget(pkg: String?, restart: Boolean = false, reclaim: Boolean = false) {
         val target = pkg?.trim().orEmpty()
         if (!restart && configured && target == appPkg) return
-        if (restart && !reclaim && isEmbeddedRunning(target)) {
+        if (restart && isEmbeddedRunning(target)) {
             detachOutput()
             ensureAlive()
             return
@@ -460,6 +460,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         val taskId: Int,
         val stackId: Int,
         val displayId: Int,
+        val owned: Boolean,
         val widthDp: Int,
         val heightDp: Int,
     )
@@ -473,18 +474,18 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         raw.mapNotNull { t ->
             val base = PipApi.taskBase?.let { runCatching { it.get(t) as? ComponentName }.getOrNull() }
             val top = PipApi.taskTop?.let { runCatching { it.get(t) as? ComponentName }.getOrNull() }
-            val pkg = base?.packageName ?: top?.packageName
-            if (pkg != appPkg) return@mapNotNull null
+            if (base?.packageName != appPkg && top?.packageName != appPkg) return@mapNotNull null
+            val owned = base?.packageName == appPkg && top?.packageName == appPkg && appPkg != context.packageName
             val id = PipApi.taskId?.let { runCatching { it.getInt(t) }.getOrNull() }
                 ?: PipApi.taskPublicId?.let { runCatching { it.getInt(t) }.getOrNull() }
-                ?: return@mapNotNull null
+                ?: -1
             val stack = PipApi.taskStack?.let { runCatching { it.getInt(t) }.getOrNull() } ?: -1
             val disp = PipApi.taskDisplay?.let { runCatching { it.getInt(t) }.getOrNull() }?.takeIf { it >= 0 }
                 ?: stackDisplayFor(id)
             val num = PipApi.taskNumActivities?.let { runCatching { it.getInt(t) }.getOrNull() } ?: -1
             if (num == 0) return@mapNotNull null
             val cfg = PipApi.taskConfig?.let { runCatching { it.get(t) as? Configuration }.getOrNull() }
-            AppTask(id, stack, disp, cfg?.screenWidthDp ?: 0, cfg?.screenHeightDp ?: 0)
+            AppTask(id, stack, disp, owned, cfg?.screenWidthDp ?: 0, cfg?.screenHeightDp ?: 0)
         }
     }.getOrNull()
 
@@ -1118,9 +1119,10 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         )
     }.getOrDefault(false)
 
-    private fun reclaimOtherTasks(tasks: List<AppTask>): Boolean {
-        if (!canReclaim(tasks)) return false
-        val task = tasks.single()
+    private fun reclaimMainTask(task: AppTask): Boolean {
+        // 解析启动入口期间任务可能已经切屏或变更，移除前再核对一次。
+        val current = queryAppTasks() ?: return false
+        if (!canReclaim(current) || current.single().taskId != task.taskId) return false
         if (!removeTaskById(task.taskId, "重启到分屏")) return false
         Logx.i(LogTags.NAV_UI, "分屏嵌入回收主屏任务", "pkg" to appPkg, "taskId" to task.taskId)
         val remain = queryAppTasks() ?: return false
@@ -1132,7 +1134,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
     }
 
     private fun canReclaim(tasks: List<AppTask>) =
-        tasks.singleOrNull()?.let { SplitLaunchPolicy.canReclaim(it.taskId, it.displayId) } == true
+        tasks.singleOrNull()?.let { SplitLaunchPolicy.canReclaim(it.taskId, it.displayId, it.owned) } == true
 
     private fun occupiedElsewhere(tasks: List<AppTask>, trigger: String) {
         if (prewarmMode) {
@@ -1140,7 +1142,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
             return
         }
         occupied = canReclaim(tasks)
-        val reason = if (occupied) "「${appLabel.ifEmpty { appPkg }}」正在主屏运行" else "无法确认分屏任务所在屏幕，请重试"
+        val reason = if (occupied) "「${appLabel.ifEmpty { appPkg }}」正在主屏运行" else "无法确认唯一主屏任务，已保留原任务，请手动关闭后重试"
         Logx.w(
             LogTags.NAV_UI, "分屏嵌入任务在其它屏，保持任务隔离不自动迁移",
             "pkg" to appPkg, "display" to displayId, "trigger" to trigger,
@@ -1157,7 +1159,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         launchFailureDetail = ""
         if (Build.VERSION.SDK_INT <= 28) needsWake = true
         val existing = queryAppTasks() ?: return failCreate("无法确认分屏任务所在屏幕，请重试", prewarmMode)
-        val reclaim = allowReclaim
+        val reclaim = allowReclaim && showingMap() && !prewarmMode
         allowReclaim = false
         val pairs = existing.map { it to isOnOurDisplay(it) }
         val ours = pairs.filter { it.second == true }.map { it.first }
@@ -1200,8 +1202,8 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
                 return
             }
             SplitLaunchPolicy.Action.RECLAIM_AND_START -> {
-                if (!reclaimOtherTasks(others)) {
-                    fail("无法回收其它屏上的「${appLabel.ifEmpty { appPkg }}」任务")
+                if (!canReclaim(others)) {
+                    occupiedElsewhere(others, "reclaim")
                     return
                 }
             }
@@ -1209,6 +1211,10 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         }
         val intent = buildLaunchIntent(multipleTask = !singleTask) ?: run {
             if (prewarmMode) quietPrewarmFail("无法构建启动 Intent") else fail("无法启动「${appLabel.ifEmpty { appPkg }}」")
+            return
+        }
+        if (action == SplitLaunchPolicy.Action.RECLAIM_AND_START && !reclaimMainTask(others.single())) {
+            fail("无法确认「${appLabel.ifEmpty { appPkg }}」主屏任务已关闭，请重试")
             return
         }
         val ok = startOnDisplay(intent, displayId)
@@ -1393,7 +1399,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         if (!rightPane || displayId <= 0) return
         val id = displayId
         for (t in runningAppTasks()) {
-            if (isOnOurDisplay(t) != true) continue
+            if (!t.owned || t.displayId != id || t.taskId <= 0) continue
             val removed = removeTaskById(t.taskId, "释放虚拟屏清理任务")
             Logx.i(
                 LogTags.NAV_UI, "释放虚拟屏前清理任务",
@@ -1408,7 +1414,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
      */
     private fun closeNemuTabsOnRight() {
         if (!rightPane || displayId <= 0) return
-        val tasks = runningAppTasks().filter { isOnOurDisplay(it) == true }
+        val tasks = runningAppTasks().filter { it.owned && it.displayId == displayId && it.taskId > 0 }
         if (tasks.isEmpty()) return
         val binder = runCatching {
             val sm = Class.forName("android.os.ServiceManager")
@@ -1496,6 +1502,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
+        if (visibility != VISIBLE) allowReclaim = false
         if (changedView === this) {
             Logx.i(
                 LogTags.NAV_UI, "分屏嵌入可见性变化",
@@ -1516,6 +1523,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
 
     /** 桌面退到后台（Activity onStop）：Android 9 单 resumed 下回桌面需要补一次唤醒。 */
     fun onHostStopped() {
+        allowReclaim = false
         hostForeground = false
         Logx.i(
             LogTags.NAV_UI, "分屏宿主退到后台",
@@ -1540,7 +1548,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
 
     /**
      * 分屏应用任务被关闭/清空/挪到别的屏后：
-     * - 任务还在其它屏 → 任务隔离，不自动迁移，转占位提示（用户显式重试才回收）；
+     * - 任务还在其它屏 → 任务隔离，不自动迁移，转占位提示；
      * - 任务完全消失 → 自动重新拉起（虚拟屏独立实例）；
      * 同时承担 Android 9 的补唤醒（不抢主屏焦点）。
      */

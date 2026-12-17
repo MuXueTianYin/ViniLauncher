@@ -1,5 +1,6 @@
 package com.e03.launcher.ui.pages
 
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,11 +9,17 @@ import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.widget.EditText
 import android.widget.OverScroller
 import android.widget.Toast
 import com.e03.launcher.MainActivity
@@ -1605,91 +1612,137 @@ class SettingsCenter(
 
     // ---------------------------------------------------------------- 日夜 / 关于
 
+    private var accentDialog: AlertDialog? = null
+    private val hueStrip = Ui.rect(610f, 632f, 1490f, 660f)
+    private val huePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        val colors = IntArray(7) { Themes.hsvColor(it * 60f, 0.74f, 0.85f) }
+        shader = android.graphics.LinearGradient(hueStrip.left, 0f, hueStrip.right, 0f, colors, null, android.graphics.Shader.TileMode.CLAMP)
+    }
+
+    private fun editAccent(current: Int) {
+        val p = Skin.pal
+        val style = if (p.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
+        val builder = AlertDialog.Builder(context, style)
+        val pad = (24 * resources.displayMetrics.density).roundToInt()
+        val swatch = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setBounds(0, 0, pad, pad)
+            setStroke(2, p.stroke)
+            setColor(current)
+        }
+        val input = EditText(builder.context).apply {
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setPadding(pad, pad / 2, pad, pad / 2)
+            compoundDrawablePadding = pad / 2
+            setCompoundDrawablesRelative(swatch, null, null, null)
+            setText(Themes.toHex(current))
+            selectAll()
+        }
+        val dialog = builder.setTitle("输入主题色")
+            .setMessage("输入六位十六进制色号，例如 #3569EC，可省略 #")
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("应用") { _, _ ->
+                Themes.parseHex(input.text.toString())?.let(onAccentChange)
+                invalidate()
+            }.create()
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val color = Themes.parseHex(s.toString())
+                swatch.setColor(color ?: 0)
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = color != null
+            }
+        })
+        accentDialog = dialog
+        dialog.setOnDismissListener { accentDialog = null }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+        input.requestFocus()
+    }
+
     private fun drawDayNight(c: Canvas) {
         val p = Skin.pal
         val mode = prefs.themeMode
         section(c, "外观主题", 166f)
         group(c, 186f, 382f)
-        chipRow(c, 222f, "主题模式", listOf("日间", "夜间", "自动"), when (mode) {
-            Themes.MODE_DAY -> 0
-            Themes.MODE_NIGHT -> 1
-            else -> 2
-        }) { idx ->
-            val next = when (idx) {
-                0 -> Themes.MODE_DAY
-                1 -> Themes.MODE_NIGHT
-                else -> Themes.MODE_AUTO
+        Ui.text(c, "主题模式", 460f, 222f, 23f, p.text)
+        Ui.pill(c, Ui.rect(1366f, 206f, 1856f, 282f), p.surfaceSoft)
+        listOf(Themes.MODE_DAY, Themes.MODE_NIGHT, Themes.MODE_AUTO).forEachIndexed { index, next ->
+            val x = 1371f + index * 160f
+            val r = Ui.rect(x, 211f, x + 160f, 277f)
+            if (mode == next) Ui.pill(c, r, p.accent)
+            Ui.text(c, Themes.modeLabel(next), r.centerX(), r.centerY(), 22f,
+                if (mode == next) p.accentInk else p.text, bold = mode == next, align = Ui.Align.CENTER)
+            hit(r) {
+                if (mode != next) onThemeModeChange(next)
+                invalidate()
             }
-            onThemeModeChange(next)
-            invalidate()
         }
-        line(c, 258f)
         Ui.text(
             c,
             when (mode) {
-                Themes.MODE_AUTO -> "自动：06:00–18:00 日间，其余夜间（每分钟检查切换）"
-                Themes.MODE_DAY -> "日间：固定浅色主题，重启后保持"
-                else -> "夜间：固定深色主题，重启后保持"
+                Themes.MODE_AUTO -> "每天 06:00 切换到日间，18:00 切换到夜间"
+                Themes.MODE_DAY -> "始终使用浅色外观"
+                else -> "始终使用深色外观"
             },
             460f,
-            292f,
+            264f,
             18f,
             p.textDim,
         )
-        line(c, 322f)
-        switchRow(c, 352f, "玻璃琉璃质感", prefs.glassTheme) {
+        line(c, 302f)
+        switchRow(c, 342f, "琉璃质感", prefs.glassTheme) {
             prefs.glassTheme = !prefs.glassTheme
             onCardStyleChanged()
             invalidate()
         }
 
         section(c, "主题色", 414f)
-        group(c, 434f, 654f)
+        group(c, 434f, 702f)
         val current = prefs.accentColor
         val night = p.dark
         Themes.PRESETS.forEachIndexed { i, preset ->
-            val cx = 608f + i * 220f
-            val cy = 492f
+            val cx = 460f + (i + 0.5f) * 1396f / Themes.PRESETS.size
+            val cy = 496f
             val color = Themes.swatchColor(preset, night)
-            val selected = if (preset.color == 0) current == 0 else current == preset.color
-            if (selected) Ui.ring(c, cx, cy, 28f, p.accentLight, 2.6f)
-            Ui.circle(c, cx, cy, 21f, color)
-            Ui.ring(c, cx, cy, 21f, Ui.withAlpha(p.text, 0x33), 1.2f)
+            val selected = current == preset.color
+            if (selected) Ui.ring(c, cx, cy, 36f, p.accentLight, 3f)
+            Ui.circle(c, cx, cy, 28f, color)
+            Ui.ring(c, cx, cy, 28f, Ui.withAlpha(p.text, 0x33), 1.2f)
             if (selected) {
-                Icons.draw(c, Icons.Kind.CHECK, cx, cy, 20f, if (Themes.luminance(color) > 0.62f) 0xFF06131A.toInt() else 0xFFFFFFFF.toInt())
+                Icons.draw(c, Icons.Kind.CHECK, cx, cy, 26f, p.accentInk)
             }
-            Ui.text(c, preset.label, cx, 536f, 16f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
-            hit(Ui.rect(cx - 58f, 460f, cx + 58f, 548f)) {
+            Ui.text(c, preset.label, cx, 558f, 19f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
+            hit(Ui.rect(cx - 82f, 448f, cx + 82f, 582f)) {
                 onAccentChange(preset.color)
                 invalidate()
             }
         }
-        line(c, 562f)
-        Ui.text(c, "自定义", 460f, 604f, 19f, p.text)
-        val strip = Ui.rect(640f, 592f, 1660f, 612f)
-        val baseColor = if (current != 0) current else if (night) 0xFF16C2B2.toInt() else 0xFF00857E.toInt()
-        val hue = Themes.hueOf(baseColor)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        val rainbow = intArrayOf(
-            0xFFFF3B30.toInt(), 0xFFFFCC00.toInt(), 0xFF34C759.toInt(), 0xFF32ADE6.toInt(),
-            0xFF5856D6.toInt(), 0xFFAF52DE.toInt(), 0xFFFF2D55.toInt(), 0xFFFF3B30.toInt(),
-        )
-        paint.shader = android.graphics.LinearGradient(strip.left, 0f, strip.right, 0f, rainbow, null, android.graphics.Shader.TileMode.CLAMP)
-        c.drawRoundRect(strip, 10f, 10f, paint)
-        val knobX = strip.left + strip.width() * (hue / 360f)
-        Ui.circle(c, knobX, strip.centerY() + 1f, 14f, 0x33000000)
-        Ui.circle(c, knobX, strip.centerY(), 13f, 0xFFFFFFFF.toInt())
-        Ui.ring(c, knobX, strip.centerY(), 13f, Ui.withAlpha(p.text, 0x66), 1.2f)
+        line(c, 590f)
+        Ui.text(c, "自定义", 460f, 646f, 22f, p.text)
+        val strip = hueStrip
         val preview = if (current != 0) current else p.accent
-        Ui.circle(c, 1740f, 602f, 20f, preview)
-        Ui.ring(c, 1740f, 602f, 20f, p.stroke, 1.2f)
-        Ui.text(c, Themes.toHex(preview), 1856f, 640f, 15f, p.textDim, align = Ui.Align.RIGHT)
+        val hue = Themes.hueOf(preview)
+        c.drawRoundRect(strip, 14f, 14f, huePaint)
+        val knobX = strip.left + strip.width() * (hue / 360f)
+        Ui.circle(c, knobX, strip.centerY() + 1f, 21f, 0x33000000)
+        Ui.circle(c, knobX, strip.centerY(), 20f, 0xFFFFFFFF.toInt())
+        Ui.ring(c, knobX, strip.centerY(), 20f, Ui.withAlpha(p.text, 0x66), 1.2f)
+        val editor = Ui.rect(1550f, 610f, 1856f, 682f)
+        Ui.pill(c, editor, p.surfaceSoft, p.stroke)
+        Ui.circle(c, 1592f, 646f, 20f, preview)
+        Ui.ring(c, 1592f, 646f, 20f, p.stroke, 1.2f)
+        Ui.text(c, Themes.toHex(preview), 1632f, 646f, 23f, p.text, bold = true)
+        Ui.text(c, "编辑", 1828f, 646f, 20f, p.textDim, align = Ui.Align.RIGHT)
+        hit(editor) { editAccent(preview) }
         sliders.add(SliderHit(strip, 0, 360, { v ->
             onAccentChange(Themes.hsvColor(v.toFloat(), 0.74f, 0.85f))
             invalidate()
         }))
-        Ui.text(c, "按钮 / 开关 / 选中态 / 进度条 / 高亮同步应用主题色；日/夜背景随主题模式切换。", 460f, 684f, 18f, p.textFaint)
-        Ui.text(c, "预设强调色：溯璃紫 #7C3AED、品牌蓝 #2563EB；青碧为当前默认强调色。", 460f, 716f, 18f, p.textFaint)
+        Ui.text(c, "拖动色带选色，或点「编辑」输入六位色号。", 460f, 742f, 18f, p.textDim)
     }
 
     private fun drawAbout(c: Canvas) {
@@ -3356,7 +3409,12 @@ class SettingsCenter(
     private fun group(c: Canvas, top: Float, bottom: Float) {
         val p = Skin.pal
         val r = Ui.rect(440f, top, 1876f, bottom)
-        Ui.fillRound(c, r, 26f, if (p.dark) Ui.withAlpha(p.text, 0x1C) else 0xE8FFFFFF.toInt())
+        if (Skin.glass) {
+            Ui.fillGradientRound(c, r, 26f, if (p.dark) 0x24FFFFFF else 0xDCFFFFFF.toInt(),
+                if (p.dark) 0x10FFFFFF else 0x8CFFFFFF.toInt())
+        } else {
+            Ui.fillRound(c, r, 26f, if (p.dark) Ui.withAlpha(p.text, 0x1C) else 0xE8FFFFFF.toInt())
+        }
         Ui.strokeRound(c, r, 26f, p.stroke, 1.1f)
     }
 
@@ -3574,6 +3632,7 @@ class SettingsCenter(
     }
 
     override fun onDetachedFromWindow() {
+        accentDialog?.dismiss()
         super.onDetachedFromWindow()
         removeCallbacks(permRuntimeFallback)
         CloudCenter.unbind(this)

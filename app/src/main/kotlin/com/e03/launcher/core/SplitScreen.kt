@@ -59,9 +59,8 @@ object SplitScreen {
  * （v0.12 在返回桌面时自动 moveTaskToDisplay 把主屏任务搬回虚拟屏 → 跨屏配置重建/焦点错乱冻结）。
  * 任务隔离规则：
  * - 虚拟屏已有承载任务 → 复用；
- * - 其它屏有任务 + 应用支持多实例 → 用 MULTIPLE_TASK 在虚拟屏开独立实例；
- * - 其它屏有任务 + singleTask/singleInstance → 绝不自动迁移：前台显示占位提示；
- *   只有用户显式点「重启到分屏」才可回收唯一且确认在主屏的任务；
+ * - 用户主动进入或点「重启到分屏」时，仅回收归属明确的唯一主屏任务；
+ * - 自动进入不回收，支持多实例的应用可独立启动，单实例显示占位；
  * - 开机后台预热命中其它屏任务 → 静默放弃，不影响后续手动打开。
  */
 object SplitLaunchPolicy {
@@ -74,7 +73,7 @@ object SplitLaunchPolicy {
     fun portraitReady(width: Int, height: Int, rotation: Int) =
         width > 0 && height > width && rotation == 0
 
-    fun canReclaim(taskId: Int, displayId: Int) = taskId > 0 && displayId == 0
+    fun canReclaim(taskId: Int, displayId: Int, owned: Boolean) = owned && taskId > 0 && displayId == 0
 
     // Android 12 起 InputDispatcher 可将触摸交给未聚焦窗口，保持主屏焦点。
     private const val FLAG_NO_FOCUS_CHANGE = 0x40
@@ -89,9 +88,9 @@ object SplitLaunchPolicy {
     ): Action = when {
         hasOwnTask -> Action.REUSE_OWN
         otherTaskCount == 0 -> Action.START_NEW
-        !singleTaskApp -> Action.START_NEW
-        explicitReclaim -> if (offscreenPrewarm) Action.ABORT_PREWARM else Action.RECLAIM_AND_START
         offscreenPrewarm -> Action.ABORT_PREWARM
-        else -> Action.OCCUPIED
+        explicitReclaim && otherTaskCount == 1 -> Action.RECLAIM_AND_START
+        explicitReclaim || singleTaskApp -> Action.OCCUPIED
+        else -> Action.START_NEW
     }
 }

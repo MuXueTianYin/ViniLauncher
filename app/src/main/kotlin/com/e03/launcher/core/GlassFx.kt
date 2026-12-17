@@ -85,6 +85,8 @@ object GlassFx {
         else -> 0x40FFFFFF
     }
 
-    /** 描边左上角的强调色辉光。 */
-    fun glow(p: Palette): Int = Themes.withAlpha(p.accentLight, if (p.dark) 0x59 else 0x40)
+    /** 云蓝用冰蓝反光，其余主题随强调色。 */
+    fun glow(p: Palette): Int = if (p.accent == Themes.DEFAULT_ACCENT) {
+        Themes.withAlpha(Themes.ICE_BLUE, if (p.dark) 0x77 else 0xCC)
+    } else Themes.withAlpha(p.accentLight, if (p.dark) 0x59 else 0x40)
 }

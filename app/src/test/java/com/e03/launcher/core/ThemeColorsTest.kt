@@ -38,6 +38,10 @@ class ThemeColorsTest {
         assertEquals("#7C3AED", Themes.toHex(lilac))
         assertEquals(null, Themes.parseHex("#12345"))
         assertEquals(null, Themes.parseHex("zzzzzz"))
+        assertEquals(null, Themes.parseHex("+12345"))
+        assertEquals(null, Themes.parseHex("#-12345"))
+        assertEquals(null, Themes.parseHex("#FF3569EC"))
+        assertEquals(Themes.DEFAULT_ACCENT, Themes.parseHex(" 3569ec "))
 
         val hue = Themes.hueOf(lilac)
         val recreated = Themes.hsvColor(hue, 0.72f, 0.84f)
@@ -68,11 +72,22 @@ class ThemeColorsTest {
 
         val dayBase = Palettes.day
         val day = Themes.withAccent(dayBase, lilac)
-        // 日间白底会把强调色压暗一些
-        assertTrue(Themes.luminance(day.accent) < Themes.luminance(lilac))
+        assertEquals(lilac, day.accent)
+        assertTrue(Themes.luminance(day.accentLight) < Themes.luminance(lilac))
         // 浅色琥珀在夜间用深色字保证可读
         val amberNight = Themes.withAccent(baseNight, 0xFFF59E0B.toInt())
         assertEquals(0xFF06131A.toInt(), amberNight.accentInk)
+    }
+
+    @Test
+    fun cloudBlue_keepsExactFillAndUsesIceReflection() {
+        val day = Themes.withAccent(Palettes.day, Themes.DEFAULT_ACCENT)
+        assertEquals("#3569EC", Themes.toHex(day.accent))
+        assertEquals("#D0DCFA", Themes.toHex(day.accentSoft))
+        assertEquals("#D0DCFA", Themes.toHex(GlassFx.glow(day)))
+        assertEquals(Themes.DEFAULT_ACCENT, Themes.PRESETS.first().color)
+        assertEquals(7, Themes.PRESETS.size)
+        assertEquals(Palettes.day, Themes.withAccent(Palettes.day, 0))
     }
 
     @Test

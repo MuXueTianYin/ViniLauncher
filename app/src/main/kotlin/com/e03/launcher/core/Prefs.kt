@@ -23,7 +23,7 @@ class Prefs(context: Context) {
         get() {
             val stored = sp.getString(KEY_THEME_MODE, null)
             if (stored != null) return Themes.normalizeMode(stored)
-            return if (sp.getBoolean(KEY_NIGHT, true)) Themes.MODE_NIGHT else Themes.MODE_DAY
+            return if (sp.getBoolean(KEY_NIGHT, false)) Themes.MODE_NIGHT else Themes.MODE_DAY
         }
         set(value) {
             val mode = Themes.normalizeMode(value)
@@ -32,12 +32,12 @@ class Prefs(context: Context) {
 
     /** 当前实际生效的日/夜（自动模式按本地时间实时计算）。 */
     var nightMode: Boolean
-        get() = Themes.resolveNight(themeMode, Themes.minuteNow(), sp.getBoolean(KEY_NIGHT, true))
+        get() = Themes.resolveNight(themeMode, Themes.minuteNow(), sp.getBoolean(KEY_NIGHT, false))
         set(value) { themeMode = if (value) Themes.MODE_NIGHT else Themes.MODE_DAY }
 
-    /** 强调色：0 = 跟随主题默认（青碧），其余为 ARGB 自定义/预设色。 */
+    /** 未设置时使用云蓝，旧值 0 保持日夜青碧。 */
     var accentColor: Int
-        get() = sp.getInt("theme_accent_color", 0)
+        get() = sp.getInt("theme_accent_color", Themes.DEFAULT_ACCENT)
         set(value) { sp.edit().putInt("theme_accent_color", value).apply() }
 
     /** 底部 Dock 常驻悬浮于其他应用（并隐藏原车底部导航栏顶替）。 */

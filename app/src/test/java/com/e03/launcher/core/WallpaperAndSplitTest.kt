@@ -104,10 +104,11 @@ class WallpaperAndSplitTest {
 
     @Test
     fun explicitRestart_requiresKnownMainDisplayTask() {
-        assertTrue(SplitLaunchPolicy.canReclaim(405, 0))
-        assertFalse(SplitLaunchPolicy.canReclaim(405, 7))
-        assertFalse(SplitLaunchPolicy.canReclaim(405, -1))
-        assertFalse(SplitLaunchPolicy.canReclaim(-1, 0))
+        assertTrue(SplitLaunchPolicy.canReclaim(405, 0, owned = true))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, 0, owned = false))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, 7, owned = true))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, -1, owned = true))
+        assertFalse(SplitLaunchPolicy.canReclaim(-1, 0, owned = true))
     }
 
     @Test
@@ -163,6 +164,18 @@ class WallpaperAndSplitTest {
     }
 
     @Test
+    fun manualSplit_reusesEmbeddedAndOnlyReclaimsOneTask() {
+        for (single in listOf(true, false)) {
+            assertEquals(SplitLaunchPolicy.Action.REUSE_OWN, SplitLaunchPolicy.decide(true, 1, single, true, false))
+            assertEquals(SplitLaunchPolicy.Action.START_NEW, SplitLaunchPolicy.decide(false, 0, single, true, false))
+            assertEquals(SplitLaunchPolicy.Action.RECLAIM_AND_START, SplitLaunchPolicy.decide(false, 1, single, true, false))
+            assertEquals(SplitLaunchPolicy.Action.OCCUPIED, SplitLaunchPolicy.decide(false, 2, single, true, false))
+            assertEquals(SplitLaunchPolicy.Action.ABORT_PREWARM, SplitLaunchPolicy.decide(false, 1, single, true, true))
+            assertEquals(SplitLaunchPolicy.Action.ABORT_PREWARM, SplitLaunchPolicy.decide(false, 1, single, false, true))
+        }
+    }
+
+    @Test
     fun splitLaunchPolicy_neverAutomaticallyMigratesSingleTaskTask() {
         // singleTask 应用（高德）在其它屏已有任务：自动路径只能占位，不能迁移/拉起
         assertEquals(
@@ -179,7 +192,7 @@ class WallpaperAndSplitTest {
             SplitLaunchPolicy.Action.ABORT_PREWARM,
             SplitLaunchPolicy.decide(false, 1, singleTaskApp = true, explicitReclaim = false, offscreenPrewarm = true),
         )
-        // 支持多实例的应用：始终在虚拟屏开独立任务
+        // 支持多实例的应用：自动进入时可在虚拟屏开独立任务
         assertEquals(
             SplitLaunchPolicy.Action.START_NEW,
             SplitLaunchPolicy.decide(false, 1, singleTaskApp = false, explicitReclaim = false, offscreenPrewarm = false),

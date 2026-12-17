@@ -232,7 +232,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onPickSource = { showMusicSourcePicker() }
             onRange = { openVehicleStatus() }
             onQuickApp = { app ->
-                if (!openInSplit(app.pkg) && !InstalledApps.launch(context, app)) {
+                if (!openInSplit(app.pkg, userEntry = true) && !InstalledApps.launch(context, app)) {
                     toast("无法打开「${app.label}」")
                 }
             }
@@ -349,7 +349,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         dots = PageDotsView(context).apply {
             count = PAGE_COUNT
             index = PAGE_SCENE
-            onSelect = { showPage(it) }
+            onSelect = { showPage(it, userEntry = true) }
         }
         addChild(dots, 886, 14, 148, 52)
 
@@ -630,7 +630,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun createOverlayDock(screen: Context): DockBarView = DockBarView(screen, state).apply {
         collapsed = prefs.dockCollapsed
         onCollapseToggle = { toggleDockCollapsed() }
-        onSplitToggle = { runOnLauncherFront { showPage(PAGE_NAV) } }
+        onSplitToggle = { runOnLauncherFront { openSplit(userEntry = true) } }
         onBack = { injectGlobalBack() }
         onHome = { bringLauncherFront() }
         onDrawer = { runOnLauncherFront { openDrawer() } }
@@ -872,13 +872,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
         SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
     }
 
-    private fun applyCardStyle() {
+    private fun applyCardStyle(refreshGlass: Boolean = true) {
         appliedNight = prefs.nightMode
         val base = Themes.withAccent(Palettes.of(appliedNight), prefs.accentColor)
         Skin.pal = CardStyle.apply(base, prefs.cardColor, prefs.cardOpacity, prefs.cardRadius)
         CardStyle.applyRadius(prefs.cardRadius)
         Skin.glass = prefs.glassTheme
-        GlassBackdrop.update(context, prefs, appliedNight, Skin.glass, background.videoActive)
+        if (refreshGlass) GlassBackdrop.update(context, prefs, appliedNight, Skin.glass, background.videoActive)
     }
 
     /** 根据偏好与文件状态切换 GIF 动图 / 视频 / 自定义静态 / 预设风景 壁纸（优先级：GIF > 视频 > 自定义 > 预设）。 */
@@ -1067,9 +1067,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
         else -> scene
     }
 
-    fun showPage(target: Int) {
+    private fun showPage(target: Int, userEntry: Boolean = false) {
         val next = ((target % PAGE_COUNT) + PAGE_COUNT) % PAGE_COUNT
-        if (next == page) return
+        if (next == page) {
+            // 悬浮 Dock 从全屏应用返回时，桌面可能仍停在分屏页。
+            if (next == PAGE_NAV) prepareSplit(userEntry)
+            return
+        }
         Logx.i(
             LogTags.APP,
             "页面切换",
@@ -1092,7 +1096,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         page = next
         if (next != PAGE_SCENE && scene.quickEditing) scene.quickEditing = false
         // 右侧分屏隔离：仅进入第二页才按配置启动；离开第二页只断开输出，保留任务
-        if (next == PAGE_NAV) refreshRightPanelTarget() else deactivateRightPane()
+        if (next == PAGE_NAV) prepareSplit(userEntry) else deactivateRightPane()
         syncMapEmbedVisibility()
         dock.splitActive = next == PAGE_NAV
         dock.invalidate()
@@ -1108,7 +1112,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun togglePage() {
-        showPage(if (page == PAGE_NAV) PAGE_SCENE else PAGE_NAV)
+        showPage(if (page == PAGE_NAV) PAGE_SCENE else PAGE_NAV, userEntry = true)
     }
 
     private fun showOverlay(view: View) {
@@ -1450,11 +1454,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     /** 高德冷启动、建屏中和已有任务都走同一入口，避免主屏与分屏争用。 */
-    private fun openInSplit(pkg: String): Boolean {
+    private fun openInSplit(pkg: String, userEntry: Boolean = false): Boolean {
         // 普通 debug/release 包没有平台签名权限，无法把应用启动到虚拟屏；应用入口退回普通全屏启动
         if (!MapEmbed.canSplit(context)) return false
         if (pkg.isNotBlank() && pkg == prefs.rightPanelPkg && MapEmbed.canSplitRight(context)) {
-            openSplit()
+            openSplit(userEntry)
             return true
         }
         val splitPkg = SplitScreen.resolvePackage(context, prefs.splitAppPkg) ?: return false
@@ -1466,17 +1470,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "pkg" to pkg,
             "embed" to mapEmbed.diagnosticSummary(),
         )
-        openSplit()
+        openSplit(userEntry)
         return true
     }
 
-    fun openSplit() {
+    /** 自动任务和媒体入口不取得主屏任务回收权限。 */
+    fun openSplit(userEntry: Boolean = false) {
         closeOverlay(immediate = true)
-        if (mapEmbed.failed || !mapEmbed.available) refreshSplitTarget(restart = true)
-        if (prefs.rightPanelPkg.isNotBlank() && (rightEmbed.failed || !rightEmbed.available)) {
-            refreshRightPanelTarget(restart = true)
+        showPage(PAGE_NAV, userEntry)
+    }
+
+    private fun prepareSplit(userEntry: Boolean) {
+        if (userEntry || mapEmbed.failed || !mapEmbed.available) {
+            refreshSplitTarget(restart = true, reclaim = userEntry)
         }
-        showPage(PAGE_NAV)
+        refreshRightPanelTarget(restart = userEntry || rightEmbed.failed, reclaim = userEntry)
     }
 
     private fun openDrawer() {
@@ -1487,7 +1495,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 context,
                 apps,
                 onOpenApp = { app ->
-                    if (!openInSplit(app.pkg)) {
+                    if (!openInSplit(app.pkg, userEntry = true)) {
                         closeOverlay(immediate = true)
                         if (!InstalledApps.launch(context, app)) toast("无法打开「${app.label}」")
                     }
@@ -1586,7 +1594,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 context = context,
                 tasks = recentTasks,
                 onOpenApp = { app ->
-                    if (!openInSplit(app.pkg)) {
+                    if (!openInSplit(app.pkg, userEntry = true)) {
                         closeOverlay(immediate = true)
                         if (!recentTasks.open(app)) toast("无法打开「${app.label}」")
                     }
@@ -1686,7 +1694,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             },
             onAccentChange = { color ->
                 prefs.accentColor = color
-                applyCardStyle()
+                applyCardStyle(refreshGlass = false)
                 refreshAll()
                 invalidate()
             },
@@ -1959,7 +1967,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** 媒体卡空态 / 点击卡片：拉起真实播放器。 */
     private fun openPlayer() {
-        if (!mediaBridge.openPlayer(context, ::openInSplit)) toast("没有可用的播放器应用")
+        if (!mediaBridge.openPlayer(context) { openInSplit(it) }) toast("没有可用的播放器应用")
     }
 
     /** 顶栏驾驶模式胶囊：经济 → 舒适 → 运动 循环，并真实下发到车控通道。 */

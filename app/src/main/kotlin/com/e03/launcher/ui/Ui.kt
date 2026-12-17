@@ -26,6 +26,7 @@ object Ui {
     }
     private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val glassStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rimStops = floatArrayOf(0f, 0.36f, 0.78f, 1f)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val fontMetrics = Paint.FontMetrics()
     private val boldFont = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -77,7 +78,7 @@ object Ui {
         if (Skin.glass && GlassBackdrop.draw(c, r, radius)) {
             fillRound(c, r, radius, GlassFx.tint(p, strong))
             sheen.shader = LinearGradient(
-                r.left, r.top, r.left, r.top + r.height() * 0.55f,
+                r.left, r.top, r.left + r.height() * 0.16f, r.top + r.height() * 0.72f,
                 GlassFx.sheenTop(p, strong), 0x00FFFFFF, Shader.TileMode.CLAMP,
             )
             c.drawRoundRect(r, radius, radius, sheen)
@@ -85,8 +86,8 @@ object Ui {
             val edge = GlassFx.stroke(p)
             glassStroke.shader = LinearGradient(
                 r.left, r.top, r.right, r.bottom,
-                intArrayOf(GlassFx.glow(p), edge, edge),
-                floatArrayOf(0f, 0.45f, 1f),
+                intArrayOf(edge, GlassFx.glow(p), withAlpha(p.text, 0x16), edge),
+                rimStops,
                 Shader.TileMode.CLAMP,
             )
             glassStroke.strokeWidth = 1.6f

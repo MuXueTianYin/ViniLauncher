@@ -1,0 +1,32 @@
+2026-12-17 · v0.26.2 (32) · 本地构建与单测
+基线 cd9c639。未安装到设备，未执行 CTS、模拟器或 E03 实车测试，未推送。
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline --console=plain
+下列结果来自 JUnit XML、Gradle 输出、Get-FileHash SHA256、aapt2 dump badging / xmltree、apksigner verify --verbose --print-certs。
+debug classes=17 tests=92 skipped=0 failures=0 errors=0
+com.e03.launcher.core.GlassFxTest tests=4 failures=0 errors=0
+com.e03.launcher.core.ThemeColorsTest tests=6 failures=0 errors=0
+com.e03.launcher.core.WallpaperAndSplitTest tests=16 failures=0 errors=0
+BUILD SUCCESSFUL in 1m 1s
+112 actionable tasks: 21 executed, 91 up-to-date
+debug/app-debug.apk 5233744 B SHA256=4794046FA366AC8D1D20397935921202ACE547745473E74219D2C052D386E01C
+package: name='com.e03.launcher' versionCode='32' versionName='0.26.2' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+release/app-release.apk 4456765 B SHA256=9AB858B567E1CB4C1C5FE79F7F3A0D06EA0F32B3F887A14B57CD8D361BE0D06B
+package: name='com.e03.launcher' versionCode='32' versionName='0.26.2' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system/app-system.apk 4458061 B SHA256=2EE95EBF3DFD75FC45BE6146EFDC2ECE57507233AE959B9807A335349AEE61B9
+package: name='com.e03.launcher' versionCode='32' versionName='0.26.2-system' platformBuildVersionName='10' platformBuildVersionCode='29' compileSdkVersion='29' compileSdkVersionCodename='10'
+targetSdkVersion:'29'
+A: http://schemas.android.com/apk/res/android:sharedUserId(0x0101000b)="android.uid.system" (Raw: "android.uid.system")
+A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.INJECT_EVENTS" (Raw: "android.permission.INJECT_EVENTS")
+A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.INTERNAL_SYSTEM_WINDOW" (Raw: "android.permission.INTERNAL_SYSTEM_WINDOW")
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+release/E03-system-车机版.apk 4458061 B SHA256=2EE95EBF3DFD75FC45BE6146EFDC2ECE57507233AE959B9807A335349AEE61B9
+system APK copy matches
+本机 system 证书是 AOSP testkey。实车需匹配固件的 OEM 平台证书并核实授权。
+设备待测项目见 docs/验收对照.md 第 0 节。

@@ -8,7 +8,7 @@ import kotlin.math.roundToInt
  * 主题模式与强调色（v0.11.0）：
  * - 模式：日间 / 夜间 / 自动（按本地时间 06:00–18:00 日间，其余夜间），选择持久化；
  * - 强调色：预设取自溯璃项目（#7C3AED 溯璃紫 / #2563EB 品牌蓝 / #16A34A 松绿 / #F59E0B 琥珀 / #EF4444 珊瑚）
- *   与当前默认青碧；支持色相自定义（[hsvColor]），统一派生 accent / accentSoft / accentLight / accentInk / glow。
+ *   与云蓝、青碧；支持色相和色号自定义，统一派生 accent / accentSoft / accentLight / accentInk / glow。
  * 纯 Kotlin 逻辑，便于 JVM 单测。
  */
 object Themes {
@@ -22,8 +22,12 @@ object Themes {
 
     data class AccentPreset(val id: String, val label: String, val color: Int)
 
-    /** color = 0 表示跟随主题默认（青碧，日/夜各用主题自带明度）。 */
+    val DEFAULT_ACCENT = 0xFF3569EC.toInt()
+    val ICE_BLUE = 0xFFD0DCFA.toInt()
+
+    /** color = 0 保留青碧，日/夜各用主题自带明度。 */
     val PRESETS: List<AccentPreset> = listOf(
+        AccentPreset("cloud", "云蓝", DEFAULT_ACCENT),
         AccentPreset("teal", "青碧", 0),
         AccentPreset("lilac", "溯璃紫", 0xFF7C3AED.toInt()),
         AccentPreset("blue", "品牌蓝", 0xFF2563EB.toInt()),
@@ -66,8 +70,8 @@ object Themes {
 
     fun parseHex(text: String): Int? {
         val s = text.trim().removePrefix("#")
-        if (s.length != 6) return null
-        return s.toLongOrNull(16)?.let { (0xFF000000L or it).toInt() }
+        if (s.length != 6 || s.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return null
+        return 0xFF000000.toInt() or s.toInt(16)
     }
 
     fun toHex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
@@ -130,15 +134,16 @@ object Themes {
     fun luminance(argb: Int): Float =
         0.2126f * red(argb) / 255f + 0.7152f * green(argb) / 255f + 0.0722f * blue(argb) / 255f
 
-    /** 按强调色派生整套强调色板；accentColor=0 表示跟随主题默认。 */
+    /** 保留填充色原值，单独调整文字在日夜背景上的明度。 */
     fun withAccent(base: Palette, accentColor: Int): Palette {
         if (accentColor == 0) return base
-        val rgb = accentColor or 0xFF000000.toInt()
-        // 日间白底需要略深的强调色，夜间深底原色即可，保证对比度
-        val accent = if (base.dark) rgb else mix(rgb, 0xFF000000.toInt(), 0.12f)
-        val accentLight = if (base.dark) mix(accent, 0xFFFFFFFF.toInt(), 0.20f) else accent
-        val accentInk = if (luminance(accent) > 0.58f) 0xFF06131A.toInt() else 0xFFFFFFFF.toInt()
-        val accentSoft = withAlpha(accent, if (base.dark) 0x2E else 0x22)
+        val accent = accentColor or 0xFF000000.toInt()
+        val light = luminance(accent) > 0.58f
+        val accentLight = if (base.dark) mix(accent, 0xFFFFFFFF.toInt(), if (light) 0.20f else 0.44f)
+            else mix(accent, 0xFF000000.toInt(), if (light) 0.55f else 0.14f)
+        val accentInk = if (light) 0xFF06131A.toInt() else 0xFFFFFFFF.toInt()
+        val accentSoft = if (!base.dark && accent == DEFAULT_ACCENT) withAlpha(ICE_BLUE, 0xC0)
+            else withAlpha(accent, if (base.dark) 0x2E else 0x22)
         val glow = mix(base.glow, accent, if (base.dark) 0.24f else 0.14f)
         return base.copy(
             accent = accent,
