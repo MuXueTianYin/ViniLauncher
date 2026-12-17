@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.26.4] - 2026-12-18
+
+缩小顶部状态栏并适配页面；修复同一桌面出现重复任务/重复「E03桌面」标签的问题。
+
+### 变更
+
+- **顶部状态栏高度 84 → 64（设计像素）与适配**：
+  - `Design.STATUS_BAR_H = 64f` 统一口径；`ShellStatusBar` 中心 `cy=32`，齿轮/驾驶模式胶囊/右侧城市天气 WiFi 电量时间重新居中（齿轮命中 20..90×4..60，胶囊 86..276×12..52）。
+  - `LauncherView` 状态栏视图高度 64；页面指示胶囊 y 14→6（居中）；首页壁纸横滑手势区顶部 84→64。
+  - `NavPage.CARD_TOP = Design.STATUS_BAR_H`：第二页左右卡片顶部上移 20，高度 892→912（底边仍 976），内嵌虚拟屏区域随 `mapInnerRect()/mediaEmbedRect()` 自适应。
+  - `DrawerPage` 面板 64..952，标题/搜索/关闭/清空上移 20，网格裁剪 198..902，起始 y 206；`RecentsPage` `PANEL_TOP=STATUS_BAR_H`、`PANEL_H=868`（底边保持 932），内容随之上移 20。设置中心及其它浮层原本不低于 64，未受影响。
+- **桌面单任务归一化（修复重复「E03桌面」标签）**：
+  - 根因：MuMu 顶部标签由 Android 任务驱动（`RecentTaskMonitor` 的 `VAddressShellNotifier#notifyOpenTab/notifyCloseTab`，id=`task:<taskId>`）。Android 12 上 HOME+LAUNCHER+singleTask 桌面若先以非 HOME 方式（LAUNCHER 意图、显式组件、MuMu 商店安装后自动打开等）启动，会先建一个 `type=standard` 任务；随后按 HOME 时系统在 home root task 新建 `type=home` 实例，形成两个 MainActivity 实例/窗口和两个「E03桌面」宿主标签。
+  - 修复：`MainActivity.homeIntent(context, openSplit)`（`ACTION_MAIN + CATEGORY_HOME + 显式组件 + NEW_TASK`，可选 `EXTRA_OPEN_SPLIT`）供 `BootReceiver`、`LauncherBackendService` 通知点击、`TaskScheduler` 自动任务与 `LauncherView.bringLauncherFront()` 使用；`MainActivity.onCreate` 对非 HOME 意图先转入 HOME 任务并 `finishAndRemoveTask()` 结束当前标准任务；HOME 启动及 HOME `onNewIntent` 时通过 `ActivityManager.appTasks` 按 `packageName` 过滤清理同包遗留任务（避免 system 共享 uid 1000 下误清理其他 uid 1000 应用任务）；`onNewIntent` 同时支持 `EXTRA_OPEN_SPLIT`。
+  - 实测（MuMu 实例 3，Android 12，1600×900）：HOME 启动仅 1 个 home 任务；显式/LAUNCHER 启动均先建标准任务→转入 home 任务→`notifyCloseTab` 关闭标准标签，最终只剩 1 个 home 任务；重复 HOME 与 `--activity-multiple-task` 均不新增任务；最终 `0.26.4-system`（34）仅 1 个 home 任务与 1 个 MainActivity 窗口；截图见 `docs/evidence/v0.26.4/`。
+- **调研**：[调研案例.md](docs/调研案例.md) §21 记录 Android 任务/返回堆栈与 HOME 任务模型、MuMu RecentTaskMonitor 标签联动、桌面单任务方案与顶部状态栏紧凑化参考；未复制外部代码或引入依赖。
+- 版本：`0.26.3`（33）→ `0.26.4`（34）。
+
+### 验证
+
+- 92 条 JVM 单测（17 类）全部通过；三变体构建与车机副本验签通过：debug 5,858,512 B（`11ac9d91…f95a501`）、release 4,461,537 B（`d8fe5b5d…7ce72e673`）、system 4,462,833 B（`8b448291…742fc36df9`），车机副本与 system 同字节。
+- MuMu 实例 3（`emulator-5560`，Android 12，1600×900）覆盖安装 `0.26.4-system`（versionCode 34，uid 1000）实测状态栏/导航页/抽屉/最近任务/设置页适配与单任务归一化。证据：[00-verify-v0264.txt](docs/evidence/v0.26.4/00-verify-v0264.txt) + 5 张截图。
+
 ## [0.26.3] - 2026-12-17
 
 - 分屏加载占位延迟：左右 `MapEmbed` 已有首帧时，切回分屏/重载只保留画面并排程 500ms；新首帧到达即取消，`onFailed` 仍立即回退失败占位。超过 500ms 才显示「正在加载 / 选择分屏应用」，并写 `E03/NavUI` 日志供验证。未改 `MapEmbed` 的 VirtualDisplay/PiP 逻辑。

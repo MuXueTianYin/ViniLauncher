@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.Design
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
 import com.e03.launcher.ui.Ui
@@ -14,7 +15,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * 顶部状态栏（1920×84 设计坐标，对照图一）：左齿轮（设置）+ 驾驶模式胶囊；
+ * 顶部状态栏（1920×64 设计坐标，对照图一）：左齿轮（设置）+ 驾驶模式胶囊；
  * 右定位城市 / 天气 / WiFi / 油量电量 / 时间。页面指示胶囊由 PageDotsView 居中叠放。
  */
 class ShellStatusBar(context: Context, private val state: DeskState) : View(context) {
@@ -22,15 +23,15 @@ class ShellStatusBar(context: Context, private val state: DeskState) : View(cont
     var onMode: (() -> Unit)? = null
 
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-    private val gearHit = Ui.rect(20f, 14f, 90f, 70f)
-    private val modeRect = Ui.rect(86f, 22f, 276f, 62f)
+    private val gearHit = Ui.rect(20f, 4f, 90f, 60f)
+    private val modeRect = Ui.rect(86f, 12f, 276f, 52f)
 
     private var downX = 0f
     private var downY = 0f
 
     override fun onDraw(canvas: Canvas) {
         val p = Skin.pal
-        val cy = 42f
+        val cy = Design.STATUS_BAR_H / 2f
 
         // 齿轮按钮（玻璃圆底）
         Ui.circle(canvas, 56f, cy, 21f, p.surface)

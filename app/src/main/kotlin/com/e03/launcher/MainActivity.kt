@@ -2,6 +2,7 @@ package com.e03.launcher
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -28,11 +29,20 @@ import com.e03.launcher.ui.pages.WallpaperPickerPage
 
 /** 唯一 Activity：承载 LauncherView，处理沉浸全屏、返回键、HOME 重新拉起与后台服务拉起。 */
 class MainActivity : Activity() {
-    private companion object {
-        const val REQ_LOCATION = 1001
-        const val REQ_PERMISSION_GUIDE = 1002
-        const val REQ_WALLPAPER = 0x5101
-        const val REQ_WALLPAPER_NIGHT = 0x5104
+    companion object {
+        const val EXTRA_OPEN_SPLIT = "open_split"
+        private const val REQ_LOCATION = 1001
+        private const val REQ_PERMISSION_GUIDE = 1002
+        private const val REQ_WALLPAPER = 0x5101
+        private const val REQ_WALLPAPER_NIGHT = 0x5104
+
+        /** 与系统 HOME 同形的显式 Intent：进入/复用唯一 home 任务，避免出现重复桌面任务与 MuMu 标签。 */
+        fun homeIntent(context: Context, openSplit: Boolean = false): Intent =
+            Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME)
+                .setClass(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .also { if (openSplit) it.putExtra(EXTRA_OPEN_SPLIT, true) }
     }
 
     private var launcher: LauncherView? = null
@@ -40,14 +50,51 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!normalizeLaunchTask()) return
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
         val view = LauncherView(this)
         launcher = view
         setContentView(view)
-        if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT) view.openSplit()
+        if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT || intent.getBooleanExtra(EXTRA_OPEN_SPLIT, false)) view.openSplit()
         val needed = neededRuntimePermissions()
         if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), REQ_LOCATION)
+    }
+
+    /**
+     * 桌面只保留一个 HOME 任务：
+     * - 非 HOME 方式启动（LAUNCHER / 显式组件 / 自动任务）先转入 HOME 任务并结束当前标准任务；
+     * - HOME 启动时清理同包遗留的其它任务（旧版本或外部启动留下的重复实例）。
+     * 返回 false 表示当前实例已结束，不再创建界面。
+     */
+    private fun normalizeLaunchTask(): Boolean {
+        if (!intent.hasCategory(Intent.CATEGORY_HOME)) {
+            val openSplit = intent.action == TaskScheduler.ACTION_OPEN_SPLIT || intent.getBooleanExtra(EXTRA_OPEN_SPLIT, false)
+            val ok = runCatching { startActivity(homeIntent(this, openSplit)); true }.getOrDefault(false)
+            if (ok) {
+                Logx.i(LogTags.SYS, "桌面任务归一化：转入 HOME 任务", "action" to intent.action, "taskId" to taskId)
+                finishAndRemoveTask()
+                return false
+            }
+            Logx.w(LogTags.SYS, "桌面任务归一化失败，继续当前任务", "taskId" to taskId)
+        } else {
+            collapseDuplicateTasks()
+        }
+        return true
+    }
+
+    private fun collapseDuplicateTasks() {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val mine = taskId
+        val pkg = packageName
+        val tasks = runCatching { am.appTasks }.getOrDefault(emptyList())
+        for (t in tasks) {
+            val info = runCatching { t.taskInfo }.getOrNull() ?: continue
+            val ours = info.baseActivity?.packageName == pkg || info.topActivity?.packageName == pkg
+            if (!ours || info.taskId == mine || info.taskId <= 0) continue
+            val ok = runCatching { t.finishAndRemoveTask(); true }.getOrDefault(false)
+            Logx.i(LogTags.SYS, "桌面重复任务清理", "taskId" to info.taskId, "ok" to ok)
+        }
     }
 
     private fun neededRuntimePermissions(): List<String> {
@@ -183,7 +230,8 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT) {
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) collapseDuplicateTasks()
+        if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT || intent.getBooleanExtra(EXTRA_OPEN_SPLIT, false)) {
             launcher?.openSplit()
         } else if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             when (HomeKeyRuntime.onHomeIntent(Prefs(this))) {

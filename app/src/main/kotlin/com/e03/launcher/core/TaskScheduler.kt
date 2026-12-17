@@ -64,8 +64,8 @@ object TaskScheduler {
             ScheduledTasks.ACTION_APP -> {
                 if (task.target.isBlank()) return
                 if (SplitScreen.onDemand(task.target) && task.target == SplitScreen.resolvePackage(app, Prefs(app).splitAppPkg)) {
-                    val split = Intent(app, MainActivity::class.java).setAction(ACTION_OPEN_SPLIT)
-                    runCatching { app.startActivity(split.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    val split = MainActivity.homeIntent(app, openSplit = true)
+                    runCatching { app.startActivity(split) }
                     return
                 }
                 val intent = runCatching { app.packageManager.getLaunchIntentForPackage(task.target) }.getOrNull() ?: run {

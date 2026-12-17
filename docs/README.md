@@ -2,20 +2,20 @@
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.26.3`（`versionCode 33`）
+- 版本：`0.26.4`（`versionCode 34`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
-- 更新：2026-12-17
+- 更新：2026-12-18
 
 ## 文档清单
 
 | 文档 | 内容 |
 |------|------|
-| [../README.md](../README.md) | 项目概览、v0.24.0 要点、当前状态、功能一览、快速开始、目录结构与已知限制 |
+| [../README.md](../README.md) | 项目概览、v0.26.4 要点、当前状态、功能一览、快速开始、目录结构与已知限制 |
 | [配置.md](./配置.md) | SDK/工具链、签名密钥、三变体（公签证书 / uid 1000）、云端服务配置 §4.1、平台识别、Prefs 键表、MuMu/AVD、Manifest 权限（含 `INSTALL_PACKAGES`）、资源与发版清单 |
-| [接口文档.md](./接口文档.md) | 分层结构、页面与交互、**v0.24.3 卸载回调修复与 ADB 真机联调增强**、CloudApi/CloudCenter 云端应用与在线更新、MapEmbed/SplitLaunchPolicy、CardLayout、权限自检、AppManager/应用管理/自启动管理、Dock、媒体、SystemOps、360 独立开关、方控媒体键、开机启动应用、DIM 投屏、VehicleAuto、Wallpapers、Prefs、日志规范、单测（74 条/14 类） |
-| [调研案例.md](./调研案例.md) | E03 打包配置结论、60 个开源案例速览、v0.24.0 云端应用商店/在线更新 56 例、v0.24.2 抽屉长按菜单 18 例、**v0.24.3 真机联调（ADB 增强 + 非 ADB 方案 72 例）**、许可声明 |
-| [验收对照.md](./验收对照.md) | **v0.24.3 卸载误报修复/ADB 真机联调/调研验收**、历史版本结果、自动化检查、MuMu 实测、已知限制、真机验收清单 |
-| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（v0.26.3 → v0.1.0） |
+| [接口文档.md](./接口文档.md) | 分层结构、页面与交互、**v0.26.4 状态栏高度与桌面单任务归一化**、v0.26.3 分屏加载占位与打包、v0.24.3 卸载回调修复与 ADB 真机联调、CloudApi/CloudCenter、MapEmbed/SplitLaunchPolicy、CardLayout、权限自检、AppManager/应用管理/自启动管理、Dock、媒体、SystemOps、360 独立开关、方控媒体键、开机启动应用、DIM 投屏、VehicleAuto、Wallpapers、Prefs、日志规范、单测（92 条/17 类） |
+| [调研案例.md](./调研案例.md) | E03 打包配置结论、60 个开源案例速览、v0.24.0 云端应用商店/在线更新 56 例、v0.24.2 抽屉长按菜单 18 例、v0.24.3 真机联调 72 例、**v0.26.4 重复任务/标签与状态栏紧凑化调研**、许可声明 |
+| [验收对照.md](./验收对照.md) | **v0.26.4 状态栏适配与重复桌面标签修复验收**、历史版本结果、自动化检查、MuMu 实测、已知限制、真机验收清单 |
+| [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录（v0.26.4 → v0.1.0） |
 | [reference/dudu-e03-1.015017/README.md](./reference/dudu-e03-1.015017/README.md) | 嘟嘟桌面（领克专享 1.015017）APK 反编译参考资料归档；仅本地研究，不参与构建 |
 | [reference/appmanager-1.9.0-gongqian/README.md](./reference/appmanager-1.9.0-gongqian/README.md) | 应用管家 1.9.0 公签版解析：公签证书/101 项权限、应用/自启动/媒体授权、重启命令列表与本项目取舍 |
 | [reference/hywebview-3.7/README.md](./reference/hywebview-3.7/README.md) | HYWebview 3.7 解析：360 加固、环境检测 check.html（含 360 车机卫士/官方 OTA 包名）、悬浮菜单 18 项、组件与取舍 |
@@ -30,6 +30,17 @@
 - **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.23.1/00-verify-v0231.txt`（360 移除挡位联动/转向灯合并/设置页无参考来源标注/反编译归档）、`docs/evidence/v0.23.0/00-verify-v0230.txt`（360 全套独立开关/方控媒体键接管/开机启动应用/DIM 投屏/应用备份恢复/低风险车控）、`docs/evidence/v0.22.0/00-verify-v0220.txt`（Dock 重排/重启关机/音乐自启/环境优化/360 车速联动）、`docs/evidence/v0.21.0/00-verify-v0210.txt`（公签研究/应用管理/自启动/媒体自动授权/Dock 收起）、`docs/evidence/v0.20.0/00-verify-v0200.txt`（权限自检与一键申请）与 `docs/evidence/v0.19.0/00-verify-v0190.txt`（右侧分屏隔离/卡片新布局/日志 UI）
 
 ## 证据目录（`docs/evidence/`）
+
+### v0.26.4（`docs/evidence/v0.26.4/`，`00-verify-v0264.txt` + 5 张截图）
+
+| 文件 | 内容 |
+|------|------|
+| `00-verify-v0264.txt` | 状态栏 84→64 与适配范围、重复任务/标签根因与修复、MuMu 单任务日志、92 条单测/三变体构建与 SHA-256 |
+| `01-home-statusbar-64.png` | 首页：64 高状态栏与页面居中效果 |
+| `02-nav-card-64.png` | 导航页：卡片顶部 64、卡片高度 912、地图正常内嵌 |
+| `03-drawer-64.png` | 应用抽屉：面板对齐 64 状态栏、标题/网格上移 |
+| `04-recents-64.png` | 最近任务面板 64..932、居中内容无重叠 |
+| `05-settings-64.png` | 设置中心面板与 64 状态栏对齐 |
 
 ### v0.26.2
 

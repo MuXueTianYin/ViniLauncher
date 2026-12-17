@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import com.e03.launcher.core.DeskState
+import com.e03.launcher.core.Design
 import com.e03.launcher.core.Palette
 import com.e03.launcher.core.Skin
 import com.e03.launcher.ui.Icons
@@ -753,7 +754,7 @@ class NavPage(context: Context, private val state: DeskState) : View(context) {
         const val WIDTH = 1920f
         const val MARGIN = 20f
         const val GAP = 12f
-        const val CARD_TOP = 84f
+        const val CARD_TOP = Design.STATUS_BAR_H
         const val CARD_BOTTOM = 976f
         const val MAP_INNER_PAD = 6f
         const val INNER_PAD = 20f

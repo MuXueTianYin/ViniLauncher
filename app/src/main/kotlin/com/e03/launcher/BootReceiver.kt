@@ -27,8 +27,8 @@ class BootReceiver : BroadcastReceiver() {
         if (Prefs(context).bootAutostart) {
             runCatching {
                 context.startActivity(
-                    Intent(context, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    MainActivity.homeIntent(context)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 )
             }
         }

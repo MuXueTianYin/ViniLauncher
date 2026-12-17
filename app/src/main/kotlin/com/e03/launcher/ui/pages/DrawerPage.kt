@@ -59,12 +59,12 @@ class DrawerPage(
     private val onMutated: () -> Unit = {},
 ) : EditText(context) {
     private val prefs = Prefs(context)
-    private val panel = Ui.rect(48f, 84f, 1872f, 952f)
-    private val closeRect = Ui.rect(1680f, 120f, 1826f, 180f)
-    private val clearRect = Ui.rect(1360f, 120f, 1540f, 180f)
+    private val panel = Ui.rect(48f, 64f, 1872f, 952f)
+    private val closeRect = Ui.rect(1680f, 100f, 1826f, 160f)
+    private val clearRect = Ui.rect(1360f, 100f, 1540f, 160f)
     private val searchRect: RectF
-        get() = if (showClear) Ui.rect(820f, 120f, 1330f, 180f) else Ui.rect(1200f, 120f, 1650f, 180f)
-    private val gridClip = Ui.rect(84f, 218f, 1848f, 902f)
+        get() = if (showClear) Ui.rect(820f, 100f, 1330f, 160f) else Ui.rect(1200f, 100f, 1650f, 160f)
+    private val gridClip = Ui.rect(84f, 198f, 1848f, 902f)
     private val cellHits = ArrayList<Pair<RectF, InstalledApp>>()
     private val clipPath = Path()
 
@@ -194,13 +194,13 @@ class DrawerPage(
         Ui.card(canvas, panel, 44f, strong = true)
 
         val pickMode = onPick != null
-        Ui.text(canvas, Ui.fitText(pickTitle.ifEmpty { "全部应用" }, 44f, 660f, bold = true), 108f, 150f, 44f, p.text, bold = true)
+        Ui.text(canvas, Ui.fitText(pickTitle.ifEmpty { "全部应用" }, 44f, 660f, bold = true), 108f, 130f, 44f, p.text, bold = true)
         val subtitle = if (pickMode) {
             "共 ${apps.size} 个应用 · 点击选择，可输入关键字搜索"
         } else {
             "共 ${apps.size} 个应用 · 点击启动，长按图标可管理，支持搜索"
         }
-        Ui.text(canvas, subtitle, 108f, 198f, 20f, p.textDim)
+        Ui.text(canvas, subtitle, 108f, 178f, 20f, p.textDim)
 
         // 居中/右侧磨砂搜索栏
         Ui.pill(canvas, searchRect, p.surfaceSoft, p.stroke)
@@ -233,7 +233,7 @@ class DrawerPage(
         val cellW = 276f
         val cellH = 220f
         val startX = 87f
-        val startY = 226f
+        val startY = 206f
         val viewportBottom = gridClip.bottom
         val rows = ceil(shown.size / cols.toFloat()).toInt()
         val contentH = if (rows == 0) 0f else rows * cellH + (rows - 1) * gapY

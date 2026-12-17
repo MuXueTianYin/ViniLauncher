@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import com.e03.launcher.core.Design
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.RecentTasks
 import com.e03.launcher.core.Skin
@@ -30,9 +31,9 @@ class RecentsPage(
 ) : View(context) {
     private companion object {
         const val PANEL_LEFT = 100f
-        const val PANEL_TOP = 84f
+        const val PANEL_TOP = Design.STATUS_BAR_H
         const val PANEL_W = 1720f
-        const val PANEL_H = 848f
+        const val PANEL_H = 868f
         const val PAD = 40f
         const val COLS = 4
         const val GAP = 20f

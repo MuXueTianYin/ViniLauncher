@@ -398,14 +398,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onSettings = { openSettings() }
             onMode = { cycleDriveMode() }
         }
-        addChild(status, 0, 0, Design.W, 84)
+        addChild(status, 0, 0, Design.W, Design.STATUS_BAR_H.toInt())
 
         dots = PageDotsView(context).apply {
             count = PAGE_COUNT
             index = PAGE_SCENE
             onSelect = { showPage(it, userEntry = true) }
         }
-        addChild(dots, 886, 14, 148, 52)
+        addChild(dots, 886, ((Design.STATUS_BAR_H - 52f) / 2f).toInt(), 148, 52)
 
         dock = DockBarView(context, state).apply {
             collapsed = prefs.dockCollapsed
@@ -877,8 +877,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun bringLauncherFront() {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        val intent = MainActivity.homeIntent(context).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         if (runCatching { context.startActivity(intent) }.isFailure) {
             runCatching {
@@ -2167,7 +2167,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (scale <= 0f) return false
         val topOffset = (height - Design.H * scale) / 2f
         val yDesign = (yPx - topOffset) / scale
-        return yDesign in 84f..984f
+        return yDesign in Design.STATUS_BAR_H..984f
     }
 
     /**

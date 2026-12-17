@@ -66,7 +66,7 @@ class LauncherBackendService : Service() {
             val channel = NotificationChannel(CHANNEL_ID, "桌面后台", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
-        val intent = Intent(this, MainActivity::class.java)
+        val intent = MainActivity.homeIntent(this)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pending = PendingIntent.getActivity(this, 0, intent, flags or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

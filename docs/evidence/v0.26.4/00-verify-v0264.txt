@@ -1,0 +1,70 @@
+# v0.26.4 本地检查记录（2026-12-18）
+
+## 1. 需求与实现
+
+1. 顶部状态栏高度 84 → 64 设计像素（约降低 24%），并适配依赖顶部区域的页面：
+   - `core/Design.kt` 新增 `STATUS_BAR_H = 64f` 统一口径。
+   - `ui/shell/ShellStatusBar.kt`：中心 `cy = 32`；齿轮圆心 (56,32) 半径 21（命中区 20..90 × 4..60）；驾驶模式胶囊 86..276 × 12..52；右侧城市/天气/WiFi/电量/时间同 `cy` 居中。
+   - `ui/LauncherView.kt`：状态栏视图高度 `STATUS_BAR_H`；页面指示胶囊 y 由 14 → 6（在 64 高内垂直居中）；首页壁纸横滑手势区顶部 84 → `STATUS_BAR_H`。
+   - `ui/pages/NavPage.kt`：`CARD_TOP` 84 → `STATUS_BAR_H`（地图/音乐卡高度 892 → 912，底边仍 976；内嵌虚拟屏区域随 `mapInnerRect()`/`mediaEmbedRect()` 自适应）。
+   - `ui/pages/DrawerPage.kt`：面板 48..1872 × 64..952；标题/搜索/关闭/清空行上移至 100..160，标题基线 130、副标题 178，网格裁剪 198..902，网格起始 y 206，底部提示 922 不变。
+   - `ui/pages/RecentsPage.kt`：`PANEL_TOP = STATUS_BAR_H`，`PANEL_H = 868`（面板底边保持 932）；标题、内存、网格随 `PANEL_TOP` 上移 20，归档按钮仍在 856..910。
+   - 设置中心面板原本即为 64 起始，与 64 状态栏对齐；其它浮层（面板顶部 68..116）无需改动。
+
+2. 顶部出现重复「E03桌面」标签（安卓侧重复任务）修复：
+   - 根因定位：
+     - MuMu 宿主标签由 Android 任务驱动：`RecentTaskMonitor` 通过 `VAddressShellNotifier#notifyOpenTab`（`uri=player/tab`，id=`task:<id>`）为新任务建标签，`notifyCloseTab` 在任务移除时关闭标签。
+     - 复现：force-stop 后仅剩无任务；`am start -n com.e03.launcher/.MainActivity` 以非 HOME 方式创建标准任务 `type=standard`（`launcher:false, newTask:true`）；随后 `KEYCODE_HOME` 因桌面是默认 HOME 而新建 `type=home` 任务（`launcher:true`），两任务各自一个 Activity 实例与窗口，MuMu 顶部显示两个「E03桌面」标签。
+     - 反向路径同样验证：先 HOME 创建 home 任务后，LAUNCHER/显式启动会复用 home 任务，不会新建标准任务；问题只出在**先出现非 HOME 标准任务**（MuMu 商店安装后自动用 LAUNCHER 打开、显式启动、自动任务/通知等在 home 任务建立之前）。
+   - 修复（`MainActivity.kt`、`BootReceiver.kt`、`LauncherBackendService.kt`、`TaskScheduler.kt`、`LauncherView.kt`）：
+     - `MainActivity.homeIntent(context, openSplit)`：`ACTION_MAIN + CATEGORY_HOME + 显式组件 + NEW_TASK`（自动任务通过 `EXTRA_OPEN_SPLIT` / 旧 `ACTION_OPEN_SPLIT` 保留分屏打开）。
+     - 开机自启、通知 PendingIntent、自动任务、Dock 回桌面 `bringLauncherFront` 均改用 `homeIntent`。
+     - `MainActivity.onCreate`：非 HOME 意图（LAUNCHER/显式组件/旧自动任务）先 `startActivity(homeIntent)` 转入 HOME 任务再 `finishAndRemoveTask()` 结束当前标准任务；HOME 意图启动时调用 `collapseDuplicateTasks()` 清理同包遗留任务。
+     - `collapseDuplicateTasks()` 使用 `ActivityManager.appTasks` 并**按 `baseActivity/topActivity.packageName == packageName` 过滤**（曾验证：system 共享 uid 1000 时 `appTasks` 会包含其它 uid 1000 应用任务，必须过滤，否则误删无关任务）。
+     - `onNewIntent`：HOME 意图时同样清理重复任务；支持 `EXTRA_OPEN_SPLIT`。
+   - 验证记录（MuMu 实例 3「车机测试」，Android 12，adb `emulator-5560`，1600×900）：
+     - HOME 启动：`am stack list` 仅 1 个 home 任务（Launcher；例 taskId=832 / 841）；日志 `notifyOpenTab ... id:"task:832" launcher:true` 仅一条残留任务 tab。
+     - 显式非 HOME 启动：`am start -n ...` → 标准任务 833 短暂建立（`notifyOpenTab launcher:false newTask:true`）→ 日志 `E03/Sys 桌面任务归一化：转入 HOME 任务 action=null taskId=833` → home 任务 835 建立（`launcher:true`）→ `notifyCloseTab task:833`；`am stack list` 仅剩 home 任务 835；再按 HOME 仍为 835。
+     - LAUNCHER 意图启动（模拟 MuMu 商店/外部图标）：标准任务 837 → 关闭；home 任务 839 唯一；`notifyCloseTab task:837`；HOME 后仍为 839。
+     - `--activity-multiple-task`：由现有 home 任务 839 接收，未产生第二任务；HOME 后仍 839。
+     - 最终安装 `0.26.4-system`（versionCode 34，uid 1000）后：`am stack list` 仅 taskId=841 type=home 的 com.e03.launcher；`dumpsys window windows` 仅 1 个 MainActivity 窗口；日志仅 task:841 的 E03桌面 tab（旧 task:839 安装时 `notifyCloseTab`）。
+
+## 2. 调研依据
+
+- Android Developers《任务和返回堆栈》：singleTask / HOME 任务行为。
+- MuMu `RecentTaskMonitor` 日志对照：`VAddressShellNotifier#notifyOpenTab` / `notifyCloseTab`（`uri=player/tab`，id=`task:<taskId>`），项目原 `MapEmbed.closeNemuTabsOnRight()` 已采用同协议关闭误开标签。
+- Pixel/Launcher3 类桌面应用惯例：HOME 入口使用 `ACTION_MAIN + CATEGORY_HOME`，内部拉起桌面使用 HOME 同等意图，避免与 LAUNCHER 标准任务分裂。
+- 状态栏高度参考：CarPlay safe area/紧凑状态栏与 macOS 顶部菜单栏比例，车机需保留足够触控目标（齿轮命中 70×56、驾驶模式胶囊 190×40、页面胶囊 134×36 均保持 ≥48px 设计触控尺度）。
+
+## 3. 构建与单测
+
+```
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline
+BUILD SUCCESSFUL
+JVM 单测：92 条 / 17 类全部通过，failures=0 errors=0
+```
+
+| 产物 | 大小 | SHA-256 |
+|---|---:|---|
+| `apk/debug/viniLauncher.apk` | 5,858,512 B | `11ac9d915d1343e6458987a1423c5ebaa87ffe83e1c2213f5fb2ccab6f95a501` |
+| `apk/release/viniLauncher.apk` | 4,461,537 B | `d8fe5b5d34d49cdb4a3802c5ffa9d307a15e7e94097a096c4c48acc7ce72e673` |
+| `apk/system/viniLauncher.apk` | 4,462,833 B | `8b44829109b8ddb4880db415c9f38db02306d39aad5d77772f852c742fc36df9` |
+| `apk/release/viniLauncher-车机版.apk` | 4,462,833 B | `8b44829109b8ddb4880db415c9f38db02306d39aad5d77772f852c742fc36df9` |
+
+`verifyCarPackage` 通过（system 与车机副本同字节，验签同一平台证书）。
+
+## 4. 设备实测与截图（MuMu 实例 3，emulator-5560，Android 12，1600×900）
+
+安装 `apk/system/viniLauncher.apk` 覆盖 0.26.3 → `versionCode=34` / `versionName=0.26.4-system` / `userId=1000`。
+
+- 01-home-statusbar-64.png：状态栏高度缩小，齿轮/驾驶模式/页面胶囊/天气时间垂直居中；首页日期/时钟/歌词/卡片无重叠。
+- 02-nav-card-64.png：第二页卡片顶部从 84 上移到 64，高德内嵌区域随高度扩大，6px 细边框保留；分屏运行正常。
+- 03-drawer-64.png：应用抽屉面板从 64 起始，标题/搜索/网格上移 20，未遮挡状态栏，网格显示与滚动正常。
+- 04-recents-64.png：最近任务面板 64..932，标题/内存/7 个任务网格正常，底部「清空」按钮位置保持。
+- 05-settings-64.png：设置中心面板与 64 状态栏对齐，内容无遮挡。
+
+## 5. 未覆盖 / 限制
+
+- Android 9/10 AVD 与 E03 实车未连接本轮未回归；`homeIntent` 为标准官方 Intent 用法（minSdk 28 可编译运行），实车 HOME 行为建议在真机按 §6 再复核。
+- MuMu 宿主标签栏在非首次（安装后自动 LAUNCHER 打开）路径会有极短暂的标准任务建/关（约 24ms，日志 open→close），最终只保留一个 home 任务与一个标签；实车不存在 MuMu 宿主标签层，仅保留单任务单实例收益。
+- 测试期间一次早期实现因未按包名过滤 `appTasks` 误清除了同 uid 1000 的其他任务（已修复并重新验证，最终版本日志无无关任务清理）。
