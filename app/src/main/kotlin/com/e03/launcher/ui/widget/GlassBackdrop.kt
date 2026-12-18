@@ -6,9 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.GlassFx
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.WallpaperLibrary
 import com.e03.launcher.core.Wallpapers
 
 /**
@@ -42,11 +42,7 @@ object GlassBackdrop {
         val src = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         if (!black) {
             val c = Canvas(src)
-            val custom = if (prefs.wallpaperCustom && CustomWallpaper.has(context)) {
-                CustomWallpaper.cachedForMode(context, night) ?: CustomWallpaper.loadForMode(context, night)
-            } else {
-                null
-            }
+            val custom = WallpaperLibrary.cachedActiveBitmap(prefs) ?: WallpaperLibrary.loadActiveBitmap(context, prefs)
             if (custom != null && !custom.isRecycled) {
                 WallpaperRenderer.drawCustom(c, custom, W.toFloat(), H.toFloat(), night)
             } else {

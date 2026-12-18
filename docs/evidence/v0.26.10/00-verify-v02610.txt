@@ -1,0 +1,40 @@
+2026-12-18 · 0.26.10 (40)
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline --console=plain
+BUILD SUCCESSFUL in 4s
+JUnit XML / Get-FileHash SHA256 / apksigner verify --verbose --print-certs / dumpsys package
+debug classes=20 tests=103 skipped=0 failures=0 errors=0
+debug 5291756 7D84998E1C851D9301C06FEDE5577380A9A78AF183F4120E13827E63D47C0991
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+release 4499309 D54C6C324AF0BC853CF478A5D0B86226AC28BC7C2EB017313C5DC9BE9BFA039C
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system 4500609 702113376859A0C5BA42DDC990AB0EE9D5CF51C0A42EBA4C9CF6B8C5AEC2A7DF
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+release/viniLauncher-车机版.apk 702113376859A0C5BA42DDC990AB0EE9D5CF51C0A42EBA4C9CF6B8C5AEC2A7DF
+userId=1000
+versionName=0.26.10-system
+versionCode=40 minSdk=28 targetSdk=29
+
+MuMu 12 · Android 12 · 1600×900 · 仅安装 system 版（platform 签名，uid 1000）
+新单测 WallpaperLibraryAndDayNightTest：DayNightSyncTest(4) + LightSensorPolicyTest(2) + WallpaperLibraryPureTest(4)
+1) 壁纸页：预设风景下新增「自定义壁纸 · N 项」网格（4 列卡片 + 480×270 缩略图 + 类型角标 + 删除按钮 + 选中描边与对勾），
+   空态显示「还没有自定义壁纸」；右上角「＋ 照片 / ＋ 视频 / ＋ 动图」导入入口；导入后立即选中并生效。
+   遗留 6 开关（wallpaperCustom / videoWallpaperEnabled / gifWallpaperEnabled 等）由 WallpaperLibrary.migrateLegacy 一次性迁移进图库。
+2) 文件选择器：路径文本 fitText 截断 + 头部 214px 分隔线，「↑ 上一级」移至右上 (1648,168)-(1782,204)，与路径不再重叠。
+3) 日夜模式：外观主题（日间/夜间/自动 + 琉璃质感）、自动同步方式 2×2 卡片（跟随时间 / 跟随高德 / 跟随光感 / 跟随车灯）、
+   状态卡（当前外观 + 系统时间 + 来源状态/降级提示）、主题色分组可滚动；无信号时自动降级跟随时间并在界面提示。
+   实机点选「跟随光感」：界面上状态显示「跟随光感 · 环境光传感器暂无采样，暂时跟随时间」。
+4) 实测流程（logcat 无 FATAL EXCEPTION）：
+   11:59:55 选择器选择 /storage/emulated/0/Download/test_wall.png -> 导入成功
+   11:59:55.908 自定义壁纸已导入 srcW=1920 srcH=1080 sample=1 bytes=50172 path=img_1797566395843.jpg
+   11:59:55.909 壁纸库：已导入 kind=IMAGE id=img_1797566395843.jpg bytes=50172 src=test_wall.png
+   导入后 3 项，选中项高亮并 toast「照片壁纸已导入」，当前壁纸显示「自定义 · 照片 · 12-18 11:59」，桌面背景实时切换为该图；
+   点预设卡恢复「预设 · 晴湾灯塔」；点已迁移动图卡切换为「自定义 · 动图 · 12-16 11:00」；
+   点卡片右上 × 删除导入项 -> 2 项 + toast「已删除壁纸」。
+   日夜模式点「跟随光感」状态变为降级提示，再点「跟随时间」恢复「跟随时间 · 06:00 日间 · 18:00 夜间」；
+   页面滚动到底部「拖动色带选色，或点「编辑」输入六位色号」完整可见，无重叠。
+证据截图：01-wallpaper-gallery.png / 02-picker-header.png / 03-daynight-sync.png /
+          04-daynight-light-fallback.png / 05-wallpaper-preset.png / 06-wallpaper-delete.png
+未验证实车环境光传感器 / 大灯硬线信号（仅验证降级与 2101249/2101250 映射单测）、长时间多壁纸滚动性能（缩略图 LRU 48 + 磁盘缓存）。

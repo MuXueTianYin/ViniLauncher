@@ -30,9 +30,24 @@ class Prefs(context: Context) {
             sp.edit().putString(KEY_THEME_MODE, mode).putBoolean(KEY_NIGHT, mode == Themes.MODE_NIGHT).apply()
         }
 
-    /** 当前实际生效的日/夜（自动模式按本地时间实时计算）。 */
+    /** 自动模式下的日夜同步方式：time / amap / light / headlight（v0.26.10）。 */
+    var themeAutoSource: String
+        get() = DayNightSync.normalize(sp.getString(KEY_THEME_AUTO_SOURCE, DayNightSync.SOURCE_TIME))
+        set(value) { sp.edit().putString(KEY_THEME_AUTO_SOURCE, DayNightSync.normalize(value)).apply() }
+
+    /** 当前实际生效的日/夜（自动模式按同步方式实时计算，信号缺失回退时间）。 */
     var nightMode: Boolean
-        get() = Themes.resolveNight(themeMode, Themes.minuteNow(), sp.getBoolean(KEY_NIGHT, false))
+        get() {
+            val mode = themeMode
+            if (mode != Themes.MODE_AUTO) return Themes.resolveNight(mode, 0, false)
+            return DayNightSync.resolve(
+                source = themeAutoSource,
+                minuteOfDay = Themes.minuteNow(),
+                amapNight = com.e03.launcher.core.live.AmapNavBridge.night,
+                lightDark = com.e03.launcher.core.live.LightSensorBridge.dark,
+                headlightNight = com.e03.launcher.core.live.VehicleBridge.carNight,
+            ).night
+        }
         set(value) { themeMode = if (value) Themes.MODE_NIGHT else Themes.MODE_DAY }
 
     /** 未设置时使用云蓝，旧值 0 保持日夜青碧。 */
@@ -331,6 +346,11 @@ class Prefs(context: Context) {
             .let { if (it in Wallpapers.SPECS.indices) it else Wallpapers.DEFAULT_INDEX }
         set(v) = sp.edit().putInt("design_wallpaper_index", v).apply()
 
+    /** 壁纸库当前生效条目 id（空 = 使用预设风景 [wallpaper]）；旧版 6 个开关仅用于 [WallpaperLibrary.migrateLegacy]。 */
+    var wallpaperLibraryId: String
+        get() = sp.getString("design_wallpaper_library_id", "").orEmpty()
+        set(v) = sp.edit().putString("design_wallpaper_library_id", v).apply()
+
     var wallpaperDefaultDayNight: Boolean
         get() = sp.getBoolean("design_wallpaper_default_daynight", true)
         set(v) = sp.edit().putBoolean("design_wallpaper_default_daynight", v).apply()
@@ -525,6 +545,7 @@ class Prefs(context: Context) {
         const val DEFAULT_TANK_LITERS = "50"
         const val KEY_NIGHT = "night_mode"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_THEME_AUTO_SOURCE = "theme_auto_source"
         const val KEY_OVERRIDE = "platform_override"
         const val KEY_RECENT_LOCKED = "recent_locked"
         const val ACTION_DRIVE_MODE = 0

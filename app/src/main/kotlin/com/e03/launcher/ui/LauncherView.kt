@@ -25,7 +25,6 @@ import com.e03.launcher.MainActivity
 import com.e03.launcher.core.AdbAutoStart
 import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
-import com.e03.launcher.core.CustomWallpaper
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
 import com.e03.launcher.core.extrapolatePositionMs
@@ -49,14 +48,15 @@ import com.e03.launcher.core.TripLedgerStore
 import com.e03.launcher.core.TripSignals
 import com.e03.launcher.core.VideoProbe
 import com.e03.launcher.core.VideoSpec
-import com.e03.launcher.core.VideoWallpaper
 import com.e03.launcher.core.WallpaperCarousel
+import com.e03.launcher.core.WallpaperLibrary
 import com.e03.launcher.core.Wallpapers
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.AmapNavBridge
+import com.e03.launcher.core.live.LightSensorBridge
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.live.WeatherBridge
@@ -252,6 +252,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     init {
+        WallpaperLibrary.migrateLegacy(context, prefs)
         applyCardStyle()
         cardPreset = cardStore.load()
         mediaBridge.onSessionStateChanged = {
@@ -500,6 +501,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         AmapNavBridge.start(context)
+        LightSensorBridge.start(context)
         HomeKeyRuntime.start(context, prefs)
         registerPackageWatcher()
         handler.removeCallbacks(ticker)
@@ -512,6 +514,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         handler.removeCallbacks(prewarmRunnable)
         unregisterPackageWatcher()
         AmapNavBridge.stop(context)
+        LightSensorBridge.stop()
         super.onDetachedFromWindow()
     }
 
@@ -698,13 +701,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun checkAutoTheme() {
         if (prefs.themeMode != Themes.MODE_AUTO) return
         val now = prefs.nightMode
-        if (now == appliedNight) return
+        if (now == appliedNight) {
+            (overlay as? SettingsCenter)?.invalidate()
+            return
+        }
         appliedNight = now
         applyCardStyle()
         applyWallpaper()
         refreshAll()
         (overlay as? SettingsCenter)?.invalidate()
-        Logx.i(LogTags.SYS, "自动主题切换", "night" to now, "minute" to Themes.minuteNow())
+        Logx.i(LogTags.SYS, "自动主题切换", "night" to now, "source" to prefs.themeAutoSource, "minute" to Themes.minuteNow())
     }
 
     // ---------------------------------------------------------------- 底部 Dock 常驻悬浮窗（参考嘟嘟会员底座）
@@ -990,19 +996,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (refreshGlass) GlassBackdrop.update(context, prefs, appliedNight, Skin.glass, background.videoActive)
     }
 
-    /** 根据偏好与文件状态切换 GIF 动图 / 视频 / 自定义静态 / 预设风景 壁纸（优先级：GIF > 视频 > 自定义 > 预设）。 */
+    /** 按壁纸库生效条目切换：动图 / 视频 / 照片（[WallpaperLibrary.active]），未选中或文件丢失回退预设风景。 */
     private fun applyWallpaper() {
         val night = prefs.nightMode
-        val gifFile = if (prefs.gifWallpaperEnabled) {
-            VideoSpec.chooseFile(GifWallpaper.dayFile(context), GifWallpaper.nightFile(context), night)
-        } else {
-            null
+        if (prefs.wallpaperLibraryId.isNotEmpty() && WallpaperLibrary.active(context, prefs) == null) {
+            prefs.wallpaperLibraryId = ""
         }
-        val videoFile = if (gifFile == null && prefs.videoWallpaperEnabled) {
-            VideoSpec.chooseFile(VideoWallpaper.dayFile(context), VideoWallpaper.nightFile(context), night)
-        } else {
-            null
-        }
+        val active = WallpaperLibrary.active(context, prefs)
+        val gifFile = active?.takeIf { it.kind == WallpaperLibrary.Kind.GIF }?.file
+        val videoFile = active?.takeIf { it.kind == WallpaperLibrary.Kind.VIDEO }?.file
         if (gifFile != null) {
             stopVideoWallpaper()
             background.videoActive = false
@@ -1101,7 +1103,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val elapsed = now - carouselSwitchedAt
         if (!WallpaperCarousel.shouldSwitch(true, elapsed, prefs.wallpaperCarouselIntervalSec, false)) return
         carouselSwitchedAt = now
-        if (prefs.wallpaperCustom && CustomWallpaper.has(context)) return
+        if (WallpaperLibrary.active(context, prefs) != null) return
         val next = WallpaperCarousel.nextIndex(prefs.wallpaper, Wallpapers.COUNT)
         prefs.wallpaper = next
         Logx.i(LogTags.SCENE, "壁纸轮播切换", "to" to next, "intervalSec" to prefs.wallpaperCarouselIntervalSec)
@@ -1110,16 +1112,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** 首页横滑切换预设壁纸（9 张循环）：动态壁纸（视频/GIF）生效时禁用横滑，避免被静态预设覆盖；不弹文字提示。 */
     private fun switchWallpaperBySwipe(step: Int) {
-        val dynamicActive = (prefs.videoWallpaperEnabled && VideoWallpaper.has(context)) ||
-            (prefs.gifWallpaperEnabled && GifWallpaper.has(context))
-        if (dynamicActive) {
+        val activeKind = WallpaperLibrary.active(context, prefs)?.kind
+        if (activeKind == WallpaperLibrary.Kind.VIDEO || activeKind == WallpaperLibrary.Kind.GIF) {
             Logx.d(LogTags.SCENE, "横滑切换壁纸跳过：当前为动态壁纸")
             return
         }
         val next = if (step > 0) Wallpapers.next(prefs.wallpaper) else Wallpapers.prev(prefs.wallpaper)
         prefs.wallpaper = next
-        prefs.wallpaperDefaultDayNight = false
-        prefs.wallpaperCustom = false
+        prefs.wallpaperDefaultDayNight = true
+        prefs.wallpaperLibraryId = ""
         carouselSwitchedAt = SystemClock.uptimeMillis()
         applyWallpaper()
         refreshAll()
@@ -1849,9 +1850,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 applyWallpaper()
                 refreshAll()
             },
-            onPickImage = { night -> (context as? MainActivity)?.startWallpaperImport(night) },
-            onPickVideo = { night -> (context as? MainActivity)?.startVideoWallpaperImport(night) },
-            onPickGif = { night -> (context as? MainActivity)?.startGifWallpaperImport(night) },
+            onPickImage = { (context as? MainActivity)?.startWallpaperImport() },
+            onPickVideo = { (context as? MainActivity)?.startVideoWallpaperImport() },
+            onPickGif = { (context as? MainActivity)?.startGifWallpaperImport() },
             onPickSplitApp = { openSplitAppPicker(fromSettings = true) },
             onSplitAppChanged = { refreshSplitTarget(restart = true) },
             onPickRightApp = { openRightAppPicker(fromSettings = true) },
@@ -1949,39 +1950,38 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     // ---------------------------------------------------------------- 壁纸导入（系统选择器 / 应用内库）
 
-    fun onWallpaperPicked(uri: Uri?, night: Boolean) {
+    /** 系统相册选图回调（旧入口兼容）：导入到壁纸库并自动设为当前生效。 */
+    fun onWallpaperPicked(uri: Uri?) {
         if (uri == null) {
             toast("已取消导入壁纸")
             return
         }
-        toast(if (night) "正在导入夜间静态壁纸…" else "正在导入静态壁纸…")
+        toast("正在导入静态壁纸…")
         Thread {
             val app = context.applicationContext
-            val ok = CustomWallpaper.importFromUri(app, uri, night)
+            val item = WallpaperLibrary.importFromUri(app, uri, WallpaperLibrary.Kind.IMAGE)
             handler.post {
-                if (ok) {
+                if (item != null) {
+                    prefs.wallpaperLibraryId = item.id
                     prefs.wallpaperDefaultDayNight = false
-                    prefs.wallpaperCustom = true
-                    prefs.videoWallpaperEnabled = false
-                    prefs.videoWallpaper = false
                     applyWallpaper()
-                    toast(if (night) "夜间静态壁纸已导入" else "日间静态壁纸已导入")
+                    toast("照片壁纸已导入")
                 } else {
-                    toast("导入失败：${CustomWallpaper.lastError ?: "这张图片解不出来"}")
+                    toast("导入失败：${WallpaperLibrary.lastError ?: "这张图片解不出来"}")
                 }
             }
         }.start()
     }
 
     /** 壁纸导入：静态图片 / 视频 / GIF 动图共用应用内选择器（先看规格，再按目录浏览缩略图/大小）。 */
-    fun openWallpaperFilePicker(kind: WallpaperPickerPage.Kind, night: Boolean) {
+    fun openWallpaperFilePicker(kind: WallpaperPickerPage.Kind) {
         closeOverlay(immediate = true)
         showOverlay(
             WallpaperPickerPage(
                 context = context,
                 onPick = { path ->
                     closeOverlay(immediate = true)
-                    importFromLibrary(File(path), kind, night)
+                    importFromLibrary(File(path), kind)
                     openSettings(initialKey = "wallpaper")
                 },
                 onClose = {
@@ -1993,7 +1993,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
-    private fun importFromLibrary(file: File, kind: WallpaperPickerPage.Kind, night: Boolean) {
+    private fun importFromLibrary(file: File, kind: WallpaperPickerPage.Kind) {
         if (kind == WallpaperPickerPage.Kind.GIF && file.length() > GifWallpaper.MAX_BYTES) {
             toast("动图超过 5MB")
             return
@@ -2002,9 +2002,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
             toast("视频文件超过 500MB")
             return
         }
+        val libKind = when (kind) {
+            WallpaperPickerPage.Kind.IMAGE -> WallpaperLibrary.Kind.IMAGE
+            WallpaperPickerPage.Kind.VIDEO -> WallpaperLibrary.Kind.VIDEO
+            WallpaperPickerPage.Kind.GIF -> WallpaperLibrary.Kind.GIF
+        }
         toast(
             when (kind) {
-                WallpaperPickerPage.Kind.IMAGE -> "正在导入静态壁纸…"
+                WallpaperPickerPage.Kind.IMAGE -> "正在导入照片壁纸…"
                 WallpaperPickerPage.Kind.VIDEO -> "正在导入视频壁纸…"
                 WallpaperPickerPage.Kind.GIF -> "正在导入动图壁纸…"
             },
@@ -2012,43 +2017,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
         Thread {
             val app = context.applicationContext
             val verdict = if (kind == WallpaperPickerPage.Kind.VIDEO) VideoProbe.validate(file) else null
-            val ok = when (kind) {
-                WallpaperPickerPage.Kind.IMAGE -> CustomWallpaper.importFromFile(app, file, night)
-                WallpaperPickerPage.Kind.VIDEO ->
-                    verdict !is VideoSpec.Verdict.Reject && VideoWallpaper.importFromFile(app, file, night)
-                WallpaperPickerPage.Kind.GIF -> GifWallpaper.importFromFile(app, file, night)
-            }
+            val item = if (verdict is VideoSpec.Verdict.Reject) null else WallpaperLibrary.importFromFile(app, file, libKind)
             handler.post {
-                if (ok) {
-                    when (kind) {
-                        WallpaperPickerPage.Kind.IMAGE -> {
-                            prefs.wallpaperDefaultDayNight = false
-                            prefs.wallpaperCustom = true
-                            prefs.videoWallpaperEnabled = false
-                            prefs.videoWallpaper = false
-                            prefs.gifWallpaperEnabled = false
-                            prefs.gifWallpaper = false
-                        }
-                        WallpaperPickerPage.Kind.VIDEO -> {
-                            prefs.videoWallpaperEnabled = true
-                            prefs.videoWallpaper = true
-                            prefs.wallpaperCustom = false
-                            prefs.gifWallpaperEnabled = false
-                            prefs.gifWallpaper = false
-                            videoFailedFor = null
-                        }
-                        WallpaperPickerPage.Kind.GIF -> {
-                            prefs.gifWallpaperEnabled = true
-                            prefs.gifWallpaper = true
-                            prefs.wallpaperCustom = false
-                            prefs.videoWallpaperEnabled = false
-                            prefs.videoWallpaper = false
-                        }
-                    }
+                if (item != null) {
+                    prefs.wallpaperLibraryId = item.id
+                    prefs.wallpaperDefaultDayNight = false
+                    videoFailedFor = null
                     applyWallpaper()
                     toast(
                         when (kind) {
-                            WallpaperPickerPage.Kind.IMAGE -> "静态壁纸已导入"
+                            WallpaperPickerPage.Kind.IMAGE -> "照片壁纸已导入"
                             WallpaperPickerPage.Kind.VIDEO -> if (verdict is VideoSpec.Verdict.Warn) verdict.reason else "视频壁纸已导入"
                             WallpaperPickerPage.Kind.GIF -> "动图壁纸已导入"
                         },
@@ -2056,9 +2034,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 } else {
                     toast(
                         when (kind) {
-                            WallpaperPickerPage.Kind.IMAGE -> "导入失败：${CustomWallpaper.lastError ?: "这张图片解不出来"}"
+                            WallpaperPickerPage.Kind.IMAGE -> "导入失败：${WallpaperLibrary.lastError ?: "这张图片解不出来"}"
                             WallpaperPickerPage.Kind.VIDEO -> (verdict as? VideoSpec.Verdict.Reject)?.reason ?: "视频壁纸导入失败"
-                            WallpaperPickerPage.Kind.GIF -> "动图导入失败：${GifWallpaper.lastError ?: "无法解码"}"
+                            WallpaperPickerPage.Kind.GIF -> "动图导入失败：${WallpaperLibrary.lastError ?: "无法解码"}"
                         },
                     )
                 }

@@ -33,10 +33,9 @@ import com.e03.launcher.core.AdbSupport
 import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
-import com.e03.launcher.core.CustomWallpaper
+import com.e03.launcher.core.DayNightSync
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
-import com.e03.launcher.core.GifWallpaper
 import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.ImageLibrary
@@ -53,13 +52,14 @@ import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.SystemSettingsCatalog
 import com.e03.launcher.core.TaskScheduler
 import com.e03.launcher.core.Themes
-import com.e03.launcher.core.VideoSpec
-import com.e03.launcher.core.VideoWallpaper
 import com.e03.launcher.core.WallpaperCarousel
+import com.e03.launcher.core.WallpaperLibrary
 import com.e03.launcher.core.Wallpapers
 import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.RecentsSuppressor
+import com.e03.launcher.core.live.AmapNavBridge
 import com.e03.launcher.core.live.Camera360Link
+import com.e03.launcher.core.live.LightSensorBridge
 import com.e03.launcher.core.live.InstrumentCast
 import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.log.Diagnostics
@@ -97,9 +97,9 @@ class SettingsCenter(
     private val onSessionBridgeChanged: (Boolean) -> Unit,
     private val onUiPrefsChanged: () -> Unit,
     private val onWallpaperChanged: () -> Unit,
-    private val onPickImage: (Boolean) -> Unit,
-    private val onPickVideo: (Boolean) -> Unit,
-    private val onPickGif: (Boolean) -> Unit = {},
+    private val onPickImage: () -> Unit,
+    private val onPickVideo: () -> Unit,
+    private val onPickGif: () -> Unit = {},
     private val onPickSplitApp: () -> Unit = {},
     private val onSplitAppChanged: () -> Unit = {},
     private val onPickRightApp: () -> Unit = {},
@@ -149,6 +149,7 @@ class SettingsCenter(
     private var powerArmed = 0
     private var powerBusy = false
     private val powerSteps = ArrayList<String>()
+    private val thumbRequested = HashSet<String>()
     private var rightScroll = 0f
     private var rightMaxScroll = 0f
     private var rightTouchActive = false
@@ -422,12 +423,16 @@ class SettingsCenter(
         val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
         Ui.text(c, title, 460f, 100f, 44f, Skin.pal.text, bold = true)
-        // 360 环影 / 云端应用 / 关于 内容较多：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
-        if (selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about") {
+        // 内容较多的页（360 / 云端应用 / 关于 / 日夜 / 壁纸）：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
+        if (selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
+            selectedKey == "daynight" || selectedKey == "wallpaper"
+        ) {
             rightMaxScroll = when (selectedKey) {
                 "p360" -> 870f
                 "apkstore" -> apkStoreScrollMax()
-                else -> 180f
+                "about" -> 180f
+                "daynight" -> dayNightScrollMax()
+                else -> wallpaperScrollMax()
             }
             rightScroll = rightScroll.coerceIn(0f, rightMaxScroll)
             c.save()
@@ -438,7 +443,9 @@ class SettingsCenter(
             when (selectedKey) {
                 "p360" -> drawCamera360(c)
                 "apkstore" -> drawApkStore(c)
-                else -> drawAbout(c)
+                "about" -> drawAbout(c)
+                "daynight" -> drawDayNight(c)
+                else -> drawWallpaper(c)
             }
             scrollHitFilter = false
             hitOffsetY = 0f
@@ -1664,11 +1671,37 @@ class SettingsCenter(
         input.requestFocus()
     }
 
+    private fun dayNightScrollMax(): Float =
+        (DAYNIGHT_CONTENT_END + 16f - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
+
+    /** 自动同步状态说明：返回（已生效日/夜, 状态文案）。信号不可用时明确提示已回退时间。 */
+    private fun autoSyncStatus(source: String, night: Boolean): String {
+        val resolved = DayNightSync.resolve(
+            source = source,
+            minuteOfDay = Themes.minuteNow(),
+            amapNight = AmapNavBridge.night,
+            lightDark = LightSensorBridge.dark,
+            headlightNight = VehicleBridge.carNight,
+        )
+        return when (source) {
+            DayNightSync.SOURCE_AMAP -> if (resolved.fallback) "未收到高德日夜广播，暂时跟随时间" else "高德导航当前：${if (night) "夜间" else "日间"}"
+            DayNightSync.SOURCE_LIGHT -> if (resolved.fallback) {
+                if (LightSensorBridge.available) "环境光传感器暂无采样，暂时跟随时间" else "未检测到环境光传感器，暂时跟随时间"
+            } else {
+                val lux = LightSensorBridge.lux?.roundToInt()?.coerceAtLeast(0) ?: 0
+                "环境光 $lux lux · 已判定${if (night) "夜间" else "日间"}"
+            }
+            DayNightSync.SOURCE_HEADLIGHT -> if (resolved.fallback) "未检测到原车车灯/日夜信号，暂时跟随时间" else "原车日夜信号：${if (night) "夜间" else "日间"}"
+            else -> "06:00 日间 · 18:00 夜间"
+        }
+    }
+
     private fun drawDayNight(c: Canvas) {
         val p = Skin.pal
         val mode = prefs.themeMode
+        val autoSource = prefs.themeAutoSource
         section(c, "外观主题", 166f)
-        group(c, 186f, 382f)
+        group(c, 186f, 362f)
         Ui.text(c, "主题模式", 460f, 222f, 23f, p.text)
         Ui.pill(c, Ui.rect(1366f, 206f, 1856f, 282f), p.surfaceSoft)
         listOf(Themes.MODE_DAY, Themes.MODE_NIGHT, Themes.MODE_AUTO).forEachIndexed { index, next ->
@@ -1685,29 +1718,85 @@ class SettingsCenter(
         Ui.text(
             c,
             when (mode) {
-                Themes.MODE_AUTO -> "每天 06:00 切换到日间，18:00 切换到夜间"
+                Themes.MODE_AUTO -> "按下方同步方式自动切换日夜外观"
                 Themes.MODE_DAY -> "始终使用浅色外观"
                 else -> "始终使用深色外观"
             },
             460f,
-            264f,
+            262f,
             18f,
             p.textDim,
         )
-        line(c, 302f)
-        switchRow(c, 342f, "琉璃质感", prefs.glassTheme) {
+        line(c, 296f)
+        switchRow(c, 330f, "琉璃质感", prefs.glassTheme) {
             prefs.glassTheme = !prefs.glassTheme
             onCardStyleChanged()
             invalidate()
         }
 
-        section(c, "主题色", 414f)
-        group(c, 434f, 702f)
+        section(c, "自动同步方式", 404f)
+        group(c, 422f, 644f)
+        val cardW = 690f
+        val cardH = 88f
+        val syncIcons = mapOf(
+            DayNightSync.SOURCE_TIME to Icons.Kind.TIMER,
+            DayNightSync.SOURCE_AMAP to Icons.Kind.NAV,
+            DayNightSync.SOURCE_LIGHT to Icons.Kind.LIGHT,
+            DayNightSync.SOURCE_HEADLIGHT to Icons.Kind.CAR,
+        )
+        DayNightSync.SOURCES.forEachIndexed { index, source ->
+            val col = index % 2
+            val row = index / 2
+            val x = 460f + col * (cardW + 16f)
+            val y = 438f + row * (cardH + 14f)
+            val rect = Ui.rect(x, y, x + cardW, y + cardH)
+            val selected = source == autoSource
+            Ui.fillRound(c, rect, 20f, if (selected) p.accentSoft else Ui.withAlpha(p.text, if (p.dark) 0x1A else 0x0D))
+            Ui.strokeRound(c, rect, 20f, if (selected) p.accent else p.stroke, if (selected) 2f else 1.1f)
+            val cy = rect.centerY()
+            Ui.circle(c, x + 46f, cy, 24f, if (selected) p.accent else p.accentSoft)
+            Icons.draw(c, syncIcons[source] ?: Icons.Kind.TIMER, x + 46f, cy, 22f, if (selected) p.accentInk else p.accentLight)
+            Ui.text(c, DayNightSync.label(source), x + 84f, cy - 12f, 22f, p.text, bold = true)
+            Ui.text(c, DayNightSync.description(source), x + 84f, cy + 15f, 17f, p.textDim)
+            val radioX = rect.right - 34f
+            if (selected) {
+                Ui.circle(c, radioX, cy, 12f, p.accent)
+                Icons.draw(c, Icons.Kind.CHECK, radioX, cy, 13f, p.accentInk)
+            } else {
+                Ui.ring(c, radioX, cy, 11f, Ui.withAlpha(p.text, 0x55), 1.6f)
+            }
+            hit(rect) {
+                prefs.themeAutoSource = source
+                onThemeModeChange(Themes.MODE_AUTO)
+                invalidate()
+            }
+        }
+
+        val night = prefs.nightMode
+        group(c, 662f, 760f)
+        Ui.circle(c, 478f, 692f, 10f, if (night) p.accentLight else 0xFFFFB340.toInt())
+        Ui.text(c, "当前外观：${if (night) "夜间" else "日间"}", 500f, 692f, 20f, p.text, bold = true)
+        Ui.text(c, "系统时间 ${Themes.minuteNow() / 60} 时 ${"%02d".format(Themes.minuteNow() % 60)} 分", 1856f, 692f, 17f, p.textFaint, align = Ui.Align.RIGHT)
+        Ui.text(
+            c,
+            if (mode == Themes.MODE_AUTO) {
+                "${DayNightSync.label(autoSource)} · ${autoSyncStatus(autoSource, night)}"
+            } else {
+                "当前为手动主题模式；点选上方任一同步方式会自动切到「自动」"
+            },
+            460f,
+            728f,
+            17f,
+            p.textDim,
+        )
+
+        val oy = DAYNIGHT_THEME_OFFSET
+        section(c, "主题色", 800f)
+        group(c, 818f, 1086f)
         val current = prefs.accentColor
-        val night = p.dark
         Themes.PRESETS.forEachIndexed { i, preset ->
             val cx = 460f + (i + 0.5f) * 1396f / Themes.PRESETS.size
-            val cy = 496f
+            val cy = 496f + oy
             val color = Themes.swatchColor(preset, night)
             val selected = current == preset.color
             if (selected) Ui.ring(c, cx, cy, 36f, p.accentLight, 3f)
@@ -1716,15 +1805,15 @@ class SettingsCenter(
             if (selected) {
                 Icons.draw(c, Icons.Kind.CHECK, cx, cy, 26f, p.accentInk)
             }
-            Ui.text(c, preset.label, cx, 558f, 19f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
-            hit(Ui.rect(cx - 82f, 448f, cx + 82f, 582f)) {
+            Ui.text(c, preset.label, cx, 558f + oy, 19f, if (selected) p.text else p.textDim, bold = selected, align = Ui.Align.CENTER)
+            hit(Ui.rect(cx - 82f, 448f + oy, cx + 82f, 582f + oy)) {
                 onAccentChange(preset.color)
                 invalidate()
             }
         }
-        line(c, 590f)
-        Ui.text(c, "自定义", 460f, 646f, 22f, p.text)
-        val strip = hueStrip
+        line(c, 590f + oy)
+        Ui.text(c, "自定义", 460f, 646f + oy, 22f, p.text)
+        val strip = Ui.rect(hueStrip.left, hueStrip.top + oy, hueStrip.right, hueStrip.bottom + oy)
         val preview = if (current != 0) current else p.accent
         val hue = Themes.hueOf(preview)
         c.drawRoundRect(strip, 14f, 14f, huePaint)
@@ -1732,18 +1821,18 @@ class SettingsCenter(
         Ui.circle(c, knobX, strip.centerY() + 1f, 21f, 0x33000000)
         Ui.circle(c, knobX, strip.centerY(), 20f, 0xFFFFFFFF.toInt())
         Ui.ring(c, knobX, strip.centerY(), 20f, Ui.withAlpha(p.text, 0x66), 1.2f)
-        val editor = Ui.rect(1550f, 610f, 1856f, 682f)
+        val editor = Ui.rect(1550f, 610f + oy, 1856f, 682f + oy)
         Ui.pill(c, editor, p.surfaceSoft, p.stroke)
-        Ui.circle(c, 1592f, 646f, 20f, preview)
-        Ui.ring(c, 1592f, 646f, 20f, p.stroke, 1.2f)
-        Ui.text(c, Themes.toHex(preview), 1632f, 646f, 23f, p.text, bold = true)
-        Ui.text(c, "编辑", 1828f, 646f, 20f, p.textDim, align = Ui.Align.RIGHT)
+        Ui.circle(c, 1592f, 646f + oy, 20f, preview)
+        Ui.ring(c, 1592f, 646f + oy, 20f, p.stroke, 1.2f)
+        Ui.text(c, Themes.toHex(preview), 1632f, 646f + oy, 23f, p.text, bold = true)
+        Ui.text(c, "编辑", 1828f, 646f + oy, 20f, p.textDim, align = Ui.Align.RIGHT)
         hit(editor) { editAccent(preview) }
         sliders.add(SliderHit(strip, 0, 360, { v ->
             onAccentChange(Themes.hsvColor(v.toFloat(), 0.74f, 0.85f))
             invalidate()
         }))
-        Ui.text(c, "拖动色带选色，或点「编辑」输入六位色号。", 460f, 742f, 18f, p.textDim)
+        Ui.text(c, "拖动色带选色，或点「编辑」输入六位色号。", 460f, 742f + oy, 18f, p.textDim)
     }
 
     private fun drawAbout(c: Canvas) {
@@ -1920,230 +2009,165 @@ class SettingsCenter(
 
     // ---------------------------------------------------------------- 壁纸
 
-    private fun drawWallpaper(c: Canvas) {
-        val hasDayCustom = CustomWallpaper.hasDay(context)
-        val hasNightCustom = CustomWallpaper.hasNight(context)
-        val hasCustom = hasDayCustom || hasNightCustom
-        val hasDayVideo = VideoWallpaper.hasDay(context)
-        val hasNightVideo = VideoWallpaper.hasNight(context)
-        val hasVideo = hasDayVideo || hasNightVideo
-        val hasDayGif = GifWallpaper.hasDay(context)
-        val hasNightGif = GifWallpaper.hasNight(context)
-        val hasGif = hasDayGif || hasNightGif
-        val usingGif = prefs.gifWallpaperEnabled && hasGif
-        val usingVideo = !usingGif && prefs.videoWallpaperEnabled && hasVideo
-        val usingCustom = !usingGif && !usingVideo && prefs.wallpaperCustom && hasCustom
-        val usingDefault = !usingGif && !usingVideo && !usingCustom && prefs.wallpaperDefaultDayNight
-        val spec = Wallpapers.spec(prefs.wallpaper)
+    private fun wallpaperGridBottom(count: Int): Float {
+        if (count <= 0) return 600f
+        val rows = (count + WALL_COLS - 1) / WALL_COLS
+        return WALL_GRID_TOP + rows * WALL_CARD_H + (rows - 1) * WALL_GAP + 18f
+    }
 
-        section(c, "当前壁纸", 162f)
-        group(c, 180f, 266f)
-        valueRow(c, 202f, "当前生效", when {
-            usingGif -> "GIF 动图壁纸" + when {
-                hasDayGif && hasNightGif -> "（日夜双图）"
-                hasNightGif -> "（夜间版）"
-                else -> "（日间版）"
-            }
-            usingVideo -> "动态视频壁纸" + when {
-                hasDayVideo && hasNightVideo -> "（日夜双片）"
-                hasNightVideo -> "（夜间版）"
-                else -> "（日间版）"
-            }
-            usingCustom -> "自定义静态壁纸（" + when {
-                hasDayCustom && hasNightCustom -> "日夜双图"
-                hasNightCustom -> "夜间图"
-                else -> "日间图"
-            } + "）"
-            usingDefault -> "默认日夜壁纸 · ${spec.name}"
-            else -> "${spec.name} · ${spec.desc}"
-        })
-        switchRow(c, 242f, "使用默认壁纸（夜间自动调暗）", prefs.wallpaperDefaultDayNight) { on ->
-            prefs.wallpaperDefaultDayNight = on
-            if (on) usePresetWallpaper(keepDefaultDayNight = true)
-            onWallpaperChanged()
-            invalidate()
-        }
+    private fun wallpaperSectionY(count: Int): Float = wallpaperGridBottom(count) + 44f
 
-        section(c, "预设风景", 288f)
-        presetThumbnails(
-            c,
-            top = 310f,
-            night = Skin.pal.dark,
-            selectedIndex = if (usingGif || usingVideo || usingCustom || usingDefault) -1 else prefs.wallpaper,
-        ) { idx ->
-            prefs.wallpaper = idx
-            usePresetWallpaper(keepDefaultDayNight = false)
-            onWallpaperChanged()
-            invalidate()
-        }
+    private fun wallpaperContentEnd(count: Int): Float = wallpaperSectionY(count) + 122f
 
-        section(c, "自定义静态壁纸", 414f)
-        if (hasCustom && !usingCustom && !usingVideo && !usingGif) {
-            val useRect = Ui.rect(1626f, 396f, 1856f, 432f)
-            Ui.fillRound(c, useRect, 18f, Skin.pal.accentSoft)
-            Ui.text(c, "使用自定义壁纸", useRect.centerX(), useRect.centerY(), 19f, Skin.pal.accentLight, bold = true, align = Ui.Align.CENTER)
-            hit(useRect) {
-                prefs.wallpaperCustom = true
-                prefs.wallpaperDefaultDayNight = false
-                prefs.videoWallpaperEnabled = false
-                prefs.videoWallpaper = false
-                prefs.gifWallpaperEnabled = false
-                prefs.gifWallpaper = false
-                onWallpaperChanged()
+    private fun wallpaperScrollMax(): Float =
+        (wallpaperContentEnd(WallpaperLibrary.items(context).size) + 16f - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
+
+    /** 后台生成壁纸库缩略图（每个条目最多排队一次），完成后回主线程刷新。 */
+    private fun requestThumb(item: WallpaperLibrary.Item) {
+        if (!thumbRequested.add(item.id)) return
+        Thread({
+            runCatching { WallpaperLibrary.ensureThumb(context.applicationContext, item) }
+            post {
+                thumbRequested.remove(item.id)
                 invalidate()
             }
-        }
-        group(c, 434f, 528f)
-        actionRow(c, 460f, "日间静态图", if (hasDayCustom) "已导入" else "未导入", buildList {
-            add("导入" to { onPickImage(false) })
-            if (hasDayCustom) {
-                add("删除" to {
-                    CustomWallpaper.resetDay(context)
-                    if (!CustomWallpaper.has(context)) prefs.wallpaperCustom = false
-                    onWallpaperChanged()
-                    invalidate()
-                })
-            }
-        })
-        actionRow(c, 502f, "夜间静态图", if (hasNightCustom) "已导入" else "未导入（夜间沿用日间）", buildList {
-            add("导入" to { onPickImage(true) })
-            if (hasNightCustom) {
-                add("删除" to {
-                    CustomWallpaper.resetNight(context)
-                    if (!CustomWallpaper.has(context)) prefs.wallpaperCustom = false
-                    onWallpaperChanged()
-                    invalidate()
-                })
-            }
-        })
+        }, "wallpaper-thumb").apply { isDaemon = true }.start()
+    }
 
-        section(c, "动态视频壁纸", 550f)
-        group(c, 568f, 714f)
-        switchRow(c, 600f, "启用视频壁纸", usingVideo) { on ->
-            if (on && !hasVideo) {
-                toast("请先导入视频壁纸")
-                return@switchRow
-            }
-            prefs.videoWallpaperEnabled = on
-            prefs.videoWallpaper = on
-            if (on) {
-                prefs.wallpaperCustom = false
-                prefs.wallpaperDefaultDayNight = false
-                prefs.gifWallpaperEnabled = false
-                prefs.gifWallpaper = false
-            }
+    private fun wallpaperItemsWithDate(item: WallpaperLibrary.Item): String {
+        val text = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(item.addedAt))
+        return "${item.kind.label} · $text"
+    }
+
+    private fun selectLibraryItem(item: WallpaperLibrary.Item) {
+        if (prefs.wallpaperLibraryId != item.id) {
+            prefs.wallpaperLibraryId = item.id
+            prefs.wallpaperDefaultDayNight = false
+            onWallpaperChanged()
+        }
+        invalidate()
+    }
+
+    private fun deleteLibraryItem(item: WallpaperLibrary.Item) {
+        val wasActive = prefs.wallpaperLibraryId == item.id
+        WallpaperLibrary.delete(context, item)
+        prefs.wallpaperLibraryId = WallpaperLibrary.activeIdAfterDelete(prefs.wallpaperLibraryId, item.id)
+        thumbRequested.remove(item.id)
+        if (wasActive) onWallpaperChanged() else invalidate()
+        toast("已删除壁纸")
+    }
+
+    private fun drawWallpaper(c: Canvas) {
+        val p = Skin.pal
+        val items = WallpaperLibrary.items(context)
+        val activeId = prefs.wallpaperLibraryId
+        val active = items.firstOrNull { it.id == activeId }
+        val spec = Wallpapers.spec(prefs.wallpaper)
+
+        section(c, "当前壁纸", 160f)
+        group(c, 178f, 252f)
+        valueRow(c, 215f, "当前生效", if (active != null) "自定义 · ${wallpaperItemsWithDate(active)}" else "预设 · ${spec.name}")
+
+        section(c, "预设风景", 286f)
+        presetThumbnails(
+            c,
+            top = 306f,
+            night = Skin.pal.dark,
+            selectedIndex = if (active != null) -1 else prefs.wallpaper,
+        ) { idx ->
+            prefs.wallpaper = idx
+            prefs.wallpaperLibraryId = ""
+            prefs.wallpaperDefaultDayNight = true
             onWallpaperChanged()
             invalidate()
         }
-        actionRow(
-            c,
-            644f,
-            "日间视频",
-            if (hasDayVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.sizeBytes(context))}" else "未导入",
-            buildList {
-                add("导入" to { onPickVideo(false) })
-                if (hasDayVideo) {
-                    add("删除" to {
-                        VideoWallpaper.delete(context)
-                        if (!VideoWallpaper.has(context)) {
-                            prefs.videoWallpaperEnabled = false
-                            prefs.videoWallpaper = false
-                        }
-                        onWallpaperChanged()
-                        invalidate()
-                    })
-                }
-            },
-        )
-        actionRow(
-            c,
-            686f,
-            "夜间视频",
-            if (hasNightVideo) "已导入 · ${VideoSpec.formatBytes(VideoWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
-            buildList {
-                add("导入" to { onPickVideo(true) })
-                if (hasNightVideo) {
-                    add("删除" to {
-                        VideoWallpaper.deleteNight(context)
-                        if (!VideoWallpaper.has(context)) {
-                            prefs.videoWallpaperEnabled = false
-                            prefs.videoWallpaper = false
-                        }
-                        onWallpaperChanged()
-                        invalidate()
-                    })
-                }
-            },
-        )
 
-        section(c, "GIF 动图壁纸", 736f)
-        group(c, 754f, 896f)
-        switchRow(c, 786f, "启用动图壁纸", usingGif) { on ->
-            if (on && !hasGif) {
-                toast("请先导入 GIF 动图壁纸")
-                return@switchRow
-            }
-            prefs.gifWallpaperEnabled = on
-            prefs.gifWallpaper = on
-            if (on) {
-                prefs.wallpaperCustom = false
-                prefs.wallpaperDefaultDayNight = false
-                prefs.videoWallpaperEnabled = false
-                prefs.videoWallpaper = false
-            }
-            onWallpaperChanged()
-            invalidate()
+        section(c, "自定义壁纸", 426f)
+        val count = items.size
+        if (count > 0) {
+            val labelW = Ui.textWidth("自定义壁纸", 18f, bold = true)
+            Ui.text(c, "· $count 项", 460f + labelW + 8f, 426f, 17f, p.textFaint)
         }
-        actionRow(
-            c,
-            830f,
-            "日间动图",
-            if (hasDayGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.sizeBytes(context))}" else "未导入",
-            buildList {
-                add("导入" to { onPickGif(false) })
-                if (hasDayGif) {
-                    add("删除" to {
-                        GifWallpaper.delete(context)
-                        if (!GifWallpaper.has(context)) {
-                            prefs.gifWallpaperEnabled = false
-                            prefs.gifWallpaper = false
-                        }
-                        onWallpaperChanged()
-                        invalidate()
-                    })
-                }
-            },
+        // 右上角导入胶囊（照片 / 视频 / 动图）：与分组底纹同款玻璃按钮
+        val actions = listOf(
+            "＋ 照片" to onPickImage,
+            "＋ 视频" to onPickVideo,
+            "＋ 动图" to onPickGif,
         )
-        actionRow(
-            c,
-            870f,
-            "夜间动图",
-            if (hasNightGif) "已导入 · ${ImageLibrary.formatSize(GifWallpaper.nightSizeBytes(context))}" else "未导入（夜间沿用日间）",
-            buildList {
-                add("导入" to { onPickGif(true) })
-                if (hasNightGif) {
-                    add("删除" to {
-                        GifWallpaper.deleteNight(context)
-                        if (!GifWallpaper.has(context)) {
-                            prefs.gifWallpaperEnabled = false
-                            prefs.gifWallpaper = false
-                        }
-                        onWallpaperChanged()
-                        invalidate()
-                    })
-                }
-            },
-        )
+        var ax = 1856f
+        for ((label, action) in actions.asReversed()) {
+            val w = Ui.textWidth(label, 18f, bold = true) + 30f
+            val r = Ui.rect(ax - w, 398f, ax, 436f)
+            Ui.fillRound(c, r, 19f, p.accentSoft)
+            Ui.text(c, label, r.centerX(), r.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+            hit(r) { action() }
+            ax -= w + 10f
+        }
 
-        section(c, "壁纸轮播", 918f)
-        group(c, 936f, 1040f)
-        switchRow(c, 968f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
+        group(c, 444f, wallpaperGridBottom(count))
+        if (count == 0) {
+            val cx = 1158f
+            Ui.circle(c, cx, 492f, 26f, p.accentSoft)
+            Icons.draw(c, Icons.Kind.IMAGE, cx, 492f, 24f, p.accentLight)
+            Ui.text(c, "还没有自定义壁纸", cx, 546f, 22f, p.text, bold = true, align = Ui.Align.CENTER)
+            Ui.text(c, "点右上角导入照片、视频或动图，像预设一样以缩略图展示", cx, 578f, 17f, p.textDim, align = Ui.Align.CENTER)
+        } else {
+            val cardW = (1396f - WALL_GAP * (WALL_COLS - 1)) / WALL_COLS
+            for ((index, item) in items.withIndex()) {
+                val col = index % WALL_COLS
+                val row = index / WALL_COLS
+                val left = 460f + col * (cardW + WALL_GAP)
+                val top = WALL_GRID_TOP + row * (WALL_CARD_H + WALL_GAP)
+                val rect = Ui.rect(left, top, left + cardW, top + WALL_CARD_H)
+                val selected = item.id == activeId
+                c.save()
+                previewClip.rewind()
+                previewClip.addRoundRect(rect, 16f, 16f, Path.Direction.CW)
+                c.clipPath(previewClip)
+                Ui.fillRound(c, rect, 16f, p.surfaceSoft)
+                val thumb = WallpaperLibrary.thumb(context, item)
+                if (thumb != null && !thumb.isRecycled) {
+                    c.drawBitmap(thumb, null, rect, null)
+                } else {
+                    requestThumb(item)
+                    Ui.text(c, item.kind.label, rect.centerX(), rect.centerY(), 19f, p.textFaint, align = Ui.Align.CENTER)
+                }
+                c.restore()
+                if (selected) {
+                    Ui.strokeRound(c, Ui.rect(rect.left + 1.5f, rect.top + 1.5f, rect.right - 1.5f, rect.bottom - 1.5f), 14.5f, p.accent, 3f)
+                    val bx = rect.left + 18f
+                    val by = rect.top + 18f
+                    Ui.circle(c, bx, by, 13f, p.accent)
+                    Icons.draw(c, Icons.Kind.CHECK, bx, by, 14f, p.accentInk)
+                } else {
+                    Ui.strokeRound(c, rect, 16f, Ui.withAlpha(p.text, if (p.dark) 0x33 else 0x22), 1.2f)
+                }
+                if (item.kind != WallpaperLibrary.Kind.IMAGE) {
+                    val label = item.kind.label
+                    val bw = Ui.textWidth(label, 15f, bold = true) + 18f
+                    val badge = Ui.rect(rect.left + 10f, rect.bottom - 32f, rect.left + 10f + bw, rect.bottom - 10f)
+                    Ui.fillRound(c, badge, 11f, 0x99000000.toInt())
+                    Ui.text(c, label, badge.centerX(), badge.centerY(), 15f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+                }
+                val delCx = rect.right - 20f
+                val delCy = rect.top + 20f
+                Ui.circle(c, delCx, delCy, 14f, 0x99000000.toInt())
+                Icons.draw(c, Icons.Kind.CLOSE, delCx, delCy, 14f, 0xFFFFFFFF.toInt())
+                hit(rect) { selectLibraryItem(item) }
+                hit(Ui.rect(delCx - 20f, delCy - 20f, delCx + 20f, delCy + 20f)) { deleteLibraryItem(item) }
+            }
+        }
+
+        val sectionY = wallpaperSectionY(count)
+        section(c, "壁纸轮播", sectionY)
+        group(c, sectionY + 18f, sectionY + 122f)
+        switchRow(c, sectionY + 50f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
             prefs.wallpaperCarousel = it
             invalidate()
         }
         chipRow(
             c,
-            1012f,
+            sectionY + 94f,
             "轮播间隔",
             WallpaperCarousel.INTERVAL_SECONDS.map { if (it >= 60) "${it / 60} 分钟" else "$it 秒" },
             WallpaperCarousel.INTERVAL_SECONDS.indexOf(prefs.wallpaperCarouselIntervalSec),
@@ -2151,16 +2175,6 @@ class SettingsCenter(
             prefs.wallpaperCarouselIntervalSec = WallpaperCarousel.INTERVAL_SECONDS[idx]
             invalidate()
         }
-    }
-
-    /** 切回预设风景壁纸：关掉自定义静态、视频与 GIF 动图壁纸（[keepDefaultDayNight] 时保留「默认日夜壁纸」标记）。 */
-    private fun usePresetWallpaper(keepDefaultDayNight: Boolean) {
-        prefs.wallpaperCustom = false
-        prefs.videoWallpaperEnabled = false
-        prefs.videoWallpaper = false
-        prefs.gifWallpaperEnabled = false
-        prefs.gifWallpaper = false
-        prefs.wallpaperDefaultDayNight = keepDefaultDayNight
     }
 
     // ---------------------------------------------------------------- 自动任务（参考 cardesk）
@@ -3843,6 +3857,15 @@ class SettingsCenter(
 
     private fun drawnOverlayContains(x: Float, y: Float): Boolean =
         pickerOpen && Ui.rect(1330f, 120f, 1860f, 760f).contains(x, y)
+
+    private companion object {
+        const val WALL_COLS = 4
+        const val WALL_GAP = 14f
+        const val WALL_CARD_H = 190f
+        const val WALL_GRID_TOP = 460f
+        const val DAYNIGHT_THEME_OFFSET = 384f
+        const val DAYNIGHT_CONTENT_END = 1134f
+    }
 }
 
 /** 让设置中心直接触发按键自测，不依赖外部回调。 */

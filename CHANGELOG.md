@@ -2,6 +2,35 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [0.26.10] - 2026-12-18
+
+壁纸改为统一可视化图库（不限制张数、缩略图 LRU 有界），日夜模式新增 4 种同步方式，设置页按 iOS/macOS 分组风格重排并修复选择器头部重叠。
+
+### 变更
+
+- **统一壁纸库（`core/WallpaperLibrary.kt` 新增）**：
+  - 单一来源：`prefs.wallpaperLibraryId`（空 = 预设 `prefs.wallpaper`）；原来 6 个自定义/视频/GIF 开关（`wallpaperCustom`、`videoWallpaperEnabled`、`gifWallpaperEnabled`、`wallpaperDefaultDayNight` 等）只在启动时由 `migrateLegacy(context, prefs)` 一次性迁移进图库并清空，不再参与渲染/轮播/横滑判断，消除旧优先级矩阵与日夜槽冲突。
+  - 图库按 `img_<ts>.jpg` / `vid_<ts>.mp4` / `gif_<ts>.gif` 命名（旧文件迁移为 `img_legacy_day.jpg` 等），静态与 GIF 存应用私有 `filesDir/wallpaper_library`，视频存 `getExternalFilesDir("wallpaper_library")`（Android 9/10 无需放宽存储权限，mediaserver 可按路径读取）。
+  - 缩略图统一 480×270 JPEG 落盘 `cacheDir/wallpaper_thumbs`，内存 LRU 上限 48 张、全屏大图单槽缓存；异步逐张生成并回填，张数不设硬上限。
+  - `CustomWallpaper` 抽出 `importToFile` / `importUriToFile` / `decodeBytesToFile`；`BackgroundView` 与 `GlassBackdrop` 改读 `WallpaperLibrary`；`LauncherView` 新增统一 `applyWallpaper()`（GIF > 视频 > 图片单一分支）；`MainActivity` 导入入口改为按类型打开应用内选择器。
+- **设置 → 壁纸（`ui/pages/SettingsCenter.kt`）**：
+  - 预设风景下方新增「自定义壁纸 · N 项」4 列缩略图网格，与预设一致的选中描边 + 对勾；非照片类型显示「动图/视频」角标，右上角 × 删除；空态提示「还没有自定义壁纸」。
+  - 右上角「＋ 照片 / ＋ 视频 / ＋ 动图」三段胶囊入口；导入成功自动选中生效并 toast；切换预设/自定义统一写 `wallpaperLibraryId` 与 `wallpaperDefaultDayNight`。
+  - 壁纸页纳入设置中心滚动分支，内容随网格行数增长可滚动；轮播区始终位于网格下方。
+- **选择器头部（`ui/pages/WallpaperPickerPage.kt`）**：路径文本按 1440 宽截断并加 214px 分隔线；「↑ 上一级」移到右上 `(1648,168)-(1782,204)`，与路径/关闭按钮不再重叠。
+- **日夜模式多同步源（`core/DayNightSync.kt`、`core/LightSensorPolicy.kt`、`core/live/LightSensorBridge.kt`、`VehicleBridge`、`Prefs` 新增/修改）**：
+  - 新增 `theme_auto_source`：`time`（06:00 日间 / 18:00 夜间）、`amap`（随高德导航日夜广播）、`light`（环境光传感器，带 12/40 lux 回差防抖）、`headlight`（原车 AdaptAPI 日夜信号 2101248，映射 2101249=日 / 2101250=夜）。
+  - 自动模式下 `Prefs.nightMode` 经 `DayNightSync.resolve` 解析；所选信号暂缺时自动降级跟随时间，界面状态行显示来源与降级原因，不出现逻辑冲突。
+  - `LauncherView` 挂载/卸载时启停 `LightSensorBridge`；`checkAutoTheme` 在来源/状态变化时重绘设置浮层并记录当前来源。
+- **设置 → 日夜模式 UI**：外观主题分组（日间/夜间/自动 + 琉璃质感）、自动同步方式 2×2 卡片（图标 + 标题 + 说明 + 单选，点选即切到自动并保存）、当前外观状态卡（当前外观 + 系统时间 + 来源/降级状态）、主题色分组整体下移并随页面滚动。
+- **单测**：新增 `WallpaperLibraryAndDayNightTest.kt`（10 条：日夜来源规范化/时间窗/各信号与回退/原车信号映射、光感回差与非法采样、库文件命名/唯一 ID/旧开关优先级迁移/删除当前项清理）；总 103 条 / 20 类。
+- 版本：`0.26.9`（39）→ `0.26.10`（40）。
+
+### 验证
+
+- 103 条 JVM 单测（20 类）全部通过；三变体 + 车机副本验签通过：debug 5,291,756 B（`7d84998e…3d47c0991`）、release 4,499,309 B（`d54c6c32…9bfa039c`）、system/车机副本 4,500,609 B（`70211337…ec2a7df`）。
+- MuMu 127.0.0.1:7555（Android 12，1600×900）仅覆盖安装 system 包 `0.26.10-system`（versionCode 40，uid 1000）：壁纸页显示迁移后的动图/视频缩略图网格；通过应用内选择器导入 `Download/test_wall.png` 成功并立即生效（toast、选中描边、当前壁纸文案、桌面背景同步变化）；点预设恢复、点动图切换、× 删除均生效；选择器路径与「↑ 上一级」无重叠；日夜模式 2×2 四种同步方式可点选，切「跟随光感」显示「环境光传感器暂无采样，暂时跟随时间」，滚到底部色带与提示完整可见，无崩溃/ANR。证据 [00-verify-v02610.txt](docs/evidence/v0.26.10/00-verify-v02610.txt) + 6 张截图。
+
 ## [0.26.9] - 2026-12-18
 
 - 主动进入双侧分屏或在分屏卡上选应用时，先复用已内嵌任务。确认是所选应用的独立后台进程或唯一外部任务后，停止应用再在对应虚拟屏启动。可能打断导航、播放或未保存的操作。

@@ -158,38 +158,36 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 静态壁纸导入：应用内文件选择器（嘟嘟桌面同款：规格提示 + 目录浏览 + 缩略图/文件大小）。 */
-    fun startWallpaperImport(night: Boolean = false) {
-        Logx.i(LogTags.SETTING, "静态壁纸：打开应用内文件选择器", "night" to night)
-        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.IMAGE, night)
+    /** 照片壁纸导入：应用内文件选择器（规格提示 + 目录浏览 + 缩略图/文件大小），导入壁纸库。 */
+    fun startWallpaperImport() {
+        Logx.i(LogTags.SETTING, "照片壁纸：打开应用内文件选择器")
+        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.IMAGE)
     }
 
-    /** 视频壁纸导入：与静态壁纸共用应用内文件选择器（嘟嘟规格：≤2560×1440@60帧、MP4、<500MB）。 */
-    fun startVideoWallpaperImport(night: Boolean = false) {
-        Logx.i(LogTags.SETTING, "视频壁纸：打开应用内文件选择器", "night" to night)
-        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.VIDEO, night)
+    /** 视频壁纸导入：与照片壁纸共用应用内文件选择器（≤2560×1440@60帧、MP4、<500MB）。 */
+    fun startVideoWallpaperImport() {
+        Logx.i(LogTags.SETTING, "视频壁纸：打开应用内文件选择器")
+        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.VIDEO)
     }
 
-    /** GIF 动图壁纸导入：共用应用内文件选择器（嘟嘟规格：GIF ≤5MB）。 */
-    fun startGifWallpaperImport(night: Boolean = false) {
-        Logx.i(LogTags.SETTING, "动图壁纸：打开应用内文件选择器", "night" to night)
-        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.GIF, night)
+    /** GIF 动图壁纸导入：共用应用内文件选择器（GIF ≤5MB）。 */
+    fun startGifWallpaperImport() {
+        Logx.i(LogTags.SETTING, "动图壁纸：打开应用内文件选择器")
+        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.GIF)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_WALLPAPER || requestCode == REQ_WALLPAPER_NIGHT) {
-            val night = requestCode == REQ_WALLPAPER_NIGHT
             val uri = if (resultCode == RESULT_OK) ImagePicker.extractUri(data) else null
             Logx.i(
                 LogTags.SETTING,
                 "静态壁纸：收到选图结果",
-                "night" to night,
                 "resultCode" to resultCode,
                 "uri" to (uri?.toString() ?: "null"),
             )
             if (resultCode == RESULT_OK && uri == null) toast("没取到图片文件，请重新选择")
-            launcher?.onWallpaperPicked(uri, night)
+            launcher?.onWallpaperPicked(uri)
             return
         }
         @Suppress("DEPRECATION")

@@ -188,7 +188,49 @@ object CustomWallpaper {
         }
     }
 
+    /** 解码并裁切到 1920×1080 后写入指定文件（壁纸库与旧单槽共用同一套处理）；失败写 [lastError]。 */
+    fun importToFile(source: File, out: File): Boolean {
+        lastError = null
+        return try {
+            if (!source.isFile || source.length() <= 0L) {
+                lastError = "文件不存在或为空"
+                Logx.w(LogTags.SETTING, "自定义壁纸导入失败：文件不存在或为空", "path" to source.absolutePath)
+                return false
+            }
+            val bytes = source.inputStream().use { readAllBounded(it) }
+            decodeBytesToFile(bytes, out)
+        } catch (e: Exception) {
+            lastError = "读取图片文件失败"
+            Logx.w(LogTags.SETTING, "自定义壁纸从文件导入失败", e, "path" to source.absolutePath)
+            false
+        }
+    }
+
+    /** 从相册 Uri 解码并写入指定文件（壁纸库用）。 */
+    fun importUriToFile(context: Context, uri: Uri, out: File): Boolean {
+        lastError = null
+        return try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { readAllBounded(it) }
+                ?: run {
+                    lastError = "打不开所选图片"
+                    Logx.w(LogTags.SETTING, "自定义壁纸导入失败：打不开图片")
+                    return false
+                }
+            decodeBytesToFile(bytes, out)
+        } catch (e: Exception) {
+            lastError = "读取图片失败"
+            Logx.w(LogTags.SETTING, "自定义壁纸导入失败", e)
+            false
+        }
+    }
+
     private fun importBytes(context: Context, bytes: ByteArray, night: Boolean): Boolean {
+        if (!decodeBytesToFile(bytes, file(context, night))) return false
+        invalidate(night)
+        return true
+    }
+
+    private fun decodeBytesToFile(bytes: ByteArray, out: File): Boolean {
         lastError = null
         if (bytes.isEmpty()) {
             lastError = "图片文件为空"
@@ -227,19 +269,17 @@ object CustomWallpaper {
         val fitted = fitTo(rotated, TARGET_W, TARGET_H)
         if (rotated !== decoded) decoded.recycle()
         if (fitted !== rotated) rotated.recycle()
-        val out = file(context, night)
         out.parentFile?.mkdirs()
         FileOutputStream(out).use { fitted.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
         fitted.recycle()
-        invalidate(night)
         Logx.i(
             LogTags.SETTING,
             "自定义壁纸已导入",
-            "night" to night,
             "srcW" to bounds.outWidth,
             "srcH" to bounds.outHeight,
             "sample" to opts.inSampleSize,
             "bytes" to out.length(),
+            "path" to out.name,
         )
         return true
     }

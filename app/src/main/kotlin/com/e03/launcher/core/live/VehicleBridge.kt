@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.e03.launcher.core.ClimateState
+import com.e03.launcher.core.DayNightSync
 import com.e03.launcher.core.Refuel
 import com.e03.launcher.core.VehicleState
 
@@ -22,6 +23,9 @@ object VehicleBridge {
     private const val INFO_FUEL_CAPACITY = 2097408
     private const val SENSOR_ODO = 1050368
 
+    /** 原车日夜信号（LynkDesk `AdaptapiSensors.SENSOR_DAY_NIGHT`）：2101249 日间 / 2101250 夜间。 */
+    private const val SENSOR_DAY_NIGHT = 2101248
+
     @Volatile
     var source: String = "模拟"
         private set
@@ -32,6 +36,10 @@ object VehicleBridge {
 
     @Volatile
     var lastError: String? = null
+        private set
+
+    @Volatile
+    var carNight: Boolean? = null
         private set
 
     @Volatile
@@ -100,6 +108,7 @@ object VehicleBridge {
             connectTpms(context.applicationContext)
         } catch (t: Throwable) {
             isReal = false
+            carNight = null
             source = "模拟"
             lastError = "${t.javaClass.simpleName}: ${t.message}"
         }
@@ -128,7 +137,10 @@ object VehicleBridge {
     fun snapshot(): VehicleSnapshot {
         val s = sensor
         val tires = tirePressures()
-        if (s == null) return VehicleSnapshot(tiresKpa = tires)
+        if (s == null) {
+            carNight = null
+            return VehicleSnapshot(tiresKpa = tires)
+        }
         fun read(id: Int): Float? = runCatching { invoke(s, "getSensorLatestValue", id) as? Float }.getOrNull()
         val rangeRaw = read(SENSOR_RANGE)
         val range = when {
@@ -139,6 +151,7 @@ object VehicleBridge {
         val fuel = Refuel.sensorPercent(read(SENSOR_FUEL), fuelCapacity)
         val odoRaw = read(SENSOR_ODO)
         val odo = if (odoRaw != null && odoRaw > 0f) odoRaw.toInt() else null
+        carNight = DayNightSync.headlightFromSensor(read(SENSOR_DAY_NIGHT))
         return VehicleSnapshot(range, fuel, odo, tires)
     }
 

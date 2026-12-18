@@ -200,9 +200,10 @@ class WallpaperPickerPage(
 
         Ui.text(canvas, pickerTitle(), 140f, 132f, 38f, p.text, bold = true)
         val pathText = currentDir.absolutePath
-        Ui.text(canvas, Ui.fitText(pathText, 20f, 1180f), 140f, 186f, 20f, p.textDim)
+        Ui.text(canvas, Ui.fitText(pathText, 20f, 1440f), 140f, 186f, 20f, p.textDim)
         Ui.pill(canvas, closeRect, p.surfaceSoft, p.stroke)
         Ui.text(canvas, "关闭", closeRect.centerX(), closeRect.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.line(canvas, 140f, 214f, 1780f, 214f, Ui.withAlpha(p.text, 0x16), 1f)
 
         if (showNotice) {
             drawNotice(canvas)
@@ -258,7 +259,7 @@ class WallpaperPickerPage(
     }
 
     private fun drawUpEntry(c: Canvas, p: com.e03.launcher.core.Palette) {
-        val rect = Ui.rect(124f, 192f, 260f, 224f)
+        val rect = Ui.rect(1648f, 168f, 1782f, 204f)
         Ui.pill(c, rect, p.surfaceSoft, p.stroke)
         Ui.text(c, "↑ 上一级", rect.centerX(), rect.centerY(), 18f, if (currentDir.absolutePath != rootDir.absolutePath) p.text else p.textFaint, bold = true, align = Ui.Align.CENTER)
         cellHits.add(rect to Entry(rootDir, true, -1, 0L, null))
@@ -298,7 +299,7 @@ class WallpaperPickerPage(
         Kind.GIF -> listOf(
             "动画文件不大于 5MB，GIF 格式",
             "建议使用 16:9 横屏动图（如 1280×720）",
-            "导入后按屏幕等比铺满，日夜可分别设置",
+            "导入后按屏幕等比铺满，可随时在壁纸页切换",
             "超出大小或无法解码的动图会被拒绝并提示原因",
         )
     }
