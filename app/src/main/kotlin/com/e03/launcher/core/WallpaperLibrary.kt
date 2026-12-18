@@ -58,8 +58,7 @@ object WallpaperLibrary {
     private val thumbCache = object : LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
             if (size <= THUMB_MEM_MAX) return false
-            val bmp = eldest?.value
-            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+            // 渲染线程可能还在绘制被淘汰的缩略图，交给系统回收。
             return true
         }
     }
@@ -339,7 +338,7 @@ object WallpaperLibrary {
     fun thumbFile(context: Context, id: String): File =
         File(thumbDir(context), id.substringBeforeLast('.') + ".jpg")
 
-    private fun memThumb(id: String): Bitmap? = synchronized(thumbCache) {
+    internal fun memThumb(id: String): Bitmap? = synchronized(thumbCache) {
         thumbCache[id]?.takeIf { !it.isRecycled }
     }
 

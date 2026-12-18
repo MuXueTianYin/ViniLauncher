@@ -8,10 +8,12 @@ import android.content.IntentFilter
 import android.graphics.ImageDecoder
 import android.graphics.PixelFormat
 import android.graphics.drawable.AnimatedImageDrawable
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -28,7 +30,6 @@ import com.e03.launcher.core.CardStyle
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
 import com.e03.launcher.core.extrapolatePositionMs
-import com.e03.launcher.core.GifWallpaper
 import com.e03.launcher.core.HomeGuard
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.InstalledApp
@@ -107,9 +108,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         private const val SWIPE_COMMIT_DESIGN = 80f
         /** 非高德分屏应用的后台预热延迟。 */
         private const val PREWARM_DELAY_MS = 10_000L
-        /** 进程内共享的常驻 Dock 悬浮窗引用：多实例/异常切换时也能在回到桌面时清理残留窗口。 */
-        @Volatile private var activeOverlayDockView: DockBarView? = null
-        @Volatile private var activeOverlayDockWm: WindowManager? = null
+        // 同一进程仅由最近恢复的桌面管理悬浮窗，旧实例销毁时只清理自己的窗口。
+        private var dockOwner: LauncherView? = null
     }
 
     val state = DeskState()
@@ -151,17 +151,18 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private lateinit var dock: DockBarView
 
     private var overlay: View? = null
+    private var settingsLayer: View? = null
     private var page = PAGE_SCENE
     private var profile: PlatformInfo? = null
     private val packageVersion: Pair<String, Long> by lazy { readVersion() }
     private var appliedNight = prefs.nightMode
-    private var overlayDock: DockBarView? = null
-    private var overlayDockAttached = false
-    private var dockFollowsExternalTab = false
-    private var overlayDockType = 0
+    private val dockWindows = mutableMapOf<Int, DockBarView>()
+    private val dockRetryAt = mutableMapOf<Int, Long>()
+    private var pendingTab = false
     private var overlayDockWarned = false
     private var pendingAfterLauncherFront: (() -> Unit)? = null
     private var hostForeground = false
+    private var hostResumed = false
     private var prewarmScheduled = false
     private var prewarmDone = false
     private val prewarmRunnable = Runnable { runPrewarm() }
@@ -175,8 +176,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
             if (!smoothLyricActive()) return
             tickMediaPosition()
             if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
-            dock.invalidate()
-            overlayDock?.invalidate()
             scheduleMediaTicker()
         }
     }
@@ -212,11 +211,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun cancelSplitLoading(right: Boolean) {
         handler.removeCallbacks(if (right) rightLoadingRunnable else splitLoadingRunnable)
     }
-    private val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
-    private var dockScreen = -1
-    private var dockWidth = 0
-    private var dockHeight = 0
-    private var dockRetryAt = 0L
+    private val displays = context.getSystemService(DisplayManager::class.java)
     private val nemuTabs by lazy {
         android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
             Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
@@ -231,6 +226,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     private val ticker = object : Runnable {
         override fun run() {
+            val previousMedia = state.media
             syncLiveState()
             syncTripLedger()
             checkAutoTheme()
@@ -243,17 +239,20 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     mapEmbed.healthTick()
                     if (rightPanelActive) rightEmbed.healthTick()
                 }
-                dock.invalidate()
             }
-            if (prefs.persistentDock || overlayDockAttached) syncPersistentDock()
-            overlayDock?.invalidate()
+            if (dockRetryAt.isNotEmpty() || dockWindows.values.any { it.parent == null }) syncPersistentDock()
+            if (state.media.playing || state.media != previousMedia) {
+                if (dock.isShown && !dock.collapsed) dock.invalidate()
+                dockWindows.values.forEach { if (it.isShown && !it.collapsed) it.invalidate() }
+            }
             handler.postDelayed(this, 1000L)
         }
     }
 
     init {
         WallpaperLibrary.migrateLegacy(context, prefs)
-        applyCardStyle()
+        prefs.initializeWallpapers(context)
+        applyCardStyle(refreshGlass = false)
         cardPreset = cardStore.load()
         mediaBridge.onSessionStateChanged = {
             handler.post {
@@ -504,11 +503,52 @@ class LauncherView(context: Context) : FrameLayout(context) {
         LightSensorBridge.start(context)
         HomeKeyRuntime.start(context, prefs)
         registerPackageWatcher()
+        displays.registerDisplayListener(dockDisplays, handler)
+        if (hostForeground) claimDock()
         handler.removeCallbacks(ticker)
         handler.postDelayed(ticker, 1000L)
     }
 
+    private val syncTabDock = Runnable { syncPersistentDock() }
+
+    // 新标签的任务有时晚于显示屏出现。仅在事件后补查一次，不轮询空闲 HDMI。
+    private fun discoverTabs() {
+        handler.removeCallbacks(syncTabDock)
+        syncPersistentDock()
+        if (pendingTab) handler.postDelayed(syncTabDock, 250L)
+    }
+
+    private val dockDisplays = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {
+            if (nemuTabs && prefs.persistentDock) discoverTabs()
+        }
+
+        override fun onDisplayRemoved(id: Int) {
+            removeDock(id)
+            syncLocalDockVisibility()
+        }
+
+        override fun onDisplayChanged(id: Int) {
+            if (id in dockWindows) {
+                displays.getDisplay(id)?.let { syncDockWindow(it) }
+            } else if (pendingTab && id != display?.displayId) {
+                discoverTabs()
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) scheduleMediaTicker()
+        else if (nemuTabs) {
+            stopMediaTicker()
+            if (pendingTab) discoverTabs()
+        }
+    }
+
     override fun onDetachedFromWindow() {
+        displays.unregisterDisplayListener(dockDisplays)
+        releaseDock()
         handler.removeCallbacks(ticker)
         stopMediaTicker()
         handler.removeCallbacks(prewarmRunnable)
@@ -554,6 +594,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** Activity.onResume 调用：重新采集平台 / 默认桌面 / 签名等系统事实。 */
     fun onResume() {
         hostForeground = true
+        hostResumed = true
         Logx.i(
             LogTags.APP,
             "桌面回到前台",
@@ -562,7 +603,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "embed" to if (::mapEmbed.isInitialized) mapEmbed.diagnosticSummary() else "init",
             "rightEmbed" to if (::rightEmbed.isInitialized) rightEmbed.diagnosticSummary() else "init",
         )
-        syncPersistentDock()
+        if (isAttachedToWindow) claimDock()
         if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
         refreshPlatform()
         WeatherBridge.refresh(context)
@@ -570,7 +611,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         applySystemPolicy()
         if (prefs.nightMode != appliedNight) {
             appliedNight = prefs.nightMode
-            applyCardStyle()
+            applyCardStyle(refreshGlass = false)
             refreshAll()
         }
         applyWallpaper()
@@ -616,6 +657,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** Activity.onPause：权限引导打开系统授权页时记录离开状态，返回后由 onHostResume 续接下一步。 */
     fun onLauncherPaused() {
+        hostResumed = false
+        syncLocalDockVisibility()
         (overlay as? SettingsCenter)?.onHostPaused()
     }
 
@@ -687,15 +730,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
         mapEmbed.onHostStopped()
         rightEmbed.onHostStopped()
-        syncPersistentDock()
+        syncLocalDockVisibility()
     }
 
     /** Activity.onDestroy：清理悬浮窗，避免窗口泄漏。 */
     fun onLauncherDestroyed() {
         hostForeground = false
         stopMediaTicker()
-        hidePersistentDock()
-        overlayDock = null
+        releaseDock()
     }
 
     private fun checkAutoTheme() {
@@ -706,7 +748,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             return
         }
         appliedNight = now
-        applyCardStyle()
+        applyCardStyle(refreshGlass = false)
         applyWallpaper()
         refreshAll()
         (overlay as? SettingsCenter)?.invalidate()
@@ -715,24 +757,33 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     // ---------------------------------------------------------------- 底部 Dock 常驻悬浮窗（参考嘟嘟会员底座）
 
-    private fun createOverlayDock(screen: Context): DockBarView = DockBarView(screen, state).apply {
+    private fun createOverlayDock(screen: Context, id: Int): DockBarView = DockBarView(screen, state).apply {
+        fun onDesktop() = hostResumed && id == this@LauncherView.display?.displayId &&
+            (!nemuTabs || this@LauncherView.hasWindowFocus() || page == PAGE_NAV)
+        fun onFront(action: () -> Unit) {
+            if (onDesktop()) action() else {
+                pendingAfterLauncherFront = action
+                bringLauncherFront()
+            }
+        }
+
         collapsed = prefs.dockCollapsed
         onCollapseToggle = { toggleDockCollapsed() }
         onSplitToggle = {
-            if (dockOnLauncher()) togglePage()
-            else runOnLauncherFront { openSplit(userEntry = true) }
+            if (onDesktop()) togglePage()
+            else onFront { openSplit(userEntry = true) }
         }
-        onBack = { if (dockOnLauncher()) handleBack() else injectGlobalBack() }
+        onBack = { if (onDesktop()) handleBack() else injectGlobalBack() }
         onHome = {
-            if (dockOnLauncher()) {
+            if (onDesktop()) {
                 closeOverlay(immediate = true)
                 showPage(PAGE_SCENE)
             } else bringLauncherFront()
         }
-        onDrawer = { runOnLauncherFront { openDrawer() } }
-        onRecents = { runOnLauncherFront { openRecents() } }
+        onDrawer = { onFront { openDrawer() } }
+        onRecents = { onFront { openRecents() } }
         on360 = { toggleCam360() }
-        onMediaTap = { runOnLauncherFront { showPage(PAGE_NAV) } }
+        onMediaTap = { onFront { dock.onMediaTap?.invoke() } }
         onPrev = { prevTrack() }
         onPlayPause = { togglePlay() }
         onNext = { nextTrack() }
@@ -744,109 +795,122 @@ class LauncherView(context: Context) : FrameLayout(context) {
             state.climate = state.climate.adjustTemp(driver, delta)
             invalidateClimate()
         }
-        onClimate = { runOnLauncherFront { openClimate() } }
+        onClimate = { onFront { openClimate() } }
         onDefrost = {
             state.climate = state.climate.toggleDefrostFront()
             invalidateClimate()
         }
     }
 
-    // MuMu 为独立应用标签分配物理显示屏，桌面可能一直处于 resumed。
-    @Suppress("DEPRECATION")
-    private fun dockDisplay(): android.view.Display? {
-        dockFollowsExternalTab = false
-        if (!prefs.persistentDock) return null
-        if (nemuTabs) {
-            // 只跟随前台应用的物理屏，排除左右分屏、投屏和私有屏。
-            val target = runCatching {
-                val task = context.getSystemService(android.app.ActivityManager::class.java)
-                    .getRunningTasks(1).firstOrNull() ?: return@runCatching null
-                if (task.topActivity?.packageName == context.packageName) return null
-                val id = task.javaClass.getField("displayId").getInt(task)
-                val screen = displays.getDisplay(id) ?: return@runCatching null
-                val type = android.view.Display::class.java.getMethod("getType").invoke(screen)
-                if ((id != 0 && type != 2) || screen.flags and android.view.Display.FLAG_PRIVATE != 0) return null
-                screen
-            }.getOrNull()
-            if (target != null) {
-                dockFollowsExternalTab = true
-                return target
-            }
+    private fun claimDock() {
+        if (dockOwner !== this) {
+            dockOwner?.releaseDock()
+            dockOwner = this
         }
-        return display ?: displays.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        syncPersistentDock()
     }
 
-    private fun dockOnLauncher() = hostForeground && !dockFollowsExternalTab &&
-        overlayDockAttached && dockScreen == display?.displayId
+    private fun releaseDock() {
+        if (dockOwner === this) dockOwner = null
+        handler.removeCallbacks(syncTabDock)
+        dockWindows.keys.toList().forEach { removeDock(it) }
+        dockRetryAt.clear()
+        pendingTab = false
+    }
+
+    private fun removeDock(id: Int) {
+        dockRetryAt.remove(id)
+        val view = dockWindows.remove(id) ?: return
+        if (view.parent != null) runCatching {
+            view.context.getSystemService(WindowManager::class.java).removeViewImmediate(view)
+        }
+        Logx.i(LogTags.SYS, "底部 Dock 移除", "display" to id)
+    }
 
     private fun syncLocalDockVisibility() {
-        dock.visibility = if (dockOnLauncher()) View.INVISIBLE else View.VISIBLE
+        val window = dockWindows[display?.displayId]
+        val covered = hostResumed && settingsLayer != null
+        window?.visibility = if (covered) View.INVISIBLE else View.VISIBLE
+        dock.visibility = if (covered || window?.parent == null) View.VISIBLE else View.INVISIBLE
     }
 
-    private fun syncPersistentDock(force: Boolean = false) {
-        val display = dockDisplay()
-        if (overlayDockAttached && (dockScreen != display?.displayId || overlayDock?.isAttachedToWindow != true)) {
-            hidePersistentDock()
+    // 仅 MuMu 查询独立应用屏。空闲 HDMI、私有屏和分屏 VirtualDisplay 不新建窗口。
+    @Suppress("DEPRECATION")
+    private fun tabScreens(): Set<Int> = runCatching {
+        val tasks = context.getSystemService(android.app.ActivityManager::class.java).getRunningTasks(32)
+        val field = android.app.ActivityManager.RunningTaskInfo::class.java.getField("displayId")
+        tasks.mapNotNullTo(mutableSetOf()) { task ->
+            val top = task.topActivity ?: return@mapNotNullTo null
+            if (top.packageName == context.packageName) null else field.getInt(task)
         }
+    }.getOrDefault(emptySet())
+
+    private fun syncPersistentDock() {
+        if (dockOwner !== this) return
+        val home = display ?: return
+        val enabled = prefs.persistentDock
+        val tabs = if (nemuTabs && enabled) runCatching {
+            val type = Display::class.java.getMethod("getType")
+            displays.displays.filter { it.displayId != home.displayId &&
+                it.flags and Display.FLAG_PRIVATE == 0 && type.invoke(it) == 2 }
+                .mapTo(mutableSetOf()) { it.displayId }
+        }.getOrDefault(emptySet()) else emptySet()
+        val targets = dockTargets(enabled, home.displayId, tabs, dockWindows.keys, ::tabScreens)
+        pendingTab = !targets.containsAll(tabs)
+        (dockWindows.keys + dockRetryAt.keys).filterNot { it in targets }.forEach { removeDock(it) }
+        for (id in targets) displays.getDisplay(id)?.let { syncDockWindow(it) }
         syncLocalDockVisibility()
-        if (display == null) return
+    }
+
+    private fun syncDockWindow(screen: Display) {
+        val id = screen.displayId
+        if (id in dockWindows && dockWindows[id]?.parent == null) removeDock(id)
+        if (SystemClock.uptimeMillis() < (dockRetryAt[id] ?: 0L)) return
         val dm = android.util.DisplayMetrics()
-        display.getRealMetrics(dm)
+        screen.getRealMetrics(dm)
         val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
-        if (overlayDockAttached) {
-            if (!force && dockWidth == dm.widthPixels && dockHeight == dm.heightPixels) return
-            val view = overlayDock ?: return
-            view.designScale = scale
-            runCatching {
-                view.context.getSystemService(WindowManager::class.java).updateViewLayout(view, overlayDockParams(dm.widthPixels, scale, overlayDockType, prefs.dockCollapsed))
-                dockWidth = dm.widthPixels
-                dockHeight = dm.heightPixels
-                view.invalidate()
-            }.onFailure { hidePersistentDock() }
-            return
-        }
-        if (android.os.SystemClock.uptimeMillis() < dockRetryAt) return
-        val screen = context.applicationContext.createDisplayContext(display)
-        val windowManager = screen.getSystemService(WindowManager::class.java)
-        val view = createOverlayDock(screen)
+        val collapsed = prefs.dockCollapsed
+        val existing = dockWindows[id]
+        if (existing == null && !canShowDock()) return
+        val view = existing ?: createOverlayDock(context.applicationContext.createDisplayContext(screen), id)
+        val wm = view.context.getSystemService(WindowManager::class.java)
+        val lp = view.layoutParams as? WindowManager.LayoutParams
+        if (lp != null && view.designScale == scale && view.collapsed == collapsed &&
+            (!collapsed || lp.x == (dm.widthPixels - lp.width).coerceAtLeast(0))) return
         view.designScale = scale
         view.splitActive = page == PAGE_NAV
-        view.collapsed = prefs.dockCollapsed
-        view.windowOffsetX = if (prefs.dockCollapsed) DockBarView.COLLAPSED_SLICE_LEFT else 0f
-        val height = (DockBarView.HEIGHT * scale).toInt().coerceAtLeast(1)
-        val types = overlayWindowTypes()
-        var lastError: Throwable? = null
-        for (type in types) {
-            val lp = overlayDockParams(dm.widthPixels, scale, type, prefs.dockCollapsed)
-            val ok = runCatching {
-                windowManager.addView(view, lp)
-                overlayDock = view
-                dockScreen = display.displayId
-                dockWidth = dm.widthPixels
-                dockHeight = dm.heightPixels
-                overlayDockAttached = true
-                overlayDockType = type
-                activeOverlayDockView = view
-                activeOverlayDockWm = windowManager
-                true
-            }.onFailure { lastError = it }.getOrDefault(false)
-            if (ok) {
+        view.collapsed = collapsed
+        view.windowOffsetX = if (collapsed) DockBarView.COLLAPSED_SLICE_LEFT else 0f
+        if (lp != null) {
+            runCatching {
+                wm.updateViewLayout(view, overlayDockParams(dm.widthPixels, scale, lp.type, collapsed))
+            }.onFailure {
+                removeDock(id)
                 syncLocalDockVisibility()
-                Logx.i(
-                    LogTags.SYS,
-                    "底部 Dock 悬浮窗已显示",
-                    "type" to type,
-                    "height" to height,
-                    "scale" to scale,
-                    "collapsed" to prefs.dockCollapsed,
-                )
-                return
+                dockRetryAt[id] = SystemClock.uptimeMillis() + 200L
+                handler.postDelayed(syncTabDock, 220L)
             }
+            return
         }
-        dockRetryAt = android.os.SystemClock.uptimeMillis() + 5000L
+        var lastError: Throwable? = null
+        for (type in overlayWindowTypes()) {
+            try {
+                wm.addView(view, overlayDockParams(dm.widthPixels, scale, type, collapsed))
+            } catch (e: RuntimeException) {
+                lastError = e
+                continue
+            }
+            dockWindows[id] = view
+            dockRetryAt.remove(id)
+            Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已显示", "display" to id, "type" to type, "scale" to scale)
+            return
+        }
+        val firstFailure = id !in dockRetryAt
+        dockRetryAt[id] = SystemClock.uptimeMillis() + if (firstFailure) 200L else 5000L
+        if (firstFailure) handler.postDelayed(syncTabDock, 220L)
         if (!overlayDockWarned) {
             overlayDockWarned = true
-            Logx.w(LogTags.SYS, "底部 Dock 悬浮窗显示失败", "reason" to "${lastError?.javaClass?.simpleName}: ${lastError?.message}")
+            Logx.w(LogTags.SYS, "底部 Dock 悬浮窗显示失败", "display" to id, "reason" to lastError?.message)
         }
     }
 
@@ -870,6 +934,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             gravity = Gravity.BOTTOM or Gravity.START
             x = if (collapsed) (screenW - width).coerceAtLeast(0) else 0
             y = 0
+            windowAnimations = 0
             title = "E03 底部状态栏"
         }
     }
@@ -880,38 +945,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         prefs.dockCollapsed = next
         dock.collapsed = next
         dock.invalidate()
-        overlayDock?.let { view ->
-            view.collapsed = next
-            view.windowOffsetX = if (next) DockBarView.COLLAPSED_SLICE_LEFT else 0f
-            view.invalidate()
-        }
-        if (overlayDockAttached) syncPersistentDock(force = true)
+        syncPersistentDock()
         Logx.i(LogTags.SYS, "底部状态栏收起状态切换", "collapsed" to next)
     }
 
-    private fun hidePersistentDock() {
-        val ownAttached = overlayDockAttached
-        val ownView = overlayDock
-        if (ownAttached) {
-            runCatching { if (ownView != null && ownView.parent != null) ownView.context.getSystemService(WindowManager::class.java).removeViewImmediate(ownView) }
-        }
-        // 兼容多实例/异常任务栈：清理其它 LauncherView 实例残留的 Dock 悬浮窗，避免遮住设置/桌面。
-        val staleView = activeOverlayDockView
-        val staleWm = activeOverlayDockWm
-        var removedStale = false
-        if (staleView != null && staleView !== ownView && staleView.parent != null && staleWm != null) {
-            removedStale = runCatching { staleWm.removeView(staleView); true }.getOrDefault(false)
-            if (removedStale) Logx.i(LogTags.SYS, "底部 Dock 悬浮窗清理其它实例残留")
-        }
-        if (!ownAttached && !removedStale) return
-        activeOverlayDockView = null
-        activeOverlayDockWm = null
-        overlayDock = null
-        overlayDockAttached = false
-        overlayDockType = 0
-        syncLocalDockVisibility()
-        Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏")
-    }
+    private fun canShowDock() = context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED || android.provider.Settings.canDrawOverlays(context)
 
     /**
      * 悬浮窗类型：system 包优先 TYPE_SYSTEM_ERROR(2010) + INTERNAL_SYSTEM_WINDOW（高于普通应用与导航栏，层级最高且可交互）；
@@ -926,15 +965,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
         } else {
             listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         }
-    }
-
-    private fun runOnLauncherFront(action: () -> Unit) {
-        if (dockOnLauncher()) {
-            action()
-            return
-        }
-        pendingAfterLauncherFront = action
-        bringLauncherFront()
     }
 
     private fun bringLauncherFront() {
@@ -993,16 +1023,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
         Skin.pal = CardStyle.apply(base, prefs.cardColor, prefs.cardOpacity, prefs.cardRadius)
         CardStyle.applyRadius(prefs.cardRadius)
         Skin.glass = prefs.glassTheme
+        dockWindows.values.forEach { it.invalidate() }
         if (refreshGlass) GlassBackdrop.update(context, prefs, appliedNight, Skin.glass, background.videoActive)
     }
 
     /** 按壁纸库生效条目切换：动图 / 视频 / 照片（[WallpaperLibrary.active]），未选中或文件丢失回退预设风景。 */
     private fun applyWallpaper() {
         val night = prefs.nightMode
-        if (prefs.wallpaperLibraryId.isNotEmpty() && WallpaperLibrary.active(context, prefs) == null) {
-            prefs.wallpaperLibraryId = ""
+        prefs.activateWallpaper(night)
+        var active = WallpaperLibrary.active(context, prefs)
+        if (prefs.wallpaperLibraryId.isNotEmpty() && active == null) {
+            val available = WallpaperLibrary.items(context).mapTo(hashSetOf()) { it.id }
+            prefs.saveWallpapers(prefs.wallpaperEntries().filterKeys { it.startsWith("preset_") || it in available })
+            prefs.activateWallpaper(night)
+            active = WallpaperLibrary.active(context, prefs)
         }
-        val active = WallpaperLibrary.active(context, prefs)
         val gifFile = active?.takeIf { it.kind == WallpaperLibrary.Kind.GIF }?.file
         val videoFile = active?.takeIf { it.kind == WallpaperLibrary.Kind.VIDEO }?.file
         if (gifFile != null) {
@@ -1096,35 +1131,30 @@ class LauncherView(context: Context) : FrameLayout(context) {
         val enabled = prefs.wallpaperCarousel
         val video = background.videoActive || currentGifPath != null
         val now = SystemClock.uptimeMillis()
-        if (!enabled || video) {
+        if (!enabled || video || !hostForeground || (nemuTabs && !hasWindowFocus())) {
             carouselSwitchedAt = now
             return
         }
         val elapsed = now - carouselSwitchedAt
         if (!WallpaperCarousel.shouldSwitch(true, elapsed, prefs.wallpaperCarouselIntervalSec, false)) return
         carouselSwitchedAt = now
-        if (WallpaperLibrary.active(context, prefs) != null) return
-        val next = WallpaperCarousel.nextIndex(prefs.wallpaper, Wallpapers.COUNT)
-        prefs.wallpaper = next
-        Logx.i(LogTags.SCENE, "壁纸轮播切换", "to" to next, "intervalSec" to prefs.wallpaperCarouselIntervalSec)
-        applyWallpaper()
+        moveWallpaper(1, staticOnly = true)
     }
 
-    /** 首页横滑切换预设壁纸（9 张循环）：动态壁纸（视频/GIF）生效时禁用横滑，避免被静态预设覆盖；不弹文字提示。 */
-    private fun switchWallpaperBySwipe(step: Int) {
-        val activeKind = WallpaperLibrary.active(context, prefs)?.kind
-        if (activeKind == WallpaperLibrary.Kind.VIDEO || activeKind == WallpaperLibrary.Kind.GIF) {
-            Logx.d(LogTags.SCENE, "横滑切换壁纸跳过：当前为动态壁纸")
-            return
+    private fun switchWallpaperBySwipe(step: Int) = moveWallpaper(step, staticOnly = false)
+
+    private fun moveWallpaper(step: Int, staticOnly: Boolean) {
+        val night = prefs.nightMode
+        val choices = prefs.wallpaperChoices(night).filter {
+            !staticOnly || it.startsWith("preset_") || WallpaperLibrary.kindOfName(it) == WallpaperLibrary.Kind.IMAGE
         }
-        val next = if (step > 0) Wallpapers.next(prefs.wallpaper) else Wallpapers.prev(prefs.wallpaper)
-        prefs.wallpaper = next
-        prefs.wallpaperDefaultDayNight = true
-        prefs.wallpaperLibraryId = ""
+        if (choices.size < 2) return
+        val current = choices.indexOf(prefs.currentWallpaperKey())
+        val next = if (current < 0) 0 else (current + step + choices.size) % choices.size
+        prefs.activateWallpaper(night, choices[next])
         carouselSwitchedAt = SystemClock.uptimeMillis()
         applyWallpaper()
         refreshAll()
-        Logx.i(LogTags.SCENE, "横滑切换壁纸", "to" to next, "name" to Wallpapers.name(next))
     }
 
     private fun toggleCam360() {
@@ -1210,8 +1240,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
         syncMapEmbedVisibility()
         dock.splitActive = next == PAGE_NAV
         dock.invalidate()
-        overlayDock?.splitActive = next == PAGE_NAV
-        overlayDock?.invalidate()
+        dockWindows.values.forEach {
+            it.splitActive = next == PAGE_NAV
+            it.invalidate()
+        }
         incoming.animate().cancel()
         incoming.visibility = View.VISIBLE
         incoming.alpha = 0f
@@ -1226,9 +1258,12 @@ class LauncherView(context: Context) : FrameLayout(context) {
         showPage(if (page == PAGE_NAV) PAGE_SCENE else PAGE_NAV, userEntry = true)
     }
 
-    private fun showOverlay(view: View) {
+    private fun showOverlay(view: View, settings: Boolean = false) {
         closeOverlay(immediate = true)
         overlay = view
+        settingsLayer = if (settings || view is SettingsCenter || view is WallpaperPickerPage ||
+            view is AppManagerPage || view is AutoStartPage || view is BootAppsPage) view else null
+        syncLocalDockVisibility()
         Logx.i(LogTags.APP, "打开浮层", "view" to view.javaClass.simpleName, "page" to page)
         addChild(view, 0, 0, Design.W, Design.H)
         view.alpha = 0f
@@ -1242,21 +1277,19 @@ class LauncherView(context: Context) : FrameLayout(context) {
         scheduleMediaTicker()
         Logx.i(LogTags.APP, "关闭浮层", "view" to view.javaClass.simpleName, "page" to page, "immediate" to immediate)
         view.animate().cancel()
-        if (immediate) {
+        fun removeLayer() {
             content.removeView(view)
+            if (settingsLayer === view) {
+                settingsLayer = null
+                syncLocalDockVisibility()
+            }
             if (page == PAGE_NAV) {
                 mapEmbed.post { mapEmbed.ensureAlive() }
                 if (rightPanelActive) rightEmbed.post { rightEmbed.ensureAlive() }
             }
-        } else {
-            view.animate().alpha(0f).setDuration(120L).withEndAction {
-                content.removeView(view)
-                if (page == PAGE_NAV) {
-                    mapEmbed.post { mapEmbed.ensureAlive() }
-                    if (rightPanelActive) rightEmbed.post { rightEmbed.ensureAlive() }
-                }
-            }.start()
         }
+        if (immediate) removeLayer()
+        else view.animate().alpha(0f).setDuration(120L).withEndAction { removeLayer() }.start()
     }
 
     /** 每次都重新查询 PackageManager：新下载安装的应用无需重启桌面即可出现在抽屉/选择器/快捷卡。 */
@@ -1483,6 +1516,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     if (fromSettings) openSettings(initialKey = "dualpip")
                 },
             ),
+            settings = fromSettings,
         )
     }
 
@@ -1516,6 +1550,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     if (fromSettings) openSettings(initialKey = "dualpip")
                 },
             ),
+            settings = fromSettings,
         )
     }
 
@@ -1802,6 +1837,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     if (fromSettings) openSettings(initialKey = "keys")
                 },
             ),
+            settings = fromSettings,
         )
     }
 
@@ -1818,7 +1854,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             versionCode = versionCode,
             onThemeModeChange = { mode ->
                 prefs.themeMode = mode
-                applyCardStyle()
+                applyCardStyle(refreshGlass = false)
                 applyWallpaper()
                 refreshAll()
                 (overlay as? SettingsCenter)?.invalidate()
@@ -1844,15 +1880,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     InstrumentBridge.stop()
                 }
             },
-            onUiPrefsChanged = { applyUiPrefs(); applySystemPolicy() },
+            onUiPrefsChanged = { applyUiPrefs(); applySystemPolicy(); syncPersistentDock() },
             onWallpaperChanged = {
+                carouselSwitchedAt = SystemClock.uptimeMillis()
                 videoFailedFor = null
                 applyWallpaper()
                 refreshAll()
             },
-            onPickImage = { (context as? MainActivity)?.startWallpaperImport() },
-            onPickVideo = { (context as? MainActivity)?.startVideoWallpaperImport() },
-            onPickGif = { (context as? MainActivity)?.startGifWallpaperImport() },
+            onAddWallpapers = { openWallpaperFilePicker(it) },
             onPickSplitApp = { openSplitAppPicker(fromSettings = true) },
             onSplitAppChanged = { refreshSplitTarget(restart = true) },
             onPickRightApp = { openRightAppPicker(fromSettings = true) },
@@ -1962,8 +1997,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             val item = WallpaperLibrary.importFromUri(app, uri, WallpaperLibrary.Kind.IMAGE)
             handler.post {
                 if (item != null) {
-                    prefs.wallpaperLibraryId = item.id
-                    prefs.wallpaperDefaultDayNight = false
+                    prefs.assignWallpapers(listOf(item.id), "both")
                     applyWallpaper()
                     toast("照片壁纸已导入")
                 } else {
@@ -1973,75 +2007,60 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }.start()
     }
 
-    /** 壁纸导入：静态图片 / 视频 / GIF 动图共用应用内选择器（先看规格，再按目录浏览缩略图/大小）。 */
-    fun openWallpaperFilePicker(kind: WallpaperPickerPage.Kind) {
+    /** 按勾选顺序在后台逐个导入，仅将成功的条目加入所选时段。 */
+    private fun openWallpaperFilePicker(scope: String) {
         closeOverlay(immediate = true)
-        showOverlay(
-            WallpaperPickerPage(
-                context = context,
-                onPick = { path ->
-                    closeOverlay(immediate = true)
-                    importFromLibrary(File(path), kind)
-                    openSettings(initialKey = "wallpaper")
-                },
-                onClose = {
-                    closeOverlay(immediate = true)
-                    openSettings(initialKey = "wallpaper")
-                },
-                kind = kind,
-            ),
-        )
-    }
-
-    private fun importFromLibrary(file: File, kind: WallpaperPickerPage.Kind) {
-        if (kind == WallpaperPickerPage.Kind.GIF && file.length() > GifWallpaper.MAX_BYTES) {
-            toast("动图超过 5MB")
-            return
+        fun backToLibrary() {
+            closeOverlay(immediate = true)
+            openSettings(initialKey = "wallpaper")
         }
-        if (kind == WallpaperPickerPage.Kind.VIDEO && file.length() >= VideoSpec.MAX_BYTES) {
-            toast("视频文件超过 500MB")
-            return
-        }
-        val libKind = when (kind) {
-            WallpaperPickerPage.Kind.IMAGE -> WallpaperLibrary.Kind.IMAGE
-            WallpaperPickerPage.Kind.VIDEO -> WallpaperLibrary.Kind.VIDEO
-            WallpaperPickerPage.Kind.GIF -> WallpaperLibrary.Kind.GIF
-        }
-        toast(
-            when (kind) {
-                WallpaperPickerPage.Kind.IMAGE -> "正在导入照片壁纸…"
-                WallpaperPickerPage.Kind.VIDEO -> "正在导入视频壁纸…"
-                WallpaperPickerPage.Kind.GIF -> "正在导入动图壁纸…"
-            },
-        )
-        Thread {
+        showOverlay(WallpaperPickerPage(context, onPick = { files, target ->
+            val picker = overlay
             val app = context.applicationContext
-            val verdict = if (kind == WallpaperPickerPage.Kind.VIDEO) VideoProbe.validate(file) else null
-            val item = if (verdict is VideoSpec.Verdict.Reject) null else WallpaperLibrary.importFromFile(app, file, libKind)
-            handler.post {
-                if (item != null) {
-                    prefs.wallpaperLibraryId = item.id
-                    prefs.wallpaperDefaultDayNight = false
-                    videoFailedFor = null
-                    applyWallpaper()
-                    toast(
-                        when (kind) {
-                            WallpaperPickerPage.Kind.IMAGE -> "照片壁纸已导入"
-                            WallpaperPickerPage.Kind.VIDEO -> if (verdict is VideoSpec.Verdict.Warn) verdict.reason else "视频壁纸已导入"
-                            WallpaperPickerPage.Kind.GIF -> "动图壁纸已导入"
-                        },
-                    )
-                } else {
-                    toast(
-                        when (kind) {
-                            WallpaperPickerPage.Kind.IMAGE -> "导入失败：${WallpaperLibrary.lastError ?: "这张图片解不出来"}"
-                            WallpaperPickerPage.Kind.VIDEO -> (verdict as? VideoSpec.Verdict.Reject)?.reason ?: "视频壁纸导入失败"
-                            WallpaperPickerPage.Kind.GIF -> "动图导入失败：${WallpaperLibrary.lastError ?: "无法解码"}"
-                        },
-                    )
+            Thread({
+                var warning: String? = null
+                val imported = files.mapNotNull { file ->
+                    runCatching {
+                        val kind = when (file.extension.lowercase()) {
+                            "gif" -> WallpaperLibrary.Kind.GIF
+                            "mp4" -> WallpaperLibrary.Kind.VIDEO
+                            else -> WallpaperLibrary.Kind.IMAGE
+                        }
+                        if (kind == WallpaperLibrary.Kind.VIDEO) {
+                            if (file.length() > VideoSpec.MAX_BYTES) return@runCatching null
+                            when (val verdict = VideoProbe.validate(file)) {
+                                is VideoSpec.Verdict.Reject -> return@runCatching null
+                                is VideoSpec.Verdict.Warn -> warning = verdict.reason
+                                VideoSpec.Verdict.Ok -> Unit
+                            }
+                        }
+                        WallpaperLibrary.importFromFile(app, file, kind)?.id
+                    }.getOrNull()
                 }
-            }
-        }.start()
+                handler.post {
+                    if (imported.isNotEmpty()) {
+                        prefs.assignWallpapers(imported, target)
+                        if (isAttachedToWindow) {
+                            carouselSwitchedAt = SystemClock.uptimeMillis()
+                            videoFailedFor = null
+                            applyWallpaper()
+                            refreshAll()
+                        }
+                    }
+                    if (isAttachedToWindow && overlay === picker) {
+                        backToLibrary()
+                        val failed = files.size - imported.size
+                        val scopeName = when (target) {
+                            "day" -> "仅日间"
+                            "night" -> "仅夜间"
+                            else -> "日夜通用"
+                        }
+                        val result = "已添加 ${imported.size} 张 · $scopeName"
+                        toast(if (failed > 0) "$result，$failed 张导入失败" else result + (warning?.let { " · $it" } ?: ""))
+                    }
+                }
+            }, "wallpaper-import").start()
+        }, onClose = { backToLibrary() }, initialScope = scope))
     }
 
     fun refreshPlatform() {
@@ -2183,7 +2202,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun smoothLyricActive(): Boolean {
-        if (!hostForeground || overlay != null) return false
+        if (!hostForeground || overlay != null || (nemuTabs && !hasWindowFocus())) return false
         val m = state.media
         if (!m.real || !m.playing || m.lyrics == null) return false
         return if (page == PAGE_NAV) !rightPanelActive else scene.lyricEnabled
@@ -2217,7 +2236,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         scene.invalidate()
         nav.invalidate()
         dock.invalidate()
-        overlayDock?.invalidate()
+        dockWindows.values.forEach { it.invalidate() }
     }
 
     private fun invalidateClimate() {
@@ -2229,7 +2248,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         scene.invalidate()
         dock.invalidate()
-        overlayDock?.invalidate()
+        dockWindows.values.forEach { it.invalidate() }
         (overlay as? ClimatePage)?.invalidate()
     }
 
@@ -2323,4 +2342,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         return true
     }
+}
+
+// 任务顺序和短暂的空快照不改变已有窗口归属。只为首次出现的物理标签查询任务。
+internal fun dockTargets(
+    enabled: Boolean, home: Int, tabs: Set<Int>, mounted: Set<Int>, taskScreens: () -> Set<Int>,
+): Set<Int> {
+    if (!enabled) return emptySet()
+    if (tabs.isEmpty()) return setOf(home)
+    val tasks = if (mounted.containsAll(tabs)) emptySet() else taskScreens()
+    return tabs.filterTo(linkedSetOf(home)) { it in mounted || it in tasks }
 }

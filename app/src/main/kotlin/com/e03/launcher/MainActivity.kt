@@ -25,7 +25,6 @@ import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.service.LauncherBackendService
 import com.e03.launcher.ui.LauncherView
-import com.e03.launcher.ui.pages.WallpaperPickerPage
 
 /** 唯一 Activity：承载 LauncherView，处理沉浸全屏、返回键、HOME 重新拉起与后台服务拉起。 */
 class MainActivity : Activity() {
@@ -156,24 +155,6 @@ class MainActivity : Activity() {
             if (locGranted) WeatherBridge.refresh(this)
             if (requestCode == REQ_PERMISSION_GUIDE) launcher?.onPermissionGuideResult()
         }
-    }
-
-    /** 照片壁纸导入：应用内文件选择器（规格提示 + 目录浏览 + 缩略图/文件大小），导入壁纸库。 */
-    fun startWallpaperImport() {
-        Logx.i(LogTags.SETTING, "照片壁纸：打开应用内文件选择器")
-        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.IMAGE)
-    }
-
-    /** 视频壁纸导入：与照片壁纸共用应用内文件选择器（≤2560×1440@60帧、MP4、<500MB）。 */
-    fun startVideoWallpaperImport() {
-        Logx.i(LogTags.SETTING, "视频壁纸：打开应用内文件选择器")
-        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.VIDEO)
-    }
-
-    /** GIF 动图壁纸导入：共用应用内文件选择器（GIF ≤5MB）。 */
-    fun startGifWallpaperImport() {
-        Logx.i(LogTags.SETTING, "动图壁纸：打开应用内文件选择器")
-        launcher?.openWallpaperFilePicker(WallpaperPickerPage.Kind.GIF)
     }
 
     @Deprecated("Deprecated in Java")

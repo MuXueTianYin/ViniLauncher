@@ -194,3 +194,19 @@ class WallpaperLibraryPureTest {
         assertEquals("", WallpaperLibrary.activeIdAfterDelete("", "img_1.jpg"))
     }
 }
+
+class WallpaperScopeTest {
+    private val entries = linkedMapOf("preset_0" to "day", "img_1.jpg" to "night", "preset_2" to "both")
+
+    @Test fun changingScopeKeepsOtherPeriodSelection() {
+        assertEquals("preset_0", chooseWallpaper(entries, "day", "preset_0", "preset_2"))
+        assertEquals("img_1.jpg", chooseWallpaper(entries, "night", "preset_0", "img_1.jpg"))
+        assertEquals("preset_2", chooseWallpaper(entries, "night", "preset_2", "img_1.jpg"))
+    }
+
+    @Test fun removingCurrentFallsBackOnlyWithinPeriod() {
+        val remaining = entries - "img_1.jpg"
+        assertEquals("preset_2", chooseWallpaper(remaining, "night", null, "img_1.jpg"))
+        assertNull(chooseWallpaper(remaining - "preset_2", "night", null, "preset_2"))
+    }
+}

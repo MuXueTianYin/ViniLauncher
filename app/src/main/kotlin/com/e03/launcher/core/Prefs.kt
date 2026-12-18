@@ -351,6 +351,59 @@ class Prefs(context: Context) {
         get() = sp.getString("design_wallpaper_library_id", "").orEmpty()
         set(v) = sp.edit().putString("design_wallpaper_library_id", v).apply()
 
+    // 顺序与用户勾选顺序一致。库文件名和预设键均不含分隔符。
+    val defaultWallpaperSet get() = !sp.contains("wallpaper_entries")
+
+    fun wallpaperEntries(): Map<String, String> {
+        val saved = sp.getString("wallpaper_entries", null)
+            ?: return Wallpapers.SPECS.indices.associate { "preset_$it" to "both" }
+        return saved.split(',').filter { it.isNotEmpty() }.associate {
+            it.substringBefore(':') to it.substringAfter(':')
+        }
+    }
+
+    fun initializeWallpapers(context: Context) {
+        if (!defaultWallpaperSet || wallpaperLibraryId.isEmpty()) return
+        val ids = WallpaperLibrary.items(context).map { it.id }
+        saveWallpapers(ids.associateWith { "both" }, currentWallpaperKey())
+    }
+
+    fun currentWallpaperKey() = wallpaperLibraryId.ifEmpty { "preset_$wallpaper" }
+
+    fun assignWallpapers(ids: List<String>, scope: String) {
+        val entries = if (defaultWallpaperSet) linkedMapOf<String, String>() else wallpaperEntries().toMutableMap()
+        for (id in ids) entries[id] = scope
+        saveWallpapers(entries, ids.firstOrNull())
+    }
+
+    fun saveWallpapers(entries: Map<String, String>, preferred: String? = null) {
+        val editor = sp.edit().putString("wallpaper_entries", entries.entries.joinToString(",") { "${it.key}:${it.value}" })
+        for (mode in listOf("day", "night")) {
+            val key = "wallpaper_current_$mode"
+            val chosen = chooseWallpaper(entries, mode, preferred, sp.getString(key, null))
+            editor.putString(key, chosen)
+        }
+        editor.apply()
+    }
+
+    fun wallpaperChoices(night: Boolean): List<String> {
+        val mode = if (night) "night" else "day"
+        return wallpaperEntries().filterValues { it == "both" || it == mode }.keys.toList()
+    }
+
+    fun activateWallpaper(night: Boolean, id: String? = null) {
+        val key = if (night) "wallpaper_current_night" else "wallpaper_current_day"
+        val target = id ?: sp.getString(key, null)
+            ?: "preset_${if (defaultWallpaperSet) wallpaper else Wallpapers.DEFAULT_INDEX}"
+        if (target == currentWallpaperKey() && id == null) return
+        val index = target.removePrefix("preset_").toIntOrNull()
+        val editor = sp.edit()
+        if (id != null) editor.putString(key, id)
+        if (index != null) editor.putInt("design_wallpaper_index", index)
+        editor.putString("design_wallpaper_library_id", if (index == null) target else "")
+            .putBoolean("design_wallpaper_default_daynight", index != null).apply()
+    }
+
     var wallpaperDefaultDayNight: Boolean
         get() = sp.getBoolean("design_wallpaper_default_daynight", true)
         set(v) = sp.edit().putBoolean("design_wallpaper_default_daynight", v).apply()
@@ -575,4 +628,10 @@ class Prefs(context: Context) {
         val DRIVE_MODES = intArrayOf(570491137, 570491138, 570491139)
         val DRIVE_MODE_LABELS = arrayOf("经济", "舒适", "运动")
     }
+}
+
+internal fun chooseWallpaper(entries: Map<String, String>, mode: String, preferred: String?, previous: String?): String? {
+    val candidates = entries.filterValues { it == "both" || it == mode }
+    return preferred?.takeIf { it in candidates } ?: previous?.takeIf { it in candidates }
+        ?: candidates.keys.firstOrNull()
 }

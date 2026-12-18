@@ -24,16 +24,21 @@ object GlassBackdrop {
 
     @Volatile
     private var blurred: Bitmap? = null
+    private var backdropKey: String? = null
 
     /** 按当前壁纸/主题重建模糊底；glass 关闭时释放缓存，black（视频壁纸黑底）时贴图透明。 */
     fun update(context: Context, prefs: Prefs, night: Boolean, glass: Boolean = true, black: Boolean = false) {
         val old = blurred
         if (!glass) {
             blurred = null
+            backdropKey = null
             if (old != null && !old.isRecycled) old.recycle()
             return
         }
+        val key = "${prefs.currentWallpaperKey()}|${prefs.wallpaper}|$night|$black"
+        if (key == backdropKey && old != null && !old.isRecycled) return
         val bmp = build(context, prefs, night, black) ?: return
+        backdropKey = key
         blurred = bmp
         if (old != null && old !== bmp && !old.isRecycled) old.recycle()
     }

@@ -97,9 +97,7 @@ class SettingsCenter(
     private val onSessionBridgeChanged: (Boolean) -> Unit,
     private val onUiPrefsChanged: () -> Unit,
     private val onWallpaperChanged: () -> Unit,
-    private val onPickImage: () -> Unit,
-    private val onPickVideo: () -> Unit,
-    private val onPickGif: () -> Unit = {},
+    private val onAddWallpapers: (String) -> Unit,
     private val onPickSplitApp: () -> Unit = {},
     private val onSplitAppChanged: () -> Unit = {},
     private val onPickRightApp: () -> Unit = {},
@@ -120,7 +118,7 @@ class SettingsCenter(
         set(value) { field = value; invalidate() }
 
     private data class NavItem(val key: String, val label: String, val group: String)
-    private data class Hit(val rect: RectF, val action: () -> Unit)
+    private data class Hit(val rect: RectF, val wallpaperId: String? = null, val action: () -> Unit)
     private data class SliderHit(val rect: RectF, val min: Int, val max: Int, val onChange: (Int) -> Unit)
 
     private val leftPanel = Ui.rect(24f, Design.STATUS_BAR_H, 396f, 1056f)
@@ -423,6 +421,17 @@ class SettingsCenter(
         val item = navItems.firstOrNull { it.key == selectedKey }
         val title = item?.label ?: "设置"
         Ui.text(c, title, 460f, 100f, 44f, Skin.pal.text, bold = true)
+        if (selectedKey == "wallpaper") {
+            if (editingWallpapers) {
+                button(c, 1210f, 76f, "取消", 160f) { finishWallpaperEdit() }
+                button(c, 1390f, 76f, "管理所选（${wallSelection.size}）", 300f) {
+                    if (wallSelection.isNotEmpty()) manageWallpapers()
+                }
+            } else {
+                button(c, 1260f, 76f, "多选", 150f) { editingWallpapers = true; invalidate() }
+                button(c, 1430f, 76f, "＋ 添加壁纸", 260f) { onAddWallpapers(wallFilter.ifEmpty { "both" }) }
+            }
+        }
         // 内容较多的页（360 / 云端应用 / 关于 / 日夜 / 壁纸）：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
         if (selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
             selectedKey == "daynight" || selectedKey == "wallpaper"
@@ -1290,7 +1299,7 @@ class SettingsCenter(
             val rect = Ui.rect(rightX - w, y - 17f, rightX, y + 17f)
             Ui.fillRound(c, rect, 12f, p.accentSoft)
             Ui.text(c, actionLabel, rect.centerX(), rect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            hit(rect, action)
+            hit(rect, action = action)
             rightX = rect.left - 14f
         }
         val status = Ui.fitText(row.status, 18f, 520f)
@@ -2009,6 +2018,86 @@ class SettingsCenter(
 
     // ---------------------------------------------------------------- 壁纸
 
+    private val libraryItems by lazy { WallpaperLibrary.items(context).toMutableList() }
+    private val wallScopes = linkedMapOf("" to "全部", "both" to "通用", "day" to "日间", "night" to "夜间")
+    private var wallFilter = ""
+    private var editingWallpapers = false
+    private val wallSelection = linkedSetOf<String>()
+    private var wallEntries = prefs.wallpaperEntries()
+    private var wallDialog: AlertDialog? = null
+
+    private fun visibleWallpapers() = if (wallFilter.isEmpty()) libraryItems
+        else libraryItems.filter { wallEntries[it.id] == wallFilter }
+
+    private fun finishWallpaperEdit() {
+        editingWallpapers = false
+        wallSelection.clear()
+        invalidate()
+    }
+
+    private fun applyWallpaperSelection(ids: List<String>, scope: String) {
+        prefs.assignWallpapers(ids, scope)
+        wallEntries = prefs.wallpaperEntries()
+        finishWallpaperEdit()
+        onWallpaperChanged()
+        if (scope != "both" && (scope == "night") != prefs.nightMode) {
+            Toast.makeText(context, "已设为${wallScopes[scope]}壁纸，切换模式后生效", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private var wallHeld = false
+    private val holdWallpaper = Runnable {
+        val id = hits.lastOrNull { it.rect.contains(downX, downY) }?.wallpaperId ?: return@Runnable
+        wallHeld = true
+        rightTouchActive = false
+        manageWallpapers(listOf(id))
+    }
+
+    private fun pickWallpaper(id: String) {
+        if (editingWallpapers) {
+            if (!wallSelection.add(id)) wallSelection.remove(id)
+            invalidate()
+        } else {
+            val scope = wallEntries[id] ?: wallFilter.ifEmpty { "both" }
+            if (scope == "both" || scope == (if (prefs.nightMode) "night" else "day")) {
+                if (id in wallEntries) {
+                    prefs.activateWallpaper(prefs.nightMode, id)
+                    onWallpaperChanged()
+                    invalidate()
+                } else applyWallpaperSelection(listOf(id), scope)
+            } else toast("仅${wallScopes[scope]}使用，长按可修改时段")
+        }
+    }
+
+    private fun manageWallpapers(ids: List<String> = wallSelection.toList()) {
+        val current = ids.singleOrNull()?.let { wallEntries[it] }
+        val choices = mutableListOf("日夜通用", "仅日间", "仅夜间", "移出切换列表（保留文件）")
+        val scopes = listOf("both", "day", "night")
+        val checked = scopes.indexOf(current)
+        if (checked >= 0) choices[checked] = "✓  " + choices[checked]
+        if (ids.none { it.startsWith("preset_") }) choices.add("删除图库文件…")
+        fun remove(delete: Boolean) {
+            if (delete) {
+                libraryItems.filter { it.id in ids }.forEach { WallpaperLibrary.delete(context, it) }
+                libraryItems.removeAll { it.id in ids }
+            }
+            prefs.saveWallpapers(wallEntries - ids.toSet())
+            wallEntries = prefs.wallpaperEntries()
+            finishWallpaperEdit()
+            onWallpaperChanged()
+        }
+        wallDialog = AlertDialog.Builder(context).setTitle("已选 ${ids.size} 张壁纸")
+            .setItems(choices.toTypedArray()) { _, index ->
+                when (index) {
+                    3 -> remove(false)
+                    4 -> wallDialog = AlertDialog.Builder(context).setTitle("删除 ${ids.size} 张图库壁纸？")
+                        .setMessage("原始文件仍保留在导入目录。").setNegativeButton("取消", null)
+                        .setPositiveButton("删除") { _, _ -> remove(true) }.show()
+                    else -> applyWallpaperSelection(ids, scopes[index])
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
     private fun wallpaperGridBottom(count: Int): Float {
         if (count <= 0) return 600f
         val rows = (count + WALL_COLS - 1) / WALL_COLS
@@ -2020,18 +2109,18 @@ class SettingsCenter(
     private fun wallpaperContentEnd(count: Int): Float = wallpaperSectionY(count) + 122f
 
     private fun wallpaperScrollMax(): Float =
-        (wallpaperContentEnd(WallpaperLibrary.items(context).size) + 16f - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
+        (wallpaperContentEnd(visibleWallpapers().size) + 16f - 942f).coerceAtLeast(0f)
 
     /** 后台生成壁纸库缩略图（每个条目最多排队一次），完成后回主线程刷新。 */
     private fun requestThumb(item: WallpaperLibrary.Item) {
         if (!thumbRequested.add(item.id)) return
-        Thread({
-            runCatching { WallpaperLibrary.ensureThumb(context.applicationContext, item) }
+        android.os.AsyncTask.SERIAL_EXECUTOR.execute {
+            val thumb = runCatching { WallpaperLibrary.ensureThumb(context.applicationContext, item) }.getOrNull()
             post {
-                thumbRequested.remove(item.id)
+                if (thumb != null) thumbRequested.remove(item.id)
                 invalidate()
             }
-        }, "wallpaper-thumb").apply { isDaemon = true }.start()
+        }
     }
 
     private fun wallpaperItemsWithDate(item: WallpaperLibrary.Item): String {
@@ -2039,78 +2128,37 @@ class SettingsCenter(
         return "${item.kind.label} · $text"
     }
 
-    private fun selectLibraryItem(item: WallpaperLibrary.Item) {
-        if (prefs.wallpaperLibraryId != item.id) {
-            prefs.wallpaperLibraryId = item.id
-            prefs.wallpaperDefaultDayNight = false
-            onWallpaperChanged()
-        }
-        invalidate()
-    }
-
-    private fun deleteLibraryItem(item: WallpaperLibrary.Item) {
-        val wasActive = prefs.wallpaperLibraryId == item.id
-        WallpaperLibrary.delete(context, item)
-        prefs.wallpaperLibraryId = WallpaperLibrary.activeIdAfterDelete(prefs.wallpaperLibraryId, item.id)
-        thumbRequested.remove(item.id)
-        if (wasActive) onWallpaperChanged() else invalidate()
-        toast("已删除壁纸")
-    }
-
     private fun drawWallpaper(c: Canvas) {
         val p = Skin.pal
-        val items = WallpaperLibrary.items(context)
+        val items = visibleWallpapers()
         val activeId = prefs.wallpaperLibraryId
-        val active = items.firstOrNull { it.id == activeId }
+        val active = libraryItems.firstOrNull { it.id == activeId }
         val spec = Wallpapers.spec(prefs.wallpaper)
 
-        section(c, "当前壁纸", 160f)
-        group(c, 178f, 252f)
-        valueRow(c, 215f, "当前生效", if (active != null) "自定义 · ${wallpaperItemsWithDate(active)}" else "预设 · ${spec.name}")
+        group(c, 158f, 234f)
+        val current = if (active != null) wallpaperItemsWithDate(active) else "预设 · ${spec.name}"
+        valueRow(c, 196f, if (p.dark) "夜间使用中" else "日间使用中", current)
+        section(c, "预设风景", 264f)
+        Ui.text(c, "轻点应用 · 长按设置时段或移出", 1856f, 264f, 18f, p.textDim, align = Ui.Align.RIGHT)
+        presetThumbnails(c, 284f, p.dark, if (active == null) prefs.wallpaper else -1) { pickWallpaper("preset_$it") }
 
-        section(c, "预设风景", 286f)
-        presetThumbnails(
-            c,
-            top = 306f,
-            night = Skin.pal.dark,
-            selectedIndex = if (active != null) -1 else prefs.wallpaper,
-        ) { idx ->
-            prefs.wallpaper = idx
-            prefs.wallpaperLibraryId = ""
-            prefs.wallpaperDefaultDayNight = true
-            onWallpaperChanged()
-            invalidate()
-        }
-
-        section(c, "自定义壁纸", 426f)
         val count = items.size
-        if (count > 0) {
-            val labelW = Ui.textWidth("自定义壁纸", 18f, bold = true)
-            Ui.text(c, "· $count 项", 460f + labelW + 8f, 426f, 17f, p.textFaint)
+        section(c, "我的壁纸 · $count", 410f)
+        wallScopes.entries.forEachIndexed { index, (key, label) ->
+            val x = 1196f + index * 166f
+            val rect = Ui.rect(x, 380f, x + 156f, 438f)
+            val chosen = wallFilter == key
+            Ui.pill(c, rect, if (chosen) p.accent else p.surfaceSoft)
+            Ui.text(c, label, rect.centerX(), rect.centerY(), 21f, if (chosen) p.accentInk else p.text, align = Ui.Align.CENTER)
+            hit(rect) { wallFilter = key; invalidate() }
         }
-        // 右上角导入胶囊（照片 / 视频 / 动图）：与分组底纹同款玻璃按钮
-        val actions = listOf(
-            "＋ 照片" to onPickImage,
-            "＋ 视频" to onPickVideo,
-            "＋ 动图" to onPickGif,
-        )
-        var ax = 1856f
-        for ((label, action) in actions.asReversed()) {
-            val w = Ui.textWidth(label, 18f, bold = true) + 30f
-            val r = Ui.rect(ax - w, 398f, ax, 436f)
-            Ui.fillRound(c, r, 19f, p.accentSoft)
-            Ui.text(c, label, r.centerX(), r.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            hit(r) { action() }
-            ax -= w + 10f
-        }
-
         group(c, 444f, wallpaperGridBottom(count))
         if (count == 0) {
             val cx = 1158f
             Ui.circle(c, cx, 492f, 26f, p.accentSoft)
             Icons.draw(c, Icons.Kind.IMAGE, cx, 492f, 24f, p.accentLight)
-            Ui.text(c, "还没有自定义壁纸", cx, 546f, 22f, p.text, bold = true, align = Ui.Align.CENTER)
-            Ui.text(c, "点右上角导入照片、视频或动图，像预设一样以缩略图展示", cx, 578f, 17f, p.textDim, align = Ui.Align.CENTER)
+            Ui.text(c, "此分组暂无壁纸", cx, 546f, 22f, p.text, bold = true, align = Ui.Align.CENTER)
+            Ui.text(c, "点「添加壁纸」可一次选择照片、视频和动图", cx, 578f, 17f, p.textDim, align = Ui.Align.CENTER)
         } else {
             val cardW = (1396f - WALL_GAP * (WALL_COLS - 1)) / WALL_COLS
             for ((index, item) in items.withIndex()) {
@@ -2119,13 +2167,14 @@ class SettingsCenter(
                 val left = 460f + col * (cardW + WALL_GAP)
                 val top = WALL_GRID_TOP + row * (WALL_CARD_H + WALL_GAP)
                 val rect = Ui.rect(left, top, left + cardW, top + WALL_CARD_H)
-                val selected = item.id == activeId
+                if (rect.bottom < rightScroll + 150f || rect.top > rightScroll + rightPanel.bottom) continue
+                val selected = if (editingWallpapers) item.id in wallSelection else item.id == activeId
                 c.save()
                 previewClip.rewind()
                 previewClip.addRoundRect(rect, 16f, 16f, Path.Direction.CW)
                 c.clipPath(previewClip)
                 Ui.fillRound(c, rect, 16f, p.surfaceSoft)
-                val thumb = WallpaperLibrary.thumb(context, item)
+                val thumb = WallpaperLibrary.memThumb(item.id)
                 if (thumb != null && !thumb.isRecycled) {
                     c.drawBitmap(thumb, null, rect, null)
                 } else {
@@ -2142,26 +2191,19 @@ class SettingsCenter(
                 } else {
                     Ui.strokeRound(c, rect, 16f, Ui.withAlpha(p.text, if (p.dark) 0x33 else 0x22), 1.2f)
                 }
-                if (item.kind != WallpaperLibrary.Kind.IMAGE) {
-                    val label = item.kind.label
-                    val bw = Ui.textWidth(label, 15f, bold = true) + 18f
-                    val badge = Ui.rect(rect.left + 10f, rect.bottom - 32f, rect.left + 10f + bw, rect.bottom - 10f)
-                    Ui.fillRound(c, badge, 11f, 0x99000000.toInt())
-                    Ui.text(c, label, badge.centerX(), badge.centerY(), 15f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
-                }
-                val delCx = rect.right - 20f
-                val delCy = rect.top + 20f
-                Ui.circle(c, delCx, delCy, 14f, 0x99000000.toInt())
-                Icons.draw(c, Icons.Kind.CLOSE, delCx, delCy, 14f, 0xFFFFFFFF.toInt())
-                hit(rect) { selectLibraryItem(item) }
-                hit(Ui.rect(delCx - 20f, delCy - 20f, delCx + 20f, delCy + 20f)) { deleteLibraryItem(item) }
+                val scope = wallEntries[item.id]?.let { wallScopes[it] } ?: "未加入"
+                val label = "${item.kind.label} · $scope"
+                val badge = Ui.rect(rect.left + 12f, rect.bottom - 46f, rect.left + 40f + Ui.textWidth(label, 18f, bold = true), rect.bottom - 10f)
+                Ui.pill(c, badge, 0xA6000000.toInt())
+                Ui.text(c, label, badge.centerX(), badge.centerY(), 18f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+                hit(rect, item.id) { pickWallpaper(item.id) }
             }
         }
 
         val sectionY = wallpaperSectionY(count)
         section(c, "壁纸轮播", sectionY)
         group(c, sectionY + 18f, sectionY + 122f)
-        switchRow(c, sectionY + 50f, "自动轮播预设壁纸", prefs.wallpaperCarousel) {
+        switchRow(c, sectionY + 50f, "自动轮播静态壁纸", prefs.wallpaperCarousel) {
             prefs.wallpaperCarousel = it
             invalidate()
         }
@@ -3508,13 +3550,12 @@ class SettingsCenter(
         Ui.line(c, 478f, y, 1856f, y, Ui.withAlpha(Skin.pal.text, if (Skin.pal.dark) 0x18 else 0x14), 1f)
     }
 
-    private fun hit(rect: RectF, action: () -> Unit) {
-        val r = if (hitOffsetY == 0f) rect else RectF(rect).apply { offset(0f, hitOffsetY) }
+    private fun hit(rect: RectF, wallpaperId: String? = null, action: () -> Unit) {
+        val r = if (!scrollHitFilter && hitOffsetY == 0f) rect else RectF(rect).apply { offset(0f, hitOffsetY) }
         if (scrollHitFilter) {
-            val visible = r.bottom >= 150f && r.top <= rightPanel.bottom
-            if (!visible) return
+            if (!r.intersect(rightPanel.left, 150f, rightPanel.right, rightPanel.bottom)) return
         }
-        hits.add(Hit(r, action))
+        hits.add(Hit(r, wallpaperId, action))
     }
 
     private fun switchRow(c: Canvas, y: Float, label: String, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -3537,7 +3578,7 @@ class SettingsCenter(
                 path.lineTo(rect.right - 20f, y)
                 path.lineTo(rect.right - 25f, y + 5f)
             }
-            if (onClick != null) hit(rect, onClick)
+            if (onClick != null) hit(rect, action = onClick)
         } else {
             Ui.text(c, Ui.fitText(value, 20f, 760f), 1856f, y, 20f, p.textDim, align = Ui.Align.RIGHT)
         }
@@ -3548,7 +3589,7 @@ class SettingsCenter(
         val rect = Ui.rect(x, y, x + width, y + 48f)
         Ui.fillRound(c, rect, 14f, p.accentSoft)
         Ui.text(c, label, rect.centerX(), rect.centerY(), 21f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-        hit(rect, onClick)
+        hit(rect, action = onClick)
     }
 
     /** 一行并排按钮（从左往右按文字宽度排）。 */
@@ -3577,7 +3618,7 @@ class SettingsCenter(
             val rect = Ui.rect(x - width, y - 19f, x, y + 19f)
             Ui.fillRound(c, rect, 12f, p.accentSoft)
             Ui.text(c, text, rect.centerX(), rect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-            hit(rect, action)
+            hit(rect, action = action)
             x -= width + 10f
         }
         Ui.text(c, Ui.fitText(status, 19f, x - 640f), x - 10f, y, 19f, p.textDim, align = Ui.Align.RIGHT)
@@ -3619,7 +3660,8 @@ class SettingsCenter(
         var x = 460f
         for (i in 0 until count) {
             val rect = Ui.rect(x, top, x + cardW, top + cardH)
-            val selected = i == selectedIndex
+            val id = "preset_$i"
+            val selected = if (editingWallpapers) id in wallSelection else i == selectedIndex
             c.save()
             previewClip.rewind()
             previewClip.addRoundRect(rect, 14f, 14f, Path.Direction.CW)
@@ -3637,7 +3679,12 @@ class SettingsCenter(
             } else {
                 Ui.strokeRound(c, rect, 14f, Ui.withAlpha(p.text, if (p.dark) 0x33 else 0x26), 1.2f)
             }
-            hit(rect) { onSelect(i) }
+            if (!prefs.defaultWallpaperSet && "preset_$i" in wallEntries) {
+                val label = wallScopes[wallEntries.getValue("preset_$i")].orEmpty()
+                Ui.pill(c, Ui.rect(x + 6f, rect.bottom - 34f, x + 66f, rect.bottom - 4f), 0xA6000000.toInt())
+                Ui.text(c, label, x + 36f, rect.bottom - 19f, 16f, 0xFFFFFFFF.toInt(), align = Ui.Align.CENTER)
+            }
+            hit(rect, id) { onSelect(i) }
             x += cardW + gap
         }
     }
@@ -3647,6 +3694,8 @@ class SettingsCenter(
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(holdWallpaper)
+        wallDialog?.dismiss()
         accentDialog?.dismiss()
         super.onDetachedFromWindow()
         removeCallbacks(permRuntimeFallback)
@@ -3669,6 +3718,11 @@ class SettingsCenter(
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
+                wallHeld = false
+                if (selectedKey == "wallpaper" && !editingWallpapers &&
+                    hits.lastOrNull { it.rect.contains(downX, downY) }?.wallpaperId != null) {
+                    postDelayed(holdWallpaper, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 activeSlider = null
                 if (!pickerOpen && !taskEditorOpen && leftPanel.contains(event.x, event.y) && navMaxScroll > 0f) {
                     navScroller.abortAnimation()
@@ -3704,6 +3758,7 @@ class SettingsCenter(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (abs(event.x - downX) > 10f || abs(event.y - downY) > 10f) removeCallbacks(holdWallpaper)
                 if (navTouchActive) {
                     val dy = event.y - navLastY
                     val dt = (event.eventTime - navLastT).coerceAtLeast(1L)
@@ -3742,6 +3797,8 @@ class SettingsCenter(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(holdWallpaper)
+                if (wallHeld) return true
                 if (navTouchActive) {
                     navTouchActive = false
                     if (navDragging) {
@@ -3776,6 +3833,7 @@ class SettingsCenter(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(holdWallpaper)
                 navTouchActive = false
                 navDragging = false
                 rightTouchActive = false
