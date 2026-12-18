@@ -1,5 +1,6 @@
 package com.e03.launcher.ui.pages
 
+import com.e03.launcher.core.dockToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -19,7 +20,6 @@ import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.Toast
 import com.e03.launcher.core.AppItem
 import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.InstalledApp
@@ -561,7 +561,7 @@ class DrawerPage(
     }
 
     private fun toast(message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        dockToast(context, message)
     }
 
     // ------------------------------------------------------------------ 触摸

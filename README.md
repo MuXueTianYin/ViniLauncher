@@ -76,7 +76,7 @@
 ## v0.26.3 要点
 
 - 切回分屏不再闪「正在加载 / 选择分屏应用」：左右内嵌实例已有首帧时先保留画面，500ms 内新首帧到达就直接显示画面；超过 500ms 才回退加载占位。失败仍立即显示原因。
-- 默认打包名改为项目名：三个变体各自目录下均为 `viniLauncher.apk`（按目录区分签名/权限），验签车机副本为 `viniLauncher-车机版.apk`。
+- 应用名为 viniLauncher。执行 `:app:assembleRelease` 后默认安装 `release/viniLauncher.apk`，与 `system/viniLauncher.apk` 字节相同。普通版为 `release/viniLauncher-普通版.apk`。
 - 后续云端更新默认发布 `system` 变体（版本名带 `-system`），不再上传 debug/release。
 - 调研依据：Android `ContentLoadingProgressBar` 延迟显示、Apple HIG「Loading / Progress Indicators」、Material 3 与 NN/g 的 200ms/1s 反馈门槛；未复制外部代码或依赖。
 
@@ -91,7 +91,7 @@
 
 ## v0.26.1 要点
 
-- `assembleRelease` 同时交付普通包与 `release/viniLauncher-车机版.apk`。车机副本来自 system，校验 APK 签名、指定证书、共享身份和分屏权限声明。缺平台密钥时 release / system 构建失败。实车仍需匹配固件的 OEM 证书和系统授权。
+- `assembleRelease` 同时交付普通包与 `release/viniLauncher.apk`。车机副本来自 system，校验 APK 签名、指定证书、共享身份和分屏权限声明。缺平台密钥时 release / system 构建失败。实车仍需匹配固件的 OEM 证书和系统授权。
 - 首页点续航进入车况、行程账本和场景，胎压卡只展示数据。首屏可选剩余油量，直接看需加升数和费用。油价、标号沿用最近输入，可带入记录并核对后保存。
 
 [构建与回归记录](docs/evidence/v0.26.1/00-verify-v0261.txt) · 基于 v0.26.0 行程账本和玻璃主题。实车验收待完成。
@@ -175,10 +175,10 @@
 ```
 
 - 产物：`app/build/outputs/apk/{debug,release,system}/app-*.apk`；`system` 版本名带 `-system` 并合并 `src/system/AndroidManifest.xml`（`sharedUserId=android.uid.system`）。
-- 执行 `:app:assembleRelease` 后，车机请选 `app/build/outputs/apk/release/viniLauncher-车机版.apk`。缺少平台密钥时仅可构建 debug。
+- 执行 `:app:assembleRelease` 后，车机请选 `app/build/outputs/apk/release/viniLauncher.apk`。缺少平台密钥时仅可构建 debug。
 - **debug 与 system 权限差异（v0.15.0 重点）**：Android Studio/IDE 直接运行的是 `debug/viniLauncher.apk`（debug 证书、普通应用 uid，例如 10043），没有 `INTERNAL_SYSTEM_WINDOW` / `INJECT_EVENTS` 等平台签名级权限，分屏内嵌、悬浮 Dock、系统策略等会受限；分屏页会提示「缺少分屏权限，请检查 system 版与车机平台证书」并支持全屏打开高德。MuMu 请安装 `system/viniLauncher.apk`（uid 1000；本机 `platform-key/platform.jks` 匹配 MuMu 平台证书）；真车 E03 用 OEM 平台密钥 `-PplatformKeyDir` / `PLATFORM_KEY_DIR` 构建 `:app:assembleSystem`，安装后用 `dumpsys package com.e03.launcher | grep userId` 确认是 1000。
 - 本机 MuMu Android 12（按 `adb devices` 结果选择序列号） `adb -s 127.0.0.1:16512 install -r app/build/outputs/apk/system/viniLauncher.apk`，启动 `am start -W -n com.e03.launcher/.MainActivity`。MuMu 平台证书为 AOSP testkey；Android 9/10 兼容用 `e03_api28`/`e03_api29` Google Play x86 镜像 AVD（见 [docs/配置.md](docs/配置.md)）。
-- **覆盖升级（勿卸载）**：模拟器/车机已装 `system` 包时，日常更新只打 `.\gradlew.bat :app:assembleSystem --offline`，再 `adb -s <序列号> install -r app\build\outputs\apk\system\viniLauncher.apk` 即可直接覆盖（同平台签名、同 `sharedUserId=android.uid.system`，桌面正在运行也不影响，设置与壁纸数据保留）。`debug/viniLauncher.apk`（debug 证书、无 sharedUserId）和 `release/viniLauncher.apk`（无 sharedUserId）与已装 `system/viniLauncher.apk` 签名/共享用户不一致，覆盖会失败并提示卸载重装——不要混装（三个变体同名，按目录区分）。确实需要换签名/变体时才卸载：`adb -s <序列号> uninstall com.e03.launcher`（系统自动回到模拟器自带桌面）→ 再安装新包 → `adb -s <序列号> shell am start -W -n com.e03.launcher/.MainActivity`（默认桌面丢失时执行 `adb shell cmd package set-home-activity com.e03.launcher/.MainActivity`）。
+- **覆盖升级（勿卸载）**：模拟器/车机已装 `system` 包时，日常更新只打 `.\gradlew.bat :app:assembleSystem --offline`，再 `adb -s <序列号> install -r app\build\outputs\apk\system\viniLauncher.apk` 即可直接覆盖（同平台签名、同 `sharedUserId=android.uid.system`，桌面正在运行也不影响，设置与壁纸数据保留）。`debug/viniLauncher.apk`（debug 证书、无 sharedUserId）和 `release/viniLauncher-普通版.apk`（无 sharedUserId）与已装 `system/viniLauncher.apk` 签名/共享用户不一致，覆盖会失败并提示卸载重装——不要混装（请按文件名和目录区分）。确实需要换签名/变体时才卸载：`adb -s <序列号> uninstall com.e03.launcher`（系统自动回到模拟器自带桌面）→ 再安装新包 → `adb -s <序列号> shell am start -W -n com.e03.launcher/.MainActivity`（默认桌面丢失时执行 `adb shell cmd package set-home-activity com.e03.launcher/.MainActivity`）。
 - 安装辅助：`tools/install_device.sh [--serial <adb序列号>] [--set-home] [apk路径]`（默认安装 `viniLauncher.apk`，`--set-home` 顺带设为默认桌面）。
 
 ## 目录结构

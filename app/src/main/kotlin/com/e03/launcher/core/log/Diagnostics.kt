@@ -180,7 +180,7 @@ object Diagnostics {
         copyTail(out, file, maxBytes)
 
     /** 分享诊断包（需要先 [export] 拿到 Uri）。 */
-    fun shareIntent(uri: Uri, subject: String = "E03桌面 诊断日志"): Intent =
+    fun shareIntent(uri: Uri, subject: String = "viniLauncher 诊断日志"): Intent =
         Intent(Intent.ACTION_SEND).apply {
             type = "application/zip"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -243,7 +243,7 @@ object Diagnostics {
     ): String {
         val app = context.applicationContext
         val sb = StringBuilder()
-        sb.append("==== E03桌面 诊断快照 ====\n")
+        sb.append("==== viniLauncher 诊断快照 ====\n")
         sb.append("生成时间: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())).append('\n')
         sb.append("包名: ").append(app.packageName).append('\n')
         sb.append("版本: ").append(versionName(app)).append(" (code ").append(versionCode(app)).append(")\n")
@@ -361,6 +361,25 @@ object Diagnostics {
 
     private fun hasPermission(context: Context, permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    fun exportProfile(context: Context, json: String): String = runCatching {
+        val name = "e03-profile-${System.currentTimeMillis()}.zip"
+        val file = File(context.cacheDir, name)
+        try {
+            ZipOutputStream(file.outputStream()).use {
+                it.putNextEntry(ZipEntry("profile.json"))
+                it.write(json.toByteArray())
+                it.closeEntry()
+            }
+            when (val target = publish(context, file, name)) {
+                is PublishResult.PublishedUri -> target.display
+                is PublishResult.Path -> target.path
+                is PublishResult.Fail -> target.reason
+            }
+        } finally {
+            file.delete()
+        }
+    }.getOrElse { "模拟配置导出失败" }
 
     private sealed class PublishResult {
         data class PublishedUri(val contentUri: Uri, val display: String) : PublishResult()

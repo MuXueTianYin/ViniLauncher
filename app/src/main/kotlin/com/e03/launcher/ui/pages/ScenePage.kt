@@ -129,11 +129,21 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
 
     // ---------------------------------------------------------------- 中央：日期 / 时钟 / 歌词
 
+    private var clockMinute = -1L
+    private var dateText = ""
+    private var timeText = ""
+
     private fun drawClockBlock(c: Canvas) {
         val p = Skin.pal
-        val now = Date()
-        Ui.text(c, dateFormat.format(now), 960f, 104f, 25f, Ui.withAlpha(p.text, if (p.dark) 0xD9 else 0xCC), align = Ui.Align.CENTER)
-        Ui.text(c, timeFormat.format(now), 960f, 208f, 122f, p.text, bold = true, align = Ui.Align.CENTER)
+        val minute = System.currentTimeMillis() / 60000L
+        if (clockMinute != minute) {
+            clockMinute = minute
+            val now = Date(minute * 60000L)
+            dateText = dateFormat.format(now)
+            timeText = timeFormat.format(now)
+        }
+        Ui.text(c, dateText, 960f, 104f, 25f, Ui.withAlpha(p.text, if (p.dark) 0xD9 else 0xCC), align = Ui.Align.CENTER)
+        Ui.text(c, timeText, 960f, 208f, 122f, p.text, bold = true, align = Ui.Align.CENTER)
 
         val m = state.media
         val timeline = m.lyrics

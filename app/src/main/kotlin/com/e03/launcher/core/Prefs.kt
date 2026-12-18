@@ -8,6 +8,7 @@ class Prefs(context: Context) {
 
     /** 油箱容量默认 50 L（v0.26.0）；用户保存过则用保存值。 */
     val tankLiters get() = sp.getString("tank_liters", DEFAULT_TANK_LITERS).orEmpty().ifBlank { DEFAULT_TANK_LITERS }
+    fun effectiveTank(live: String?) = if (hasSavedTank) tankLiters else live ?: tankLiters
     val hasSavedTank get() = sp.contains("tank_liters")
     val fuelPrice get() = sp.getString("fuel_price", "").orEmpty()
 
@@ -137,6 +138,10 @@ class Prefs(context: Context) {
     var voiceLongMode: Int
         get() = sp.getInt("voice_long_mode", 570491138)
         set(value) { sp.edit().putInt("voice_long_mode", value).apply() }
+
+    var showDockBack: Boolean
+        get() = sp.getBoolean("show_dock_back", true)
+        set(value) { sp.edit().putBoolean("show_dock_back", value).apply() }
 
     var homeDoubleRecents: Boolean
         get() = sp.getBoolean("home_double_recents", true)

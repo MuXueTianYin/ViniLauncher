@@ -43,7 +43,7 @@ class ShellStatusBar(context: Context, private val state: DeskState) : View(cont
         Ui.pill(canvas, modeRect, p.surface, p.stroke)
         Ui.circle(canvas, 104f, cy, 7f, Ui.withAlpha(p.accentLight, 42))
         Ui.circle(canvas, 104f, cy, 3.5f, p.accentLight)
-        Ui.text(canvas, "驾驶模式 · 待命", 118f, cy, 17f, p.text)
+        Ui.text(canvas, "驾驶模式 · ${state.driveModeLabel}", 118f, cy, 16f, p.text)
 
         // 右侧信息（右对齐）
         var x = 1872f

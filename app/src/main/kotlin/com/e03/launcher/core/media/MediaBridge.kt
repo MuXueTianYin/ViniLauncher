@@ -55,6 +55,7 @@ object MediaBridge {
     /** 媒体会话/QQ 播放状态或元数据变化回调（由桌面立即同步快照并驱动高频歌词高亮）。 */
     var onSessionStateChanged: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
+    private var launchAfter = 0L
     private var autoLaunchRunning = false
     private var autoLaunchDone = false
     private var autoLaunchToken = 0
@@ -282,6 +283,13 @@ object MediaBridge {
         val p = prefs ?: Prefs(ctx).also { prefs = it }
         if (!p.autoLaunchMediaApp) return
         if (autoLaunchRunning || autoLaunchDone) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (launchAfter == 0L) {
+            launchAfter = now + 2500L
+            main.postAtTime({ launchDefaultIfNeeded(ctx) }, launchAfter)
+            return
+        }
+        if (now < launchAfter) return
         if (!notificationAccessGranted(ctx)) {
             val ok = enableNotificationAccess(ctx)
             Logx.i(LogTags.MEDIA, "自动启动音乐补齐通知使用权", "ok" to ok)

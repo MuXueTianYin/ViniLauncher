@@ -17,7 +17,7 @@ object StatusSnapshot {
     fun text(context: Context): String {
         val app = context.applicationContext
         val sb = StringBuilder()
-        sb.append("E03桌面 ").append(versionName(app)).append('\n')
+        sb.append("viniLauncher ").append(versionName(app)).append('\n')
         sb.append("车控通道：").append(channelLine(app)).append('\n')
         sb.append("热点：").append(runCatching {
             val st = com.e03.launcher.core.HotspotController.getApState(app)

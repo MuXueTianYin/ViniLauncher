@@ -220,7 +220,7 @@ object LanServer {
         return """
 <!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>E03桌面 · 局域网传输</title>
+<title>viniLauncher · 局域网传输</title>
 <style>
 body{font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;background:#0f1519;color:#e6edf3;margin:0;padding:24px}
 h1{font-size:20px;margin:0 0 4px}
@@ -232,7 +232,7 @@ label{display:inline-block;margin-top:8px;padding:10px 16px;background:#1f6f5c;b
 input[type=file]{display:none}
 #tip{margin-left:12px;font-size:13px;color:#8b98a5}
 </style></head><body>
-<h1>E03桌面 · 局域网传输</h1>
+<h1>viniLauncher · 局域网传输</h1>
 <p class="muted">目录：${escape(dir.absolutePath)}</p>
 $rows
 <label>上传文件<input type="file" multiple onchange="upload(this.files)"></label>

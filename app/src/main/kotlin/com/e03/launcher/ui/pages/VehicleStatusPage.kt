@@ -153,7 +153,7 @@ class VehicleStatusPage(
         val w = (CONTENT_R - CONTENT_L - gap * 2f) / 3f
         val top = 296f
         val h = 142f
-        val tank = VehicleBridge.tankLiters ?: prefs.tankLiters
+        val tank = prefs.effectiveTank(VehicleBridge.tankLiters)
         statTile(
             c, Ui.rect(CONTENT_L, top, CONTENT_L + w, top + h), "续航里程",
             if (real) v.rangeKm?.toString() ?: "—" else "—", "km",
@@ -179,8 +179,9 @@ class VehicleStatusPage(
         val result = Refuel.estimate(tank, rate, left, pct)
         val liters = result?.liters ?: need?.setScale(2, java.math.RoundingMode.HALF_UP)?.toPlainString()
         val source = when {
-            VehicleBridge.tankLiters != null -> "车辆油箱"
             prefs.hasSavedTank -> "已设油箱"
+            VehicleBridge.reportedTankLiters == "55" -> "E03 校正"
+            VehicleBridge.tankLiters != null -> "车辆油箱"
             else -> "参考油箱"
         }
         val oil = if (rate.isBlank()) "待设油价" else "¥$rate / L"
@@ -236,8 +237,7 @@ class VehicleStatusPage(
             "空调已关闭"
         }
         Ui.text(c, summary, info.left + 24f, info.top + 74f, 28f, p.text, bold = true)
-        val driveIdx = Prefs.DRIVE_MODES.indexOf(state.driveMode)
-        val driveLabel = if (driveIdx >= 0) Prefs.DRIVE_MODE_LABELS[driveIdx] else "—"
+        val driveLabel = state.driveModeLabel
         Ui.text(
             c,
             "主驾座椅加热 ${cl.driverHeat} 档 · 通风 ${cl.driverVent} 档 · ${if (cl.auto) "AUTO" else "手动"} · 驾驶模式 $driveLabel",

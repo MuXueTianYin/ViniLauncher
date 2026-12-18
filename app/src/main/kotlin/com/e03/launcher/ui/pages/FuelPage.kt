@@ -14,7 +14,7 @@ import com.e03.launcher.ui.Ui
 
 class FuelPage(context: Context, private val prefs: Prefs, private val state: DeskState, private val status: VehicleStatusPage, val close: () -> Unit) : View(context) {
     private val liveTank = VehicleBridge.tankLiters
-    private val values = arrayOf(liveTank ?: prefs.tankLiters, status.price, status.remaining)
+    private val values = arrayOf(prefs.effectiveTank(liveTank), status.price, status.remaining)
     private var tankEdited = false
     private var field = if (values[1].isEmpty()) 1 else if (status.remaining.isNotBlank() || state.vehicle.fuelPct == null) 2 else 1
     private var replace = true
@@ -31,7 +31,7 @@ class FuelPage(context: Context, private val prefs: Prefs, private val state: De
         Ui.card(canvas, Ui.rect(340f, 160f, 1580f, 920f), 44f, strong = true)
         Ui.text(canvas, "加油估算", 400f, 238f, 42f, p.text, bold = true)
         Ui.text(canvas, when {
-            liveTank != null -> "油箱容量来自车辆 · 可调整油价和剩余油量"
+            !prefs.hasSavedTank && liveTank != null -> "已按车辆配置估算 · 可手动调整容量"
             prefs.hasSavedTank -> "已沿用保存的油箱容量 · 手填余量仅本次有效"
             else -> "50 L 为参考容量 · 请按车型核对"
         }, 400f, 288f, 20f, p.textDim)
@@ -55,7 +55,7 @@ class FuelPage(context: Context, private val prefs: Prefs, private val state: De
             val value = if (i == 2 && auto) live.toString() else values[i].ifEmpty { "请输入" }
             Ui.text(canvas, value, 876f, r.centerY(), 32f, if (selected) p.accent else p.text, bold = true, align = Ui.Align.RIGHT)
             Ui.text(canvas, units[i], 898f, r.centerY(), 23f, p.textDim)
-            if (i != 0 || liveTank == null) buttons.add(r to {
+            buttons.add(r to {
                 field = i
                 replace = true
                 if (i == 2) {

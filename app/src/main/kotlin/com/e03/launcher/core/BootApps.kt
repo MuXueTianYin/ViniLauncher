@@ -33,11 +33,17 @@ object BootApps {
             Logx.d(LogTags.APP, "开机自启应用跳过", "reason" to "本次开机已执行", "trigger" to trigger)
             return
         }
-        prefs.bootAppsLastBootAt = bootAt
         scheduled = true
         val delaySec = prefs.bootAppsDelaySec.coerceIn(1, 120)
         Logx.i(LogTags.APP, "开机自启应用排程", "count" to list.size, "delaySec" to delaySec, "trigger" to trigger)
-        main.postDelayed({ launchAll(ctx, list) }, delaySec * 1000L)
+        main.postDelayed({
+            if (!prefs.bootAppsEnabled) {
+                scheduled = false
+                return@postDelayed
+            }
+            prefs.bootAppsLastBootAt = bootAt
+            launchAll(ctx, prefs.bootAppsList)
+        }, delaySec * 1000L)
     }
 
     private fun launchAll(ctx: Context, packages: List<String>) {

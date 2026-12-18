@@ -219,7 +219,9 @@ data class DeskState(
     var vehicleReal: Boolean = false
 
     /** 当前驾驶模式（[Prefs.DRIVE_MODES] 中的编码）。 */
-    var driveMode: Int = Prefs.DRIVE_MODES[1]
+    var showDockBack = true
+    var driveMode: Int = -1
+    val driveModeLabel get() = Prefs.DRIVE_MODE_LABELS.getOrNull(Prefs.DRIVE_MODES.indexOf(driveMode)) ?: "未识别"
 
     /** 最近一次车控写入结果（给空调页 / 车辆信息页显示，不伪造成功）。 */
     var lastVehicleWrite: String = ""

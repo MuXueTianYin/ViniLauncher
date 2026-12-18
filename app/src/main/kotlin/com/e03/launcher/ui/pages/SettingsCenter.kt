@@ -1,5 +1,6 @@
 package com.e03.launcher.ui.pages
 
+import com.e03.launcher.core.dockToast
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -21,7 +22,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.OverScroller
-import android.widget.Toast
 import com.e03.launcher.MainActivity
 import com.e03.launcher.core.AdbBridge
 import com.e03.launcher.core.AdbController
@@ -55,8 +55,6 @@ import com.e03.launcher.core.Themes
 import com.e03.launcher.core.WallpaperCarousel
 import com.e03.launcher.core.WallpaperLibrary
 import com.e03.launcher.core.Wallpapers
-import com.e03.launcher.core.key.HomeKeyRuntime
-import com.e03.launcher.core.key.RecentsSuppressor
 import com.e03.launcher.core.live.AmapNavBridge
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.LightSensorBridge
@@ -69,7 +67,6 @@ import com.e03.launcher.core.log.LogTools
 import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.cloud.CloudApi
 import com.e03.launcher.core.cloud.CloudCenter
-import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
 import com.e03.launcher.core.net.LanServer
@@ -92,9 +89,8 @@ class SettingsCenter(
     private val versionCode: Long,
     private val onThemeModeChange: (String) -> Unit,
     private val onAccentChange: (Int) -> Unit = {},
-    private val onOverrideChange: (Int) -> Unit,
+    private val applySystemPolicy: () -> Boolean,
     private val onSourceChanged: (String) -> Unit,
-    private val onSessionBridgeChanged: (Boolean) -> Unit,
     private val onUiPrefsChanged: () -> Unit,
     private val onWallpaperChanged: () -> Unit,
     private val onAddWallpapers: (String) -> Unit,
@@ -240,9 +236,7 @@ class SettingsCenter(
     private val navGroups = listOf(
         "智能功能" to listOf(
             NavItem("boot", "启动与开机", "智能功能"),
-            NavItem("keys", "按键增强", "智能功能"),
             NavItem("cluster", "方控仪表", "智能功能"),
-            NavItem("tasks", "自动任务", "智能功能"),
             NavItem("media", "媒体源", "智能功能"),
         ),
         "布局与显示" to listOf(
@@ -378,9 +372,7 @@ class SettingsCenter(
 
     private fun navGlyph(key: String): Pair<Icons.Kind, Int> = when (key) {
         "boot" -> Icons.Kind.POWER to 0xFF30D158.toInt()
-        "keys" -> Icons.Kind.KEY to 0xFFFF9F0A.toInt()
         "cluster" -> Icons.Kind.GEAR to 0xFF8E8E93.toInt()
-        "tasks" -> Icons.Kind.TIMER to 0xFFFF9F0A.toInt()
         "media" -> Icons.Kind.MUSIC to 0xFFFF375F.toInt()
         "daynight" -> Icons.Kind.SUN to 0xFFFFD60A.toInt()
         "wallpaper" -> Icons.Kind.IMAGE to 0xFF0A84FF.toInt()
@@ -433,13 +425,16 @@ class SettingsCenter(
             }
         }
         // 内容较多的页（360 / 云端应用 / 关于 / 日夜 / 壁纸）：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
-        if (selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
+        if (selectedKey == "boot" || selectedKey == "cluster" || selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
             selectedKey == "daynight" || selectedKey == "wallpaper"
         ) {
+            val tasks = if (selectedKey == "boot") ScheduledTasks.load(prefs) else emptyList()
             rightMaxScroll = when (selectedKey) {
+                "boot" -> if (tasks.isEmpty()) 56f else 580f
+                "cluster" -> if (prefs.keysEnhanced) 170f else 0f
                 "p360" -> 870f
                 "apkstore" -> apkStoreScrollMax()
-                "about" -> 180f
+                "about" -> 0f
                 "daynight" -> dayNightScrollMax()
                 else -> wallpaperScrollMax()
             }
@@ -450,6 +445,8 @@ class SettingsCenter(
             hitOffsetY = -rightScroll
             scrollHitFilter = true
             when (selectedKey) {
+                "boot" -> { drawBoot(c); drawTasks(c, tasks) }
+                "cluster" -> drawCluster(c)
                 "p360" -> drawCamera360(c)
                 "apkstore" -> drawApkStore(c)
                 "about" -> drawAbout(c)
@@ -475,10 +472,6 @@ class SettingsCenter(
             rightMaxScroll = 0f
         }
         when (selectedKey) {
-            "boot" -> drawBoot(c)
-            "keys" -> drawKeys(c)
-            "cluster" -> drawCluster(c)
-            "tasks" -> drawTasks(c)
             "media" -> drawMedia(c)
             "lyrics" -> drawLyrics(c)
             "p360" -> drawCamera360(c)
@@ -578,7 +571,7 @@ class SettingsCenter(
             prefs.startSwitchMode = Prefs.DRIVE_MODES[idx]
             invalidate()
         }
-        Ui.text(c, "关闭「桌面开机启动」后，开机停在系统桌面，需要手动打开 E03桌面。", 460f, 442f, 19f, p.textDim)
+        Ui.text(c, "关闭「桌面开机启动」后，开机停在系统桌面，需要手动打开 viniLauncher。", 460f, 442f, 19f, p.textDim)
         Ui.text(c, "说明：真实车机不一定向普通应用派发 BOOT_COMPLETED，开机自启需实车验证。", 460f, 476f, 18f, p.textFaint)
         section(c, "开机启动应用（任意应用）", 520f)
         group(c, 540f, 744f)
@@ -641,36 +634,6 @@ class SettingsCenter(
             ),
         )
 
-        section(c, "Home 键", 790f + baseY)
-        group(c, 808f + baseY, 1052f + baseY)
-        switchRow(c, 838f + baseY, "双击 Home 打开最近任务", prefs.homeDoubleRecents) {
-            prefs.homeDoubleRecents = it
-            HomeKeyRuntime.reset()
-            if (!it) RecentsSuppressor.release(context, prefs) else RecentsSuppressor.sync(context, prefs)
-            invalidate()
-        }
-        line(c, 866f + baseY)
-        valueRow(c, 892f + baseY, "Home 键接管", HomeKeyRuntime.interceptorStatus)
-        line(c, 918f + baseY)
-        valueRow(c, 942f + baseY, "原车最近任务", RecentsSuppressor.status(context, prefs))
-        line(c, 966f + baseY)
-        valueRow(c, 990f + baseY, "最近 Home", prefs.lastHomeDiag.ifEmpty { "还没收到（在车上按一下 Home 键）" })
-        actionRow(
-            c,
-            1020f + baseY,
-            "自测",
-            "模拟 Home 单击 / 双击事件",
-            listOf(
-                "单击" to {
-                    HomeKeyRuntime.simulate(prefs, dispatch = true)
-                    invalidate()
-                },
-                "双击" to {
-                    repeat(2) { i -> HomeKeyRuntime.simulate(prefs, dispatch = i == 1) }
-                    invalidate()
-                },
-            ),
-        )
     }
 
     private fun keySlot(
@@ -712,41 +675,27 @@ class SettingsCenter(
 
     private fun drawCluster(c: Canvas) {
         val p = Skin.pal
-        section(c, "方控仪表桥接", 166f)
-        group(c, 186f, 338f)
-        switchRow(c, 220f, "桥接开关", prefs.sessionBridgeEnabled) {
-            prefs.sessionBridgeEnabled = it
-            onSessionBridgeChanged(it)
-            invalidate()
-        }
-        line(c, 256f)
-        valueRow(c, 294f, "桥接状态", InstrumentBridge.status)
-        Ui.text(c, "关闭后 E03桌面 不再接收方控按键，全部交还车机原厂逻辑。", 460f, 386f, 19f, p.textDim)
-        Ui.text(c, "原车 MediaCenter 桥需要平台签名、权限与实车 SDK；模拟器显示不可用。", 460f, 422f, 18f, p.textFaint)
-        section(c, "仪表盘投屏（DIM）", 470f)
-        group(c, 490f, 760f)
-        switchRow(c, 520f, "导航投屏（高德 → 仪表）", prefs.dimNavCast) { on ->
+        drawKeys(c)
+        val dy = if (prefs.keysEnhanced) 330f else 82f
+        section(c, "仪表盘投屏（DIM）", 470f + dy)
+        group(c, 490f + dy, 760f + dy)
+        switchRow(c, 520f + dy, "导航投屏（高德 → 仪表）", prefs.dimNavCast) { on ->
             prefs.dimNavCast = on
             InstrumentCast.sync(context)
             invalidate()
         }
-        line(c, 550f)
-        switchRow(c, 580f, "媒体投屏（歌名/歌手/专辑）", prefs.dimMediaCast) { on ->
+        line(c, 550f + dy)
+        switchRow(c, 580f + dy, "媒体投屏（歌名/歌手/专辑）", prefs.dimMediaCast) { on ->
             prefs.dimMediaCast = on
-            if (on && prefs.sessionBridgeEnabled) {
-                prefs.sessionBridgeEnabled = false
-                onSessionBridgeChanged(false)
-                toast("已关闭原车 MediaCenter 桥接，避免仪表媒体来源冲突")
-            }
             InstrumentCast.sync(context)
             invalidate()
         }
-        line(c, 610f)
-        valueRow(c, 638f, "DIM 连接", InstrumentCast.status())
-        line(c, 664f)
-        valueRow(c, 692f, "投屏状态", "导航：${InstrumentCast.navStatus()} · 媒体：${InstrumentCast.mediaStatus()}")
-        Ui.text(c, "双接口反射：AdaptAPI DimInteraction + 原车 DiServer；媒体投屏与原车 MediaCenter 桥接互斥；", 460f, 808f, 18f, p.textFaint)
-        Ui.text(c, "模拟器无 DIM 服务会显示不可用且不崩溃，实车投屏效果待真机验证。", 460f, 840f, 18f, p.textFaint)
+        line(c, 610f + dy)
+        valueRow(c, 638f + dy, "DIM 连接", InstrumentCast.status())
+        line(c, 664f + dy)
+        valueRow(c, 692f + dy, "投屏状态", "导航：${InstrumentCast.navStatus()} · 媒体：${InstrumentCast.mediaStatus()}")
+        Ui.text(c, "双接口反射：AdaptAPI DimInteraction + 原车 DiServer。", 460f, 808f + dy, 18f, p.textFaint)
+        Ui.text(c, "模拟器无 DIM 服务会显示不可用且不崩溃，实车投屏效果待真机验证。", 460f, 840f + dy, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 媒体源
@@ -1170,21 +1119,21 @@ class SettingsCenter(
         group(c, 186f, 512f)
         switchRow(c, 218f, "隐藏原车状态栏", prefs.hideStatus) {
             prefs.hideStatus = it
-            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+            val ok = applySystemPolicy()
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             invalidate()
         }
         line(c, 250f)
         switchRow(c, 284f, "隐藏原车 Dock（全局）", prefs.hideDock) {
             prefs.hideDock = it
-            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+            val ok = applySystemPolicy()
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             invalidate()
         }
         line(c, 316f)
         switchRow(c, 350f, "底部 Dock 常驻（悬浮于其他应用，顶替原车底栏）", prefs.persistentDock) {
             prefs.persistentDock = it
-            val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+            val ok = applySystemPolicy()
             if (!ok) toast("当前版本无 WRITE_SECURE_SETTINGS，需 system 包")
             onUiPrefsChanged()
             invalidate()
@@ -1194,9 +1143,15 @@ class SettingsCenter(
         valueRow(c, 414f, "策略写入权限", if (canWrite) "可用" else "不可用（需 system 包/平台签名）")
         line(c, 438f)
         valueRow(c, 464f, "当前 policy_control", SystemPolicy.current(context))
-        Ui.text(c, "常驻：离开桌面（其他应用前台）时用系统悬浮窗显示同款底部 Dock，回到桌面自动隐藏避免重复。", 460f, 548f, 18f, p.textFaint)
-        Ui.text(c, "顶替：开启常驻会同时隐藏原车底部导航栏（policy_control immersive.navigation=*），需要 system 包。", 460f, 580f, 18f, p.textFaint)
-        Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 612f, 18f, p.textFaint)
+        group(c, 512f, 580f)
+        switchRow(c, 546f, "显示 Dock 返回键", prefs.showDockBack) {
+            prefs.showDockBack = it
+            onUiPrefsChanged()
+            invalidate()
+        }
+        Ui.text(c, "常驻：桌面与其他应用共用底部 Dock。打开设置时，Dock 让位给设置面板。", 460f, 628f, 18f, p.textFaint)
+        Ui.text(c, "顶替：Dock 展开并挂载后接管导航。Android 10 系统版在桌面抑制上划唤出，其他应用受固件限制。", 460f, 660f, 18f, p.textFaint)
+        Ui.text(c, "关闭开关后只移除本应用写入的 immersive.status / immersive.navigation 两段。", 460f, 692f, 18f, p.textFaint)
     }
 
     // ---------------------------------------------------------------- 默认设置 / 权限自检
@@ -1210,7 +1165,7 @@ class SettingsCenter(
             c,
             218f,
             "系统默认桌面",
-            if (info.defaultLauncher) "当前是 E03桌面" else "当前不是 E03桌面",
+            if (info.defaultLauncher) "当前是 viniLauncher" else "当前不是 viniLauncher",
             listOf(
                 "设为默认桌面" to {
                     HomeGuard.request(context)
@@ -1428,7 +1383,7 @@ class SettingsCenter(
                 "状态栏 / 系统写入（WRITE_SECURE_SETTINGS）", status(writeOk), writeOk,
                 actionLabel = "立即应用",
                 action = {
-                    val ok = SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+                    val ok = applySystemPolicy()
                     toast(if (ok) "系统栏策略已应用" else "写入失败：需 system 包（WRITE_SECURE_SETTINGS）")
                     invalidate()
                 },
@@ -1846,40 +1801,9 @@ class SettingsCenter(
 
     private fun drawAbout(c: Canvas) {
         val p = Skin.pal
-        section(c, "外观与平台", 166f)
-        group(c, 186f, 380f)
-        val themeMode = prefs.themeMode
-        chipRow(c, 218f, "主题", listOf("日间", "夜间", "自动"), when (themeMode) {
-            Themes.MODE_DAY -> 0
-            Themes.MODE_NIGHT -> 1
-            else -> 2
-        }) { idx ->
-            val next = when (idx) {
-                0 -> Themes.MODE_DAY
-                1 -> Themes.MODE_NIGHT
-                else -> Themes.MODE_AUTO
-            }
-            if (next != prefs.themeMode) onThemeModeChange(next)
-            invalidate()
-        }
-        line(c, 250f)
-        val override = prefs.platformOverride
-        chipRow(c, 282f, "平台覆盖", listOf("自动", "E03", "820A"), when (override) {
-            PlatformRules.OVERRIDE_E03 -> 1
-            PlatformRules.OVERRIDE_E820A -> 2
-            else -> 0
-        }) { idx ->
-            val value = when (idx) { 1 -> PlatformRules.OVERRIDE_E03; 2 -> PlatformRules.OVERRIDE_E820A; else -> PlatformRules.OVERRIDE_AUTO }
-            if (value != prefs.platformOverride) onOverrideChange(value)
-            invalidate()
-        }
         val info = profile
-        val mode = if (info.overridden) "手动指定" else "自动识别"
-        line(c, 314f)
-        Ui.text(c, "当前：${info.platform.label}（$mode） · 网关顺序 ${info.gatewayOrder}", 460f, 346f, 18f, p.textDim)
-
-        section(c, "系统信息", 402f)
-        group(c, 422f, 632f)
+        section(c, "系统信息", 166f)
+        group(c, 186f, 396f)
         val rows = listOf(
             "系统" to "Android ${PlatformRules.androidName(info.sdkInt)}（API ${info.sdkInt}） · ${info.abi.ifEmpty { "—" }}",
             "屏幕" to "${info.screenWidth}×${info.screenHeight} · ${info.densityDpi}dpi · 缩放 ${String.format(Locale.US, "%.3f", info.designScale)}",
@@ -1887,38 +1811,38 @@ class SettingsCenter(
             "版本" to "v$versionName（$versionCode） · 默认桌面 " + (if (info.defaultLauncher) "是" else "否"),
         )
         rows.forEachIndexed { i, (k, v) ->
-            val y = 456f + i * 46f
+            val y = 220f + i * 46f
             if (i > 0) line(c, y - 24f)
             Ui.text(c, k, 460f, y, 19f, p.textDim)
             Ui.text(c, Ui.fitText(v, 19f, 1230f), 590f, y, 19f, p.text)
         }
-        group(c, 648f, 736f)
-        button(c, 460f, 668f, "媒体授权", 150f) { requestMediaAccess() }
+        group(c, 412f, 500f)
+        button(c, 460f, 432f, "媒体授权", 150f) { requestMediaAccess() }
         val granted = MediaBridge.get().notificationAccessGranted(context)
-        Ui.text(c, if (granted) "通知使用权：已授权" else "通知使用权：未授权", 636f, 692f, 19f, p.textDim)
+        Ui.text(c, if (granted) "通知使用权：已授权" else "通知使用权：未授权", 636f, 456f, 19f, p.textDim)
 
-        section(c, "数据来源", 760f)
-        group(c, 780f, 940f)
+        section(c, "数据来源", 524f)
+        group(c, 544f, 704f)
         listOf(
             "媒体：${state.mediaSource}",
             "导航：${state.navSource}",
             "天气：${state.weatherSource}",
             "车辆：${state.vehicleSource}",
         ).forEachIndexed { i, lineText ->
-            Ui.text(c, Ui.fitText(lineText, 19f, 1360f), 460f, 812f + i * 34f, 19f, p.textDim)
+            Ui.text(c, Ui.fitText(lineText, 19f, 1360f), 460f, 576f + i * 34f, 19f, p.textDim)
         }
 
-        section(c, "关于作者", 964f)
-        group(c, 984f, 1200f)
-        Ui.text(c, "作者：Suzuriel", 460f, 1022f, 25f, p.text, bold = true)
-        Ui.text(c, "个人爱好开发 · E03 车机桌面", 1856f, 1022f, 18f, p.textDim, align = Ui.Align.RIGHT)
-        line(c, 1052f)
+        section(c, "关于作者", 728f)
+        group(c, 748f, 964f)
+        Ui.text(c, "作者：Suzuriel", 460f, 786f, 25f, p.text, bold = true)
+        Ui.text(c, "个人爱好开发 · E03 车机桌面", 1856f, 786f, 18f, p.textDim, align = Ui.Align.RIGHT)
+        line(c, 816f)
         val disclaimer = listOf(
             "本桌面为个人爱好开发，功能仅供大家测试与交流使用，完全免费，不构成任何商业承诺或担保。",
             "使用本软件产生的一切后果由使用者自行承担；涉及车辆控制的功能请在安全环境下测试，行车中请遵守交通规则。",
             "欢迎交流反馈与提出建议，转载请注明作者：Suzuriel。",
         )
-        var dy = 1082f
+        var dy = 846f
         for (para in disclaimer) {
             for (ln in wrapText(para, 18f, 1380f)) {
                 Ui.text(c, ln, 460f, dy, 18f, p.textDim)
@@ -2041,7 +1965,7 @@ class SettingsCenter(
         finishWallpaperEdit()
         onWallpaperChanged()
         if (scope != "both" && (scope == "night") != prefs.nightMode) {
-            Toast.makeText(context, "已设为${wallScopes[scope]}壁纸，切换模式后生效", Toast.LENGTH_SHORT).show()
+            dockToast(context, "已设为${wallScopes[scope]}壁纸，切换模式后生效")
         }
     }
 
@@ -2221,10 +2145,9 @@ class SettingsCenter(
 
     // ---------------------------------------------------------------- 自动任务（参考 cardesk）
 
-    private fun drawTasks(c: Canvas) {
+    private fun drawTasks(c: Canvas, tasks: List<ScheduledTask>) {
         val p = Skin.pal
-        val tasks = ScheduledTasks.load(prefs)
-        button(c, 460f, 148f, "导入示例", 170f) {
+        button(c, 460f, 812f, "导入示例", 170f) {
             val list = ScheduledTasks.load(prefs)
             val ids = list.map { it.id }.toSet()
             val added = ScheduledTasks.examples().filter { it.id !in ids }
@@ -2238,19 +2161,19 @@ class SettingsCenter(
             }
             invalidate()
         }
-        button(c, 646f, 148f, "+ 新建任务", 190f) { openTaskEditor() }
-        section(c, "任务列表（${tasks.size}）", 232f)
+        button(c, 646f, 812f, "+ 新建任务", 190f) { openTaskEditor() }
+        section(c, "自动任务（${tasks.size}）", 896f)
         if (tasks.isEmpty()) {
-            group(c, 252f, 404f)
-            Ui.text(c, "暂无自动任务，可点击「导入示例」或「+ 新建任务」创建规则", 460f, 302f, 21f, p.textDim)
-            Ui.text(c, "支持：开机完成后 / 进入桌面后 → 打开应用 / 开启或关闭热点（可设 0–30 秒延迟）。", 460f, 338f, 18f, p.textFaint)
+            group(c, 916f, 1068f)
+            Ui.text(c, "暂无自动任务，可点击「导入示例」或「+ 新建任务」创建规则", 460f, 966f, 21f, p.textDim)
+            Ui.text(c, "支持：开机完成后 / 进入桌面后 → 打开应用 / 开启或关闭热点（可设 0–30 秒延迟）。", 460f, 1002f, 18f, p.textFaint)
             return
         }
         val shown = tasks.take(9)
-        val groupBottom = minOf(930f, 270f + shown.size * 68f + 6f)
-        group(c, 252f, groupBottom)
+        val groupBottom = minOf(1594f, 934f + shown.size * 68f + 6f)
+        group(c, 916f, groupBottom)
         shown.forEachIndexed { i, task ->
-            val rowTop = 270f + i * 68f
+            val rowTop = 934f + i * 68f
             if (i > 0) line(c, rowTop - 4f)
             Ui.text(c, Ui.fitText(ScheduledTasks.actionLabel(task, appLabel(task.target)), 23f, 1060f, bold = true), 460f, rowTop + 16f, 23f, p.text, bold = true)
             Ui.text(c, ScheduledTasks.conditionLabel(task) + if (task.enabled) "" else " · 已停用", 460f, rowTop + 44f, 19f, p.textDim)
@@ -2278,9 +2201,9 @@ class SettingsCenter(
             }
         }
         if (tasks.size > 9) {
-            Ui.text(c, "仅显示前 9 条，共 ${tasks.size} 条", 460f, 892f, 18f, p.textFaint)
+            Ui.text(c, "仅显示前 9 条，共 ${tasks.size} 条", 460f, 1556f, 18f, p.textFaint)
         }
-        val noteY = if (tasks.size > 9) 928f else 894f
+        val noteY = if (tasks.size > 9) 1592f else 1558f
         Ui.text(c, "开机任务在开机广播后按延迟触发；进桌面任务在每次桌面进程启动后按延迟触发。", 460f, noteY, 18f, p.textFaint)
     }
 
@@ -2935,7 +2858,7 @@ class SettingsCenter(
         CloudCenter.ensureUpdate(versionCode.toInt())
         section(c, "当前版本", 166f)
         group(c, 186f, 316f)
-        Ui.text(c, "E03桌面 v$versionName ($versionCode)", 460f, 228f, 30f, p.text, bold = true)
+        Ui.text(c, "viniLauncher v$versionName ($versionCode)", 460f, 228f, 30f, p.text, bold = true)
         val upd = CloudCenter.update
         val stateText = when {
             CloudCenter.updateLoading -> "正在检查更新…"
@@ -3090,8 +3013,7 @@ class SettingsCenter(
 
         section(c, "其它", 794f)
         group(c, 814f, 900f)
-        val modeIndex = Prefs.DRIVE_MODES.indexOf(state.driveMode).coerceAtLeast(0)
-        valueRow(c, 842f, "驾驶模式", Prefs.DRIVE_MODE_LABELS.getOrElse(modeIndex) { "—" })
+        valueRow(c, 842f, "驾驶模式", state.driveModeLabel)
         valueRow(c, 878f, "360 环影", if (VehicleBridge.is360On) "开启" else "关闭")
 
         Ui.text(
@@ -3123,6 +3045,23 @@ class SettingsCenter(
         button(c, 460f, 424f, "重新探测", 160f) {
             caps = null
             onReprobe()
+        }
+        button(c, 650f, 424f, "导出模拟配置", 220f) {
+            val data = org.json.JSONObject()
+                .put("schema", 1).put("platform", "E03").put("sdk", info.sdkInt).put("abi", info.abi)
+                .put("width", info.screenWidth).put("height", info.screenHeight).put("dpi", info.densityDpi)
+                .put("systemUid", info.systemUid).put("platformSigned", info.platformSigned)
+                .put("defaultHome", info.defaultLauncher).put("autoStart", prefs.bootAutostart)
+                .put("bootStage", com.e03.launcher.BootHome.lastStage)
+                .put("persistentDock", prefs.persistentDock).put("mediaTakeover", prefs.mediaKeyTakeover)
+                .put("mediaKey", com.e03.launcher.core.key.OemKeyReceiver.lastRawMediaKey)
+                .put("driveMode", VehicleBridge.rawMode).put("fuelPct", state.vehicle.fuelPct)
+                .put("reportedTank", VehicleBridge.reportedTankLiters)
+                .put("tank", prefs.effectiveTank(VehicleBridge.tankLiters))
+            android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute {
+                val result = Diagnostics.exportProfile(context.applicationContext, data.toString(2))
+                post { toast(result) }
+            }
         }
         section(c, "系统能力", 520f)
         group(c, 540f, 804f)
@@ -3690,7 +3629,7 @@ class SettingsCenter(
     }
 
     private fun toast(message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        dockToast(context, message)
     }
 
     override fun onDetachedFromWindow() {

@@ -42,15 +42,7 @@ object SystemPolicy {
             applyStatusBarDisable(context, hideStatus)
             return true
         }
-        val direct = runCatching {
-            Settings.Global.putString(context.contentResolver, KEY, target)
-            true
-        }.getOrDefault(false)
-        if (!direct) {
-            runCatching {
-                Runtime.getRuntime().exec(arrayOf("settings", "put", "global", KEY, target)).waitFor()
-            }
-        }
+        runCatching { Settings.Global.putString(context.contentResolver, KEY, target) }
         applyStatusBarDisable(context, hideStatus)
         return same(current(context), target)
     }

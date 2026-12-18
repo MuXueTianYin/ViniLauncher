@@ -13,16 +13,18 @@ import com.e03.launcher.R
 import com.e03.launcher.core.AdbAutoStart
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.Prefs
-import com.e03.launcher.core.key.HomeKeyRuntime
+import com.e03.launcher.core.key.RecentsSuppressor
+import com.e03.launcher.core.key.OemKeyReceiver
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.InstrumentCast
 import com.e03.launcher.core.live.VehicleAuto
 import com.e03.launcher.core.live.VehicleBridge
-import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 
 /** 桌面后台服务：前台保活，同时承载方控、360 联动与原车媒体桥（Activity 不在时也保持）。 */
 class LauncherBackendService : Service() {
+    private val mediaKeys = OemKeyReceiver(mediaOnly = true)
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -30,19 +32,17 @@ class LauncherBackendService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         val prefs = Prefs(this)
         MediaBridge.get().start(this)
+        registerReceiver(mediaKeys, OemKeyReceiver.mediaFilter())
         // 开机自动补齐媒体授权（通知使用权）：车机可能开机重置权限，导致媒体会话读不到。
         runCatching { MediaBridge.get().ensureNotificationAccess(this) }
-        VehicleBridge.start(this)
+        if (!VehicleBridge.isReal) VehicleBridge.start(this)
         VehicleAuto.start(this, prefs)
         Camera360Link.start(this, prefs)
         runCatching { InstrumentCast.sync(this) }
-        HomeKeyRuntime.start(this, prefs)
+        RecentsSuppressor.release(this, prefs)
         AdbAutoStart.apply(applicationContext, AdbAutoStart.TRIGGER_BOOT)
         HotspotController.applyAutoStart(applicationContext, "后台服务启动")
         if (prefs.startSwitchEnabled) VehicleBridge.applyDriveMode(prefs.startSwitchMode)
-        if (prefs.sessionBridgeEnabled) {
-            InstrumentBridge.setEnabled(this, true) { action -> MediaBridge.get().controlAction(action) }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -53,11 +53,10 @@ class LauncherBackendService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(mediaKeys)
         Camera360Link.stop()
         VehicleAuto.stop()
         InstrumentCast.stop()
-        HomeKeyRuntime.stop(this, Prefs(this))
-        InstrumentBridge.stop()
         super.onDestroy()
     }
 

@@ -251,7 +251,7 @@ object CloudCenter {
                 detail = ""
             }
             main.post {
-                AppManager.installApk(appCtx, target, "E03桌面 ${info.versionName}") { ok, msg ->
+                AppManager.installApk(appCtx, target, "viniLauncher ${info.versionName}") { ok, msg ->
                     update {
                         busyKey = ""
                         phase = ""

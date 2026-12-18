@@ -1,5 +1,6 @@
 package com.e03.launcher.ui.pages
 
+import com.e03.launcher.core.dockToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -861,6 +862,6 @@ class AppManagerPage(
     }
 
     private fun toast(message: String) {
-        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        dockToast(context, message)
     }
 }

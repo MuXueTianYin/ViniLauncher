@@ -1,5 +1,6 @@
 package com.e03.launcher.core.log
 
+import com.e03.launcher.core.dockToast
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -58,7 +59,7 @@ object LogTools {
                         try {
                             val intent = Diagnostics.shareIntent(uri)
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            app.startActivity(Intent.createChooser(intent, "发送 E03桌面 诊断日志").apply {
+                            app.startActivity(Intent.createChooser(intent, "发送 viniLauncher 诊断日志").apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             })
                             onDone("")
@@ -74,7 +75,7 @@ object LogTools {
 
     /** 提示。 */
     fun toast(context: Context, message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        dockToast(context, message, Toast.LENGTH_LONG)
     }
 
     /** 清空日志。 */

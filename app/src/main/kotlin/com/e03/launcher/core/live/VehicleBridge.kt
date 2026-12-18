@@ -69,7 +69,8 @@ object VehicleBridge {
     private var fuelCapacity: Float? = null
     private var sensor: Any? = null
     private var tpms: Any? = null
-    val tankLiters get() = if (isReal) Refuel.capacityLiters(fuelCapacity) else null
+    val tankLiters get() = Refuel.e03Capacity(reportedTankLiters)
+    val reportedTankLiters get() = if (isReal) Refuel.capacityLiters(fuelCapacity) else null
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** TPMS 通道：领克 E03 胎压走独立接口，不在属性通道上。 */
@@ -134,6 +135,21 @@ object VehicleBridge {
         recordWrite(allOk, if (allOk) null else "部分空调功能号写入失败")
     }
 
+    @Volatile var rawMode: Int? = null
+        private set
+
+    fun readDriveMode(): Int? {
+        val f = function ?: return null
+        val modes = com.e03.launcher.core.Prefs.DRIVE_MODES
+        var value = (invoke(f, "getFunctionValue", DRIVE_MODE_FUNC) as? Number)?.toInt()
+        for (zone in intArrayOf(2, ZONE_GLOBAL, 0)) {
+            if (value != null && value in modes) break
+            value = (invoke(f, "getFunctionValue", DRIVE_MODE_FUNC, zone) as? Number)?.toInt() ?: value
+        }
+        rawMode = value
+        return value?.takeIf { it in modes }
+    }
+
     fun snapshot(): VehicleSnapshot {
         val s = sensor
         val tires = tirePressures()
@@ -183,7 +199,10 @@ object VehicleBridge {
         return if (any) out.toList() else null
     }
 
-    fun set360(on: Boolean): Boolean {
+    var dockOpened360 = false
+        private set
+
+    fun set360(on: Boolean, fromDock: Boolean = false): Boolean {
         val f = function
         if (f == null) {
             is360On = on
@@ -191,7 +210,10 @@ object VehicleBridge {
         }
         val v = if (on) 1 else 0
         val ok = setTwoArg(f, FUNC_360, v) || callBool(findMethod(f, "setFunctionValue", 3), f, FUNC_360, ZONE_GLOBAL, v)
-        if (ok) is360On = on
+        if (ok) {
+            is360On = on
+            dockOpened360 = on && fromDock
+        }
         recordWrite(ok, if (ok) null else "FUNC_360(${String.format("0x%08X", FUNC_360)}) 写入失败")
         return ok
     }

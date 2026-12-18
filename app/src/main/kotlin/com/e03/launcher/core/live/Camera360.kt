@@ -1,5 +1,6 @@
 package com.e03.launcher.core.live
 
+import com.e03.launcher.core.dockToast
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
@@ -247,7 +248,7 @@ object Camera360Link {
             "limit" to limit,
             "repeatMin" to p.camera360OverSpeedRepeatMin,
         )
-        main.post { runCatching { Toast.makeText(ctx, "超速提醒：当前 ${lastSpeed} km/h（限速 $limit）", Toast.LENGTH_LONG).show() } }
+        main.post { runCatching { dockToast(ctx, "超速提醒：当前 ${lastSpeed} km/h（限速 $limit）", Toast.LENGTH_LONG) } }
     }
 
     private fun open360(reason: String) {

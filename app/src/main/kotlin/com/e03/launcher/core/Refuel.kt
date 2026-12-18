@@ -12,6 +12,8 @@ data class Refuel(val liters: String, val cost: String) {
                 ?.stripTrailingZeros()?.toPlainString()
         }
 
+        fun e03Capacity(reported: String?) = if (reported == "55") "50" else reported
+
         fun estimate(tank: String, price: String, remaining: String, percent: Boolean): Refuel? {
             val rate = price.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return null
             val need = needed(tank, remaining, percent) ?: return null

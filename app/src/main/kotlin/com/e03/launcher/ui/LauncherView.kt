@@ -1,5 +1,6 @@
 package com.e03.launcher.ui
 
+import com.e03.launcher.core.dockToast
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -21,7 +22,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.Toast
 import android.widget.VideoView
 import com.e03.launcher.MainActivity
 import com.e03.launcher.core.AdbAutoStart
@@ -54,14 +54,12 @@ import com.e03.launcher.core.WallpaperLibrary
 import com.e03.launcher.core.Wallpapers
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
-import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.AmapNavBridge
 import com.e03.launcher.core.live.LightSensorBridge
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.live.WeatherBridge
-import com.e03.launcher.core.media.InstrumentBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
 import com.e03.launcher.ui.pages.AppManagerPage
@@ -234,13 +232,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
             if (hostForeground) {
                 if (overlay is FuelPage || overlay is VehicleStatusPage) overlay?.invalidate()
                 status.invalidate()
-                if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
+                if (overlay == null) {
+                    if (page == PAGE_SCENE) scene.invalidate() else nav.invalidate()
+                }
                 if (page == PAGE_NAV && overlay == null) {
                     mapEmbed.healthTick()
                     if (rightPanelActive) rightEmbed.healthTick()
                 }
             }
-            if (dockRetryAt.isNotEmpty() || dockWindows.values.any { it.parent == null }) syncPersistentDock()
+            if (dockRetryAt.isNotEmpty() || dockWindows.values.any { it.parent == null || !it.isAttachedToWindow }) syncPersistentDock()
             if (state.media.playing || state.media != previousMedia) {
                 if (dock.isShown && !dock.collapsed) dock.invalidate()
                 dockWindows.values.forEach { if (it.isShown && !it.collapsed) it.invalidate() }
@@ -262,10 +262,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         mediaBridge.start(context)
         WeatherBridge.start(context)
-        VehicleBridge.start(context)
+        if (!VehicleBridge.isReal) VehicleBridge.start(context)
         Camera360Link.start(context, prefs)
-        HomeKeyRuntime.onGoHome = { onHomeIntent() }
-        HomeKeyRuntime.onShowRecents = { showRecentsFromHome() }
         KeyRuntime.onToggle360 = { toggleCam360() }
 
         addView(background, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -501,7 +499,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
         super.onAttachedToWindow()
         AmapNavBridge.start(context)
         LightSensorBridge.start(context)
-        HomeKeyRuntime.start(context, prefs)
         registerPackageWatcher()
         displays.registerDisplayListener(dockDisplays, handler)
         if (hostForeground) claimDock()
@@ -604,7 +601,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "rightEmbed" to if (::rightEmbed.isInitialized) rightEmbed.diagnosticSummary() else "init",
         )
         if (isAttachedToWindow) claimDock()
-        if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
+        if (prefs.forceHome) android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute {
+            val app = context.applicationContext
+            if (prefs.forceHome) runCatching { HomeGuard.enforce(app) }
+        }
         refreshPlatform()
         WeatherBridge.refresh(context)
         applyUiPrefs()
@@ -811,7 +811,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun releaseDock() {
-        if (dockOwner === this) dockOwner = null
+        if (dockOwner === this) {
+            setDockReady(false)
+            dockOwner = null
+        }
         handler.removeCallbacks(syncTabDock)
         dockWindows.keys.toList().forEach { removeDock(it) }
         dockRetryAt.clear()
@@ -830,6 +833,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun syncLocalDockVisibility() {
         val window = dockWindows[display?.displayId]
         val covered = hostResumed && settingsLayer != null
+        if (dockOwner === this) setDockReady(window?.parent != null && !prefs.dockCollapsed && !covered)
         window?.visibility = if (covered) View.INVISIBLE else View.VISIBLE
         dock.visibility = if (covered || window?.parent == null) View.VISIBLE else View.INVISIBLE
     }
@@ -870,6 +874,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         screen.getRealMetrics(dm)
         val scale = Design.scaleFor(dm.widthPixels, dm.heightPixels)
         val collapsed = prefs.dockCollapsed
+        if (dockWindows[id]?.isAttachedToWindow == false && dockWindows[id]?.parent == null) removeDock(id)
         val existing = dockWindows[id]
         if (existing == null && !canShowDock()) return
         val view = existing ?: createOverlayDock(context.applicationContext.createDisplayContext(screen), id)
@@ -1001,20 +1006,27 @@ class LauncherView(context: Context) : FrameLayout(context) {
         showPage(PAGE_SCENE)
     }
 
-    fun showRecentsFromHome() {
-        closeOverlay(immediate = true)
-        showPage(PAGE_SCENE)
-        openRecents()
-    }
-
     private fun applyUiPrefs() {
+        if (state.showDockBack != prefs.showDockBack) {
+            state.showDockBack = prefs.showDockBack
+            if (::dock.isInitialized) dock.invalidate()
+            dockWindows.values.forEach { it.invalidate() }
+        }
         scene.lyricEnabled = prefs.sceneLyricEnabled
         scene.lyricScale = prefs.sceneLyricScalePct / 100f
     }
 
-    private fun applySystemPolicy() {
-        // 底部 Dock 常驻时同时隐藏原车底部导航栏（顶替原车底栏）
-        SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || prefs.persistentDock)
+    private var dockReady = false
+
+    private fun setDockReady(ready: Boolean) {
+        if (dockReady == ready) return
+        dockReady = ready
+        (context as? MainActivity)?.setDockReady(ready)
+        applySystemPolicy()
+    }
+
+    private fun applySystemPolicy(): Boolean {
+        return SystemPolicy.apply(context, prefs.hideStatus, prefs.hideDock || (prefs.persistentDock && dockReady))
     }
 
     private fun applyCardStyle(refreshGlass: Boolean = true) {
@@ -1163,7 +1175,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
             return
         }
         val willOpen = !VehicleBridge.is360On
-        if (!VehicleBridge.set360(willOpen)) {
+        if (!willOpen && !VehicleBridge.dockOpened360) return toast("环影由其他入口开启")
+        if (!VehicleBridge.set360(willOpen, fromDock = true)) {
             toast("原车 360 切换失败")
             return
         }
@@ -1652,6 +1665,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun openDrawer() {
+        if (overlay is DrawerPage) { closeOverlay(); return }
         if (overlay != null) return
         val apps = installedApps()
         showOverlay(
@@ -1754,6 +1768,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun openRecents() {
+        if (overlay is RecentsPage) { closeOverlay(); return }
         if (overlay != null) return
         showOverlay(
             RecentsPage(
@@ -1848,7 +1863,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             context = context,
             prefs = prefs,
             state = state,
-            initialProfile = profile ?: Platforms.probe(context, prefs.platformOverride),
+            initialProfile = profile ?: Platforms.probe(context, com.e03.launcher.core.PlatformRules.OVERRIDE_E03),
             initialKey = initialKey,
             versionName = versionName,
             versionCode = versionCode,
@@ -1865,20 +1880,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 refreshAll()
                 invalidate()
             },
-            onOverrideChange = { value ->
-                prefs.platformOverride = value
-                refreshPlatform()
-            },
+            applySystemPolicy = ::applySystemPolicy,
             onSourceChanged = { id ->
                 mediaBridge.selectSource(context, id, launch = false)
                 refreshAll()
-            },
-            onSessionBridgeChanged = { enabled ->
-                if (enabled) {
-                    InstrumentBridge.setEnabled(context, true) { action -> mediaBridge.controlAction(action) }
-                } else {
-                    InstrumentBridge.stop()
-                }
             },
             onUiPrefsChanged = { applyUiPrefs(); applySystemPolicy(); syncPersistentDock() },
             onWallpaperChanged = {
@@ -1974,7 +1979,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun syncTripLedger() {
         if (!VehicleBridge.isReal) return
         val vehicle = state.vehicle
-        val tank = (VehicleBridge.tankLiters ?: prefs.tankLiters).toFloatOrNull() ?: 50f
+        val tank = prefs.effectiveTank(VehicleBridge.tankLiters).toFloatOrNull() ?: 50f
         val signals = TripSignals(
             odometerKm = vehicle.odoKm?.takeIf { it > 0 },
             fuelLiters = vehicle.fuelPct?.let { it * tank / 100f },
@@ -2064,7 +2069,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     fun refreshPlatform() {
-        val info = Platforms.probe(context, prefs.platformOverride)
+        val info = Platforms.probe(context, com.e03.launcher.core.PlatformRules.OVERRIDE_E03)
+        if (prefs.flag("last_default_home") != info.defaultLauncher) prefs.setFlag("last_default_home", info.defaultLauncher)
         profile = info
         (overlay as? SettingsCenter)?.profile = info
         refreshAll()
@@ -2101,10 +2107,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun cycleDriveMode() {
         val modes = Prefs.DRIVE_MODES
         val next = modes[(modes.indexOf(state.driveMode).coerceAtLeast(0) + 1) % modes.size]
-        state.driveMode = next
+        if (state.driveMode !in modes) return toast("驾驶模式未识别")
         val ok = VehicleBridge.applyDriveMode(next)
         val label = Prefs.DRIVE_MODE_LABELS[modes.indexOf(next).coerceAtLeast(0)]
-        state.lastVehicleWrite = if (ok) "驾驶模式 → $label（已写入车控）" else "驾驶模式 → $label（未连接车辆，仅本地）"
+        state.lastVehicleWrite = if (ok) "驾驶模式 → $label（已请求切换）" else "驾驶模式 → $label（未连接车辆）"
         toast(if (ok) "驾驶模式：$label" else "驾驶模式：$label（未连接车辆）")
         status.invalidate()
     }
@@ -2148,20 +2154,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 )
             }
             state.mediaSource = "系统媒体会话 · ${snapshot.pkg}"
-            InstrumentBridge.update(
-                title = snapshot.title,
-                artist = snapshot.artist,
-                album = "",
-                duration = snapshot.durationMs,
-                position = snapshot.positionMs,
-                playing = snapshot.playing,
-                available = true,
-            )
         } else {
             // 没有真实会话 → 空态（不再用本地模拟曲目假装在播）
             if (state.media !== MediaState.IDLE) state.media = MediaState.IDLE
             state.mediaSource = "未连接播放器"
-            InstrumentBridge.update("", "", "", 0L, 0L, false, false)
         }
         scheduleMediaTicker()
     }
@@ -2186,8 +2182,23 @@ class LauncherView(context: Context) : FrameLayout(context) {
             state.weatherSource = "定位 + 网络天气"
         }
 
+        if (readingVehicle) return
+        readingVehicle = true
+        android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute {
+            val result = runCatching { VehicleBridge.snapshot() to VehicleBridge.readDriveMode() }
+            post {
+                readingVehicle = false
+                val (vehicle, mode) = result.getOrNull() ?: return@post
+                state.driveMode = mode ?: -1
+                updateVehicle(vehicle)
+            }
+        }
+    }
+
+    private var readingVehicle = false
+
+    private fun updateVehicle(vehicle: com.e03.launcher.core.live.VehicleSnapshot) {
         state.vehicleReal = VehicleBridge.isReal
-        val vehicle = VehicleBridge.snapshot()
         state.vehicle = state.vehicle.copy(
             tiresKpa = vehicle.tiresKpa.orEmpty(),
             odoKm = vehicle.odoKm.takeIf { state.vehicleReal },
@@ -2253,7 +2264,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        dockToast(context, message)
     }
 
     // ---------------------------------------------------------------- 手势

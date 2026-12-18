@@ -89,16 +89,17 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
-    // 默认打包名统一为项目名：三个变体各自目录内均为 viniLauncher.apk。
+    // release 目录默认文件名留给验签后的车机包。
     applicationVariants.all {
+        val apkName = if (buildType.name == "release") "viniLauncher-普通版.apk" else "viniLauncher.apk"
         outputs.all {
-            (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName = "viniLauncher.apk"
+            (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName = apkName
         }
     }
 }
 
 // 车机副本来自 system 变体（云端更新默认发布该版本）；验签通过后才在 release 目录单独交付。
-val carApk = layout.buildDirectory.file("outputs/apk/release/viniLauncher-车机版.apk")
+val carApk = layout.buildDirectory.file("outputs/apk/release/viniLauncher.apk")
 val requirePlatformKey = tasks.register("requirePlatformKey") {
     doLast {
         if (!hasPlatformKey) {

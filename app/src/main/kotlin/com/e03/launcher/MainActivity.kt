@@ -1,5 +1,6 @@
 package com.e03.launcher
 
+import com.e03.launcher.core.dockToast
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
@@ -14,13 +15,10 @@ import android.view.Display
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Toast
 import com.e03.launcher.core.ImagePicker
-import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.TaskScheduler
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
-import com.e03.launcher.core.key.HomeKeyRuntime
 import com.e03.launcher.core.key.KeyRuntime
 import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.service.LauncherBackendService
@@ -132,6 +130,11 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) BootHome.interacted = true
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onPause() {
         super.onPause()
         launcher?.onLauncherPaused()
@@ -176,7 +179,7 @@ class MainActivity : Activity() {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        dockToast(this, message)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -212,11 +215,6 @@ class MainActivity : Activity() {
         if (intent.hasCategory(Intent.CATEGORY_HOME)) collapseDuplicateTasks()
         if (intent.action == TaskScheduler.ACTION_OPEN_SPLIT || intent.getBooleanExtra(EXTRA_OPEN_SPLIT, false)) {
             launcher?.openSplit()
-        } else if (intent.hasCategory(Intent.CATEGORY_HOME)) {
-            when (HomeKeyRuntime.onHomeIntent(Prefs(this))) {
-                HomeKeyRuntime.Action.SHOW_RECENTS -> launcher?.showRecentsFromHome()
-                else -> launcher?.onHomeIntent()
-            }
         } else {
             launcher?.onHomeIntent()
         }
@@ -224,6 +222,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) BootHome.interacted = true
         if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
             if (KeyRuntime.onKeyEvent(this, event)) return true
         }
@@ -236,6 +235,16 @@ class MainActivity : Activity() {
         launcher?.onBack()
     }
 
+    private var dockFlags = 0
+
+    fun setDockReady(ready: Boolean) {
+        // Android 10 DisplayPolicy.isNavBarEmpty 仅在当前桌面窗口接管三个导航键。
+        dockFlags = if (ready && android.os.Build.VERSION.SDK_INT == 29 &&
+            checkSelfPermission("android.permission.STATUS_BAR") == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) 0x01600000 else 0
+        hideSystemUi()
+    }
+
     private fun hideSystemUi() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
@@ -244,7 +253,7 @@ class MainActivity : Activity() {
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or dockFlags
             )
     }
 }
