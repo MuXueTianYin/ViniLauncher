@@ -84,8 +84,14 @@ class RecentTasks(
         return runCatching { context.startActivity(intent) }.isSuccess
     }
 
-    fun close(app: App): Boolean =
-        canRemove && !isLocked(app.pkg) && runCatching { system.remove(app.taskId) }.getOrDefault(false)
+    /** 一张卡片按包合并多个任务，只移除本次快照中属于该卡片的任务。 */
+    fun close(app: App): Boolean {
+        if (!canRemove || isLocked(app.pkg) || app.pkg == context.packageName || app.pkg in protectedPackages()) return false
+        val ids = runCatching { system.list(MAX_CLEAR) }.getOrNull()
+            ?.filter { it.pkg == app.pkg && it.taskId >= 0 }?.map { it.taskId }?.distinct() ?: return false
+        if (app.taskId !in ids) return false
+        return ids.count { runCatching { system.remove(it) }.getOrDefault(false) } == ids.size
+    }
 
     /** 清空：锁定的应用、保护包与自身保留；返回真正移除的条数（无权限返回 0）。 */
     fun clear(): Int {

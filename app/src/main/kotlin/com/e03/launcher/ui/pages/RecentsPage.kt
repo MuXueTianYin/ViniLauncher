@@ -60,6 +60,7 @@ class RecentsPage(
     private var memText = "-- / -- GB"
     private var memFill = 0f
     private var loading = false
+    private var loadVersion = 0
     private var clearResult = ""
     private var canRemove = false
     private var downX = 0f
@@ -70,7 +71,8 @@ class RecentsPage(
     }
 
     /** 在主线程外读取任务与缩略图（getTaskSnapshot 是 binder + 位图拷贝，不能压在 UI 线程）。 */
-    fun reload() {
+    fun reload(closing: RecentTasks.App? = null) {
+        val version = ++loadVersion
         icons.clear()
         lockHits.clear()
         closeHits.clear()
@@ -78,6 +80,7 @@ class RecentsPage(
         loading = true
         invalidate()
         Thread {
+            val removed = closing != null && tasks.close(closing)
             val loaded = tasks.list()
             val removable = tasks.canRemove
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -91,6 +94,14 @@ class RecentsPage(
                 fill = (used / total).toFloat().coerceIn(0f, 1f)
             }
             post {
+                if (version != loadVersion) return@post
+                if (closing != null) {
+                    clearResult = when {
+                        loaded.any { it.pkg == closing.pkg } -> "「${closing.label}」仍有任务"
+                        removed -> "已关闭「${closing.label}」"
+                        else -> "未能确认「${closing.label}」已关闭"
+                    }
+                }
                 apps = loaded
                 memText = text
                 memFill = fill
@@ -266,7 +277,7 @@ class RecentsPage(
             onClose()
             return
         }
-        if (!tasks.available || apps.isEmpty()) return
+        if (loading || !tasks.available || apps.isEmpty()) return
         if (clearRect.contains(x, y)) {
             if (!canRemove) {
                 clearResult = "没有关闭任务的权限（需 system 包）"
@@ -286,11 +297,10 @@ class RecentsPage(
                 } else if (tasks.isLocked(app.pkg)) {
                     clearResult = "「${app.label}」已锁定，先解锁"
                 } else {
-                    val ok = tasks.close(app)
-                    clearResult = if (ok) "已关闭「${app.label}」" else "关闭「${app.label}」失败"
+                    clearResult = "正在关闭「${app.label}」…"
+                    reload(closing = app)
                 }
                 invalidate()
-                reload()
                 return
             }
             if (lockHits[app.pkg]?.contains(x, y) == true) {
