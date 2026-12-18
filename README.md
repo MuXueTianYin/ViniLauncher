@@ -1,12 +1,19 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.8
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.9
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.26.8`（`versionCode 38`，单一来源 `version.properties`）
+- 版本：`0.26.9`（`versionCode 39`，单一来源 `version.properties`）
 - 更新：2026-12-18
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.9 要点
+
+- 主动进入双侧分屏或在分屏卡上选应用时，先复用已内嵌任务。确认是所选应用的独立后台进程或唯一外部任务后，停止应用再在对应虚拟屏启动。可能打断导航、播放或未保存的操作。
+- 修复 MuMu 右侧多余标签。保留视频详情页所需的受信显示，按任务通知宿主关闭对应标签。车机不依赖 MuMu 接口。
+
+[构建与 MuMu 验证记录](docs/evidence/v0.26.9/00-verify-v0269.txt)
 
 ## v0.26.8 要点
 
@@ -112,8 +119,8 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | v0.26.8 debug 共 93 条（17 类），全部通过 |
-| 三变体构建 | `debug/viniLauncher.apk` 5,250,416 B、`release/viniLauncher.apk` 4,468,525 B、`system/viniLauncher.apk` 4,469,821 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `1d8805a4…81f12d4`） |
+| JVM 单测 | v0.26.9 debug 共 93 条（17 类），全部通过 |
+| 三变体构建 | `debug/viniLauncher.apk` 5,252,440 B、`release/viniLauncher.apk` 4,470,045 B、`system/viniLauncher.apk` 4,471,345 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `ebb6825b…2b96f6c1`） |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
 | MuMu | v0.26.8 `emulator-5560`（Android 12，1600×900）覆盖安装 `system/viniLauncher.apk`（0.26.8-system，versionCode 38，uid 1000）：第二页音乐卡长歌词两行完整显示（`And in the morning we` / `turned to strangers`，无省略号）且跨行高亮连续、与上下句/进度条/控制键无重叠，中文歌词单行正常，无崩溃/ANR；详见 [v0.26.8 记录](docs/evidence/v0.26.8/00-verify-v0268.txt)。历史验证：v0.26.7 歌词 50ms 本地推进/时基与倍速修复；v0.26.6 Dock `TYPE_SYSTEM_ERROR` 最高层级；v0.26.5 48 设计像素状态栏与全量适配；v0.26.4 重复任务/标签修复；v0.26.3 分屏热切换无占位闪烁等 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
@@ -189,7 +196,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=38`、`versionName=0.26.8` |
+| 版本 | `version.properties`：`versionCode=39`、`versionName=0.26.9` |
 | 云端服务 | `CloudApi.BASE_URL = https://muxuetianyin.cn`；`GET /app-api/launcher/app/list`、`GET /app-api/launcher/update/check?versionCode=&platform=e03&channel=stable`；APK 站点目录 `/launcher/apk/` |
 | Dock 状态 | `dock_collapsed`（默认 false，展开；true=缩为右下角小胶囊把手，桌面内与常驻悬浮窗共用） |
 | 360 独立开关键 | `camera360_radar_open`（默认 false）/ `radar_auto_close` / `radar_close_sec(3)`、`camera360_speed_trigger` / `speed_kmh(15)` / `speed_auto_close` / `speed_close_sec(5)`、`camera360_turn_trigger`（转向灯左/右合并）/ `hazard` / `turn_auto_close` / `turn_close_sec(3)`、`camera360_door_trigger`、`camera360_over_speed_kmh(0)` / `over_speed_repeat_min(5)`、`camera360_sim_*`（雷达/车速/转向灯/车门）；旧 `camera360_enabled_v2`、`camera360_turn_left/right`、`camera360_turnlamp_trigger` 仅用于迁移；挡位联动键已移除 |

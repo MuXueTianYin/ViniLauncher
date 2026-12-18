@@ -1,0 +1,30 @@
+2026-12-18 · 0.26.9 (39)
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleSystem --offline --console=plain
+BUILD SUCCESSFUL in 46s
+JUnit XML / Get-FileHash SHA256 / apksigner verify --verbose --print-certs / dumpsys package
+debug classes=17 tests=93 skipped=0 failures=0 errors=0
+debug 5252440 CFFE91BB5A7AD54C90B62B9020109FF569003310942F7319CEC6CD50624FF4E0
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: af9ee17c7a6c38e7b505f7212e5f6a262011369be0dfde1c53f22aedd2fb984d
+release 4470045 2F5FEDCFDF1AB6979267A11ADFE8FDE89FDDE684DF27FA8B468D4E53C60D82EB
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+system 4471345 EBB6825B42ACC75D33C0DB9527B17D060B9DF2C534C5388153C843DD2B96F6C1
+Verified using v2 scheme (APK Signature Scheme v2): true
+Signer #1 certificate SHA-256 digest: c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8
+release/viniLauncher-车机版.apk EBB6825B42ACC75D33C0DB9527B17D060B9DF2C534C5388153C843DD2B96F6C1
+userId=1000
+versionName=0.26.9-system
+
+MuMu 12 · Android 12 · 1600×900 · 高德车机版 + 哔哩哔哩 9.24.0
+基线任务 719 在虚拟屏 8，RecentTaskMonitor 仍发 notifyOpenTab。非受信对照组详情跳出，受信 + EXCLUDE_FROM_RECENTS 对照组任务 732 仍开宿主标签。
+修正通道后对照组宿主记录 TabWidget::passiveCloseApp task:743，Android 任务仍在虚拟屏 18。
+最终构建
+09:11:53.544 主动分屏停止外部应用 com.autonavi.amapauto task=742
+09:11:53.678 主动分屏停止外部应用 tv.danmaku.bili task=743
+09:11:53.784 高德任务 749 display=20 rot=0 1151x763 attachMs=505
+09:11:53.798 哔哩哔哩任务 750 display=21 rot=0 362x697 attachMs=512
+09:11:54 宿主关闭旧标签 743，对 750 收到 OnExitApp，ToolboxManager 报 No running app found。Android 任务 750 仍显示。
+09:12:22 触摸打开 UnitedBizDetailsActivity 与 MainActivityV2 同在 display=21，宿主收到 750 关闭通知。
+09:12:38 首页往返后任务仍为 749 / 750，rot=0，attachMs=50 / 39。返回列表仍在 display=21。
+未验证实车、其他模拟器版本、无任务但进程存活以及长时间切换。宿主可能短暂出现标签。

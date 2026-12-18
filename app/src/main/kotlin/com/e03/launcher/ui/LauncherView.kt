@@ -1450,7 +1450,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 onPick = { app ->
                     closeOverlay(immediate = true)
                     prefs.splitAppPkg = app?.pkg ?: SplitScreen.AUTO
-                    refreshSplitTarget(restart = true)
+                    refreshSplitTarget(restart = true, reclaim = !fromSettings && page == PAGE_NAV && app != null)
                     toast(if (app == null) "分屏应用：自动（优先高德）" else "分屏应用已设为：${app.label}")
                     if (fromSettings) openSettings(initialKey = "dualpip")
                 },
@@ -1482,7 +1482,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                         toast("右侧已恢复音乐卡")
                     } else {
                         prefs.rightPanelPkg = app.pkg
-                        refreshRightPanelTarget(restart = true)
+                        refreshRightPanelTarget(restart = true, reclaim = !fromSettings && page == PAGE_NAV)
                         toast("右侧应用已设为：${app.label}")
                     }
                     if (fromSettings) openSettings(initialKey = "dualpip")

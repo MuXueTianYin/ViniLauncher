@@ -107,6 +107,9 @@ class WallpaperAndSplitTest {
         assertTrue(SplitLaunchPolicy.canReclaim(405, 0, owned = true))
         assertFalse(SplitLaunchPolicy.canReclaim(405, 0, owned = false))
         assertFalse(SplitLaunchPolicy.canReclaim(405, 7, owned = true))
+        assertTrue(SplitLaunchPolicy.canReclaim(405, 7, owned = true, emulatorTab = true))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, 7, owned = false, emulatorTab = true))
+        assertFalse(SplitLaunchPolicy.canReclaim(405, -1, owned = true, emulatorTab = true))
         assertFalse(SplitLaunchPolicy.canReclaim(405, -1, owned = true))
         assertFalse(SplitLaunchPolicy.canReclaim(-1, 0, owned = true))
     }

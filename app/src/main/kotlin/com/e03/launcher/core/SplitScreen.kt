@@ -73,7 +73,8 @@ object SplitLaunchPolicy {
     fun portraitReady(width: Int, height: Int, rotation: Int) =
         width > 0 && height > width && rotation == 0
 
-    fun canReclaim(taskId: Int, displayId: Int, owned: Boolean) = owned && taskId > 0 && displayId == 0
+    fun canReclaim(taskId: Int, displayId: Int, owned: Boolean, emulatorTab: Boolean = false) =
+        owned && taskId > 0 && (displayId == 0 || (displayId > 0 && emulatorTab))
 
     // Android 12 起 InputDispatcher 可将触摸交给未聚焦窗口，保持主屏焦点。
     private const val FLAG_NO_FOCUS_CHANGE = 0x40

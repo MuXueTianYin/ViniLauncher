@@ -25,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.Design
 import com.e03.launcher.core.SplitLaunchPolicy
 import com.e03.launcher.core.SplitScreen
@@ -55,6 +56,13 @@ import kotlin.math.roundToInt
 class MapEmbed(context: Context, private val rightPane: Boolean = false) : FrameLayout(context) {
     companion object {
         private const val FLAG_PUBLIC = 1
+        private val tabSender by lazy {
+            runCatching {
+                val cls = Class.forName("com.mumu.nemuinit.NemuInitManager")
+                val manager = cls.getMethod("getInstance").invoke(null)
+                manager to cls.getMethod("sendMessageToHost", String::class.java, String::class.java)
+            }.getOrNull()
+        }
         private const val FLAG_OWN_CONTENT_ONLY = 8
         // DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED（API 31+ 隐藏常量 1<<10，需要 ADD_TRUSTED_DISPLAY）。
         // 仅右侧内嵌实例启用（应用内跳转 Activity 需要受信显示），左侧高德保持非 trusted 原样。
@@ -173,7 +181,6 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
     private val prewarmCheck = Runnable { checkPrewarm() }
     private val restoreFocus = Runnable { restoreLauncherFocus() }
     private val muMuTabClean = Runnable { closeNemuTabsOnRight() }
-    private var muMuTabLogAt = 0L
 
     /** 设计坐标 → 实际屏幕像素的缩放（与 LauncherView 的 content 缩放一致）。 */
     private fun screenScale(): Float {
@@ -296,9 +303,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
                         handler.postDelayed(restoreFocus, 900L)
                         handler.postDelayed(restoreFocus, 1800L)
                         handler.postDelayed(restoreFocus, 2800L)
-                        handler.post(muMuTabClean)
-                        handler.postDelayed(muMuTabClean, 900L)
-                        handler.postDelayed(muMuTabClean, 1900L)
+                        handler.postDelayed(muMuTabClean, 450L)
                     }
                 }
             }
@@ -1122,22 +1127,35 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         )
     }.getOrDefault(false)
 
-    private fun reclaimMainTask(task: AppTask): Boolean {
-        // 解析启动入口期间任务可能已经切屏或变更，移除前再核对一次。
-        val current = queryAppTasks() ?: return false
-        if (!canReclaim(current) || current.single().taskId != task.taskId) return false
-        if (!removeTaskById(task.taskId, "重启到分屏")) return false
-        Logx.i(LogTags.NAV_UI, "分屏嵌入回收主屏任务", "pkg" to appPkg, "taskId" to task.taskId)
-        val remain = queryAppTasks() ?: return false
-        if (remain.isNotEmpty()) {
-            Logx.w(LogTags.NAV_UI, "分屏嵌入重试回收后任务仍在其它屏", "pkg" to appPkg, "remain" to taskSnapshot(remain))
-            return false
+    private fun restartExternalApp(task: AppTask?): Boolean {
+        val pm = context.packageManager
+        val uid = runCatching { pm.getApplicationInfo(appPkg, 0).uid }.getOrNull() ?: return false
+        // 保护桌面、关键应用、系统 UID 和共享进程。无任务时只处理仍存活的目标进程。
+        if (AppManager.isProtected(context, appPkg) || uid < 10000 ||
+            pm.getPackagesForUid(uid)?.singleOrNull() != appPkg) return task == null
+        if (task == null) {
+            val am = context.getSystemService(ActivityManager::class.java)
+            if (am.runningAppProcesses?.none { it.uid == uid && appPkg in it.pkgList } != false) return true
         }
-        return true
+        val current = queryAppTasks() ?: return false
+        if (task == null) {
+            if (current.isNotEmpty()) return false
+        } else if (!canReclaim(current) || current.single().taskId != task.taskId ||
+            current.single().displayId != task.displayId) return false
+        if (!AppManager.forceStop(context, appPkg)) return false
+        Logx.i(LogTags.NAV_UI, "主动分屏停止外部应用", "pkg" to appPkg, "task" to task?.taskId)
+        return queryAppTasks()?.isEmpty() == true
     }
 
-    private fun canReclaim(tasks: List<AppTask>) =
-        tasks.singleOrNull()?.let { SplitLaunchPolicy.canReclaim(it.taskId, it.displayId, it.owned) } == true
+    private fun canReclaim(tasks: List<AppTask>): Boolean {
+        val task = tasks.singleOrNull() ?: return false
+        // MuMu 的独立全屏标签也可能位于外接物理屏。真实车机只认主屏。
+        val tab = task.displayId > 0 && tabSender != null && runCatching {
+            val d = context.getSystemService(DisplayManager::class.java).getDisplay(task.displayId)
+            Display::class.java.getMethod("getType").invoke(d) == 2 && d.flags and Display.FLAG_PRIVATE == 0
+        }.getOrDefault(false)
+        return SplitLaunchPolicy.canReclaim(task.taskId, task.displayId, task.owned, tab)
+    }
 
     private fun occupiedElsewhere(tasks: List<AppTask>, trigger: String) {
         if (prewarmMode) {
@@ -1216,13 +1234,14 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
             if (prewarmMode) quietPrewarmFail("无法构建启动 Intent") else fail("无法启动「${appLabel.ifEmpty { appPkg }}」")
             return
         }
-        if (action == SplitLaunchPolicy.Action.RECLAIM_AND_START && !reclaimMainTask(others.single())) {
-            fail("无法确认「${appLabel.ifEmpty { appPkg }}」主屏任务已关闭，请重试")
+        if (reclaim && !restartExternalApp(others.singleOrNull())) {
+            fail("无法安全重启「${appLabel.ifEmpty { appPkg }}」，请手动关闭后重试")
             return
         }
         val ok = startOnDisplay(intent, displayId)
         launched = ok
         if (ok) {
+            if (rightPane) handler.postDelayed(muMuTabClean, 120L)
             Logx.i(
                 LogTags.NAV_UI, "分屏嵌入已启动",
                 "pkg" to appPkg, "display" to displayId, "multipleTask" to !singleTask,
@@ -1291,7 +1310,6 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
                 handler.postDelayed(restoreFocus, 650L)
                 handler.postDelayed(restoreFocus, 1500L)
                 handler.postDelayed(muMuTabClean, 350L)
-                handler.postDelayed(muMuTabClean, 1200L)
             }
         }
         return true
@@ -1413,36 +1431,15 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
 
     /**
      * 仅右侧内嵌 + 仅 MuMu 模拟器：trusted 虚拟屏任务获得焦点会让 MuMu 宿主把它当标签页打开，
-     * 通过 nemuinit 服务的 shell 通道关闭本虚拟屏上该应用的标签（失败静默；真机无该服务自动跳过）。
+     * 只通知宿主隐藏本屏标签，保留 Android 任务。
      */
     private fun closeNemuTabsOnRight() {
         if (!rightPane || displayId <= 0) return
-        val tasks = runningAppTasks().filter { it.owned && it.displayId == displayId && it.taskId > 0 }
-        if (tasks.isEmpty()) return
-        val binder = runCatching {
-            val sm = Class.forName("android.os.ServiceManager")
-            sm.getMethod("getService", String::class.java).invoke(null, "nemuinit") as? android.os.IBinder
-        }.getOrNull() ?: return
-        for (t in tasks) {
+        val (manager, send) = tabSender ?: return
+        for (t in runningAppTasks()) {
+            if (!t.owned || t.displayId != displayId || t.taskId <= 0) continue
             val json = "{\"uri\":\"player/tab\",\"need_response\":false,\"params\":{\"id\":\"task:${t.taskId}\",\"action\":\"close\"}}"
-            val data = android.os.Parcel.obtain()
-            val reply = android.os.Parcel.obtain()
-            try {
-                data.writeInterfaceToken("android.INemuInit")
-                data.writeString("shell")
-                data.writeString(json)
-                val ok = binder.transact(1, data, reply, 0)
-                val now = SystemClock.uptimeMillis()
-                if (ok && now - muMuTabLogAt > 10000L) {
-                    muMuTabLogAt = now
-                    Logx.i(LogTags.NAV_UI, "已通知 MuMu 宿主关闭右侧内嵌标签页", "taskId" to t.taskId, "display" to displayId)
-                }
-            } catch (_: Throwable) {
-                // 模拟器版本差异：失败不影响内嵌功能
-            } finally {
-                data.recycle()
-                reply.recycle()
-            }
+            runCatching { send.invoke(manager, "rom_to_shell", json) }
         }
     }
 
@@ -1580,7 +1577,6 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         if (rightPane) {
             // 右侧内嵌应用启动首页/详情页可能把焦点拉回虚拟屏，仅右侧实例做周期兜底
             restoreLauncherFocus()
-            closeNemuTabsOnRight()
         }
         if (displayId <= 0 || prewarmMode || textureSurface?.isValid != true) {
             ensureAlive()
