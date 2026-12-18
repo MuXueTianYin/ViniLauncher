@@ -157,6 +157,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private var appliedNight = prefs.nightMode
     private var overlayDock: DockBarView? = null
     private var overlayDockAttached = false
+    private var dockFollowsExternalTab = false
     private var overlayDockType = 0
     private var overlayDockWarned = false
     private var pendingAfterLauncherFront: (() -> Unit)? = null
@@ -244,7 +245,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 }
                 dock.invalidate()
             }
-            if (!hostForeground || nemuTabs || overlayDockAttached) syncPersistentDock()
+            if (prefs.persistentDock || overlayDockAttached) syncPersistentDock()
             overlayDock?.invalidate()
             handler.postDelayed(this, 1000L)
         }
@@ -558,7 +559,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "embed" to if (::mapEmbed.isInitialized) mapEmbed.diagnosticSummary() else "init",
             "rightEmbed" to if (::rightEmbed.isInitialized) rightEmbed.diagnosticSummary() else "init",
         )
-        hidePersistentDock()
+        syncPersistentDock()
         if (prefs.forceHome && !HomeGuard.isDefault(context)) HomeGuard.enforce(context)
         refreshPlatform()
         WeatherBridge.refresh(context)
@@ -711,9 +712,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun createOverlayDock(screen: Context): DockBarView = DockBarView(screen, state).apply {
         collapsed = prefs.dockCollapsed
         onCollapseToggle = { toggleDockCollapsed() }
-        onSplitToggle = { runOnLauncherFront { openSplit(userEntry = true) } }
-        onBack = { injectGlobalBack() }
-        onHome = { bringLauncherFront() }
+        onSplitToggle = {
+            if (dockOnLauncher()) togglePage()
+            else runOnLauncherFront { openSplit(userEntry = true) }
+        }
+        onBack = { if (dockOnLauncher()) handleBack() else injectGlobalBack() }
+        onHome = {
+            if (dockOnLauncher()) {
+                closeOverlay(immediate = true)
+                showPage(PAGE_SCENE)
+            } else bringLauncherFront()
+        }
         onDrawer = { runOnLauncherFront { openDrawer() } }
         onRecents = { runOnLauncherFront { openRecents() } }
         on360 = { toggleCam360() }
@@ -739,6 +748,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     // MuMu 为独立应用标签分配物理显示屏，桌面可能一直处于 resumed。
     @Suppress("DEPRECATION")
     private fun dockDisplay(): android.view.Display? {
+        dockFollowsExternalTab = false
         if (!prefs.persistentDock) return null
         if (nemuTabs) {
             // 只跟随前台应用的物理屏，排除左右分屏、投屏和私有屏。
@@ -752,9 +762,19 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 if ((id != 0 && type != 2) || screen.flags and android.view.Display.FLAG_PRIVATE != 0) return null
                 screen
             }.getOrNull()
-            if (target != null) return target
+            if (target != null) {
+                dockFollowsExternalTab = true
+                return target
+            }
         }
-        return if (hostForeground) null else display ?: displays.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        return display ?: displays.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+    }
+
+    private fun dockOnLauncher() = hostForeground && !dockFollowsExternalTab &&
+        overlayDockAttached && dockScreen == display?.displayId
+
+    private fun syncLocalDockVisibility() {
+        dock.visibility = if (dockOnLauncher()) View.INVISIBLE else View.VISIBLE
     }
 
     private fun syncPersistentDock(force: Boolean = false) {
@@ -762,6 +782,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (overlayDockAttached && (dockScreen != display?.displayId || overlayDock?.isAttachedToWindow != true)) {
             hidePersistentDock()
         }
+        syncLocalDockVisibility()
         if (display == null) return
         val dm = android.util.DisplayMetrics()
         display.getRealMetrics(dm)
@@ -804,6 +825,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 true
             }.onFailure { lastError = it }.getOrDefault(false)
             if (ok) {
+                syncLocalDockVisibility()
                 Logx.i(
                     LogTags.SYS,
                     "底部 Dock 悬浮窗已显示",
@@ -881,7 +903,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         overlayDock = null
         overlayDockAttached = false
         overlayDockType = 0
-        Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏（回到桌面）")
+        syncLocalDockVisibility()
+        Logx.i(LogTags.SYS, "底部 Dock 悬浮窗已隐藏")
     }
 
     /**
@@ -900,6 +923,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun runOnLauncherFront(action: () -> Unit) {
+        if (dockOnLauncher()) {
+            action()
+            return
+        }
         pendingAfterLauncherFront = action
         bringLauncherFront()
     }
