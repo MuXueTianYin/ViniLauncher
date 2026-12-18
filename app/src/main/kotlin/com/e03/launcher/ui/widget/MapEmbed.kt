@@ -178,9 +178,10 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
     private var allowReclaim = false
     private var singleTaskCached: Boolean? = null
     private var mainDisplayListener: DisplayManager.DisplayListener? = null
-    private val prewarmCheck = Runnable { checkPrewarm() }
-    private val restoreFocus = Runnable { restoreLauncherFocus() }
-    private val muMuTabClean = Runnable { closeNemuTabsOnRight() }
+        private val prewarmCheck = Runnable { checkPrewarm() }
+        private val restoreFocus = Runnable { restoreLauncherFocus() }
+        private val startupFocus = Runnable { restoreLauncherFocus(force = true, trigger = "分屏启动焦点") }
+        private val muMuTabClean = Runnable { closeNemuTabsOnRight() }
 
     /** 设计坐标 → 实际屏幕像素的缩放（与 LauncherView 的 content 缩放一致）。 */
     private fun screenScale(): Float {
@@ -1242,6 +1243,9 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         launched = ok
         if (ok) {
             if (rightPane) handler.postDelayed(muMuTabClean, 120L)
+            if (rightPane && Build.VERSION.SDK_INT >= 29) {
+                for (delay in longArrayOf(0L, 60L, 140L, 260L, 450L)) handler.postDelayed(startupFocus, delay)
+            }
             Logx.i(
                 LogTags.NAV_UI, "分屏嵌入已启动",
                 "pkg" to appPkg, "display" to displayId, "multipleTask" to !singleTask,
@@ -1341,10 +1345,10 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
      * 仅 Android 10+ 多屏多 resume 可用：Android 9 全局同时只有一个 Activity 能 RESUMED，
      * 把焦点抢回主屏会暂停虚拟屏里的承载应用（高德停画/销毁渲染面 → 分屏冻结）。
      */
-    private fun restoreLauncherFocus() {
-        if (Build.VERSION.SDK_INT < 29 || !showingMap() || !framesSeen || displayId <= 0 || hasWindowFocus()) return
-        if (runningAppTasks().none { isOnOurDisplay(it) == true }) return
-        val trigger = "分屏交互结束"
+    private fun restoreLauncherFocus(force: Boolean = false, trigger: String = "分屏交互结束") {
+        if (Build.VERSION.SDK_INT < 29 || !showingMap() || displayId <= 0) return
+        if (!force && (!framesSeen || hasWindowFocus())) return
+        if (!force && runningAppTasks().none { isOnOurDisplay(it) == true }) return
         val methods = PipApi.focus
         if (methods.isEmpty()) {
             Logx.w(LogTags.NAV_UI, "焦点回收跳过", "trigger" to trigger, "reason" to "无焦点方法", "display" to displayId)
@@ -1449,6 +1453,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         }
         if (rightPane) removeTasksOnOwnDisplay()
         handler.removeCallbacks(restoreFocus)
+        handler.removeCallbacks(startupFocus)
         handler.removeCallbacks(muMuTabClean)
         stopRotationWatcher()
         if (displayId > 0) unfreezeDisplayRotation(displayId)
@@ -1576,7 +1581,7 @@ class MapEmbed(context: Context, private val rightPane: Boolean = false) : Frame
         lastHealthTickAt = now
         if (rightPane) {
             // 右侧内嵌应用启动首页/详情页可能把焦点拉回虚拟屏，仅右侧实例做周期兜底
-            restoreLauncherFocus()
+            restoreLauncherFocus(force = true, trigger = "周期焦点回收")
         }
         if (displayId <= 0 || prewarmMode || textureSurface?.isValid != true) {
             ensureAlive()
