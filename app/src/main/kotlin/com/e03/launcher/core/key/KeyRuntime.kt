@@ -45,6 +45,9 @@ object OemKeyProtocol {
     fun isOemAction(action: String?): Boolean = action != null && OEM_ACTIONS.contains(action)
     fun isMediaPrev(code: Int): Boolean = code == KEY_MEDIA_PREV || code == KEY_R_MEDIA_PREV
     fun isMediaNext(code: Int): Boolean = code == KEY_MEDIA_NEXT || code == KEY_R_MEDIA_NEXT
+    val trackKeys = intArrayOf(KEY_MEDIA_NEXT, KEY_MEDIA_PREV, KEY_R_MEDIA_NEXT, KEY_R_MEDIA_PREV,
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND)
+
     fun trackCode(code: Int): Int = when (code) {
         KEY_R_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> KEY_MEDIA_NEXT
         KEY_R_MEDIA_PREV, KeyEvent.KEYCODE_MEDIA_REWIND -> KEY_MEDIA_PREV
@@ -247,6 +250,34 @@ object KeyRuntime {
 }
 
 /** 静态方控接收器：语音键 → KeyRuntime；媒体键接管（ecarx 媒体广播 + MEDIA_BUTTON）→ MediaBridge。 */
+object WheelTracks : InputHub.Listener {
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var app: Context? = null
+
+    fun sync(context: Context, enabled: Boolean) {
+        if (enabled == (app != null)) return
+        app = if (enabled) context.applicationContext else null
+        if (enabled) InputHub.register(context, OemKeyProtocol.trackKeys, this)
+        else InputHub.unregister(this)
+    }
+
+    override fun onKeyPressed(keyCode: Int): Boolean {
+        val ctx = app ?: return false
+        val active = MediaBridge.get().currentPackage().isNotBlank()
+        main.post {
+            if (app == null) return@post
+            if (active && MediaBridge.get().currentPackage().isNotBlank()) {
+                OemKeyReceiver.handleMedia(ctx, keyCode, "AdaptAPI")
+            } else {
+                Prefs(ctx).lastKeyDiag = "AdaptAPI · $keyCode · 无媒体会话"
+            }
+        }
+        return active
+    }
+
+    override fun onKeyReleased(keyCode: Int) = app != null && MediaBridge.get().currentPackage().isNotBlank()
+}
+
 class OemKeyReceiver(private val mediaOnly: Boolean = false) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action.orEmpty()

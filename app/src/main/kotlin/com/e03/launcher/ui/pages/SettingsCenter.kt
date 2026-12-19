@@ -43,6 +43,9 @@ import com.e03.launcher.core.InstalledApps
 import com.e03.launcher.core.PlatformInfo
 import com.e03.launcher.core.PlatformRules
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.key.WheelLogTap
+import com.e03.launcher.core.key.WheelTracks
+import com.e03.launcher.core.key.InputHub
 import com.e03.launcher.core.ScheduledTask
 import com.e03.launcher.core.ScheduledTasks
 import com.e03.launcher.core.Skin
@@ -431,7 +434,7 @@ class SettingsCenter(
             val tasks = if (selectedKey == "boot") ScheduledTasks.load(prefs) else emptyList()
             rightMaxScroll = when (selectedKey) {
                 "boot" -> if (tasks.isEmpty()) 56f else 580f
-                "cluster" -> if (prefs.keysEnhanced) 170f else 0f
+                "cluster" -> if (prefs.keysEnhanced) 278f else 30f
                 "p360" -> 870f
                 "apkstore" -> apkStoreScrollMax()
                 "about" -> 0f
@@ -591,7 +594,11 @@ class SettingsCenter(
 
     // ---------------------------------------------------------------- 按键增强
 
+    private val refreshKeys = Runnable { if (selectedKey == "cluster") invalidate() }
+
     private fun drawKeys(c: Canvas) {
+        removeCallbacks(refreshKeys)
+        postDelayed(refreshKeys, 750L)
         val enabled = prefs.keysEnhanced
         section(c, "语音助手 / * 键", 166f)
         group(c, 186f, if (enabled) 540f else 256f)
@@ -608,18 +615,24 @@ class SettingsCenter(
 
         val baseY = if (enabled) 0f else -248f
         section(c, "方控多媒体键接管", 566f + baseY)
-        group(c, 586f + baseY, 756f + baseY)
+        group(c, 586f + baseY, 864f + baseY)
         switchRow(c, 616f + baseY, "接管方向盘多媒体键（上/下一曲、播放暂停）", prefs.mediaKeyTakeover) {
             prefs.mediaKeyTakeover = it
+            WheelTracks.sync(context, it)
+            WheelLogTap.sync(context, it)
             invalidate()
         }
         line(c, 646f + baseY)
         val lastKey = prefs.lastKeyDiag.ifEmpty { "还没收到（在车上按一下语音/方控键）" }
         valueRow(c, 674f + baseY, "最近按键", lastKey)
         line(c, 700f + baseY)
+        valueRow(c, 728f + baseY, "AdaptAPI 方控", if (prefs.mediaKeyTakeover) InputHub.statusText else "未启用")
+        line(c, 754f + baseY)
+        valueRow(c, 782f + baseY, "当前播放器", MediaBridge.get().currentPackage().ifBlank { "无媒体会话" })
+        line(c, 808f + baseY)
         actionRow(
             c,
-            728f + baseY,
+            836f + baseY,
             "自测",
             "模拟一次方控按键，验证接管是否生效",
             listOf(
@@ -676,7 +689,7 @@ class SettingsCenter(
     private fun drawCluster(c: Canvas) {
         val p = Skin.pal
         drawKeys(c)
-        val dy = if (prefs.keysEnhanced) 330f else 82f
+        val dy = if (prefs.keysEnhanced) 438f else 190f
         section(c, "仪表盘投屏（DIM）", 470f + dy)
         group(c, 490f + dy, 760f + dy)
         switchRow(c, 520f + dy, "导航投屏（高德 → 仪表）", prefs.dimNavCast) { on ->
@@ -3633,6 +3646,7 @@ class SettingsCenter(
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(refreshKeys)
         removeCallbacks(holdWallpaper)
         wallDialog?.dismiss()
         accentDialog?.dismiss()

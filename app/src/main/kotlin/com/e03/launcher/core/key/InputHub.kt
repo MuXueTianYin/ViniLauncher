@@ -94,7 +94,7 @@ object InputHub {
                 accepted = accepted + result.toSet()
             }
             lastFailure = null
-            statusText = if (accepted.contains(3)) "已接管（按键码 ${accepted.joinToString(",")}）"
+            statusText = if (wanted.any { it in accepted }) "固件返回键码 ${wanted.filter { it in accepted }.sorted().joinToString(", ")}"
             else "已注册但固件未放行（白名单：${accepted.joinToString(",").ifEmpty { "空" }}）"
             true
         }.getOrElse { err ->

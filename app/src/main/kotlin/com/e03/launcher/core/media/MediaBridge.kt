@@ -44,7 +44,7 @@ object MediaBridge {
     private var prefs: Prefs? = null
     private var manager: MediaSessionManager? = null
     private var listener: ComponentName? = null
-    private var controller: MediaController? = null
+    @Volatile private var controller: MediaController? = null
     private var boundController: MediaController? = null
     private var boundCallback: MediaController.Callback? = null
     private var qqPayload: QqBridge.Payload? = null

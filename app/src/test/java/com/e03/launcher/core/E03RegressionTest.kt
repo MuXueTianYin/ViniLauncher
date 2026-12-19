@@ -32,9 +32,24 @@ class E03RegressionTest {
         assertEquals(Refuel("5.50", "44.00"), Refuel.estimate(tank!!, "8", "89", true))
     }
 
+    @Test fun interceptionOnlyRequestsTrackKeys() {
+        val keys = OemKeyProtocol.trackKeys
+        assertEquals(setOf(87, 88, 89, 90, 200087, 200088), keys.toSet())
+        assertTrue(keys.all { OemKeyProtocol.trackCode(it) in 87..88 })
+    }
+
     @Test fun wheelKeys() {
         for (code in listOf(87, 90, 200087)) assertEquals(87, OemKeyProtocol.trackCode(code))
         for (code in listOf(88, 89, 200088)) assertEquals(88, OemKeyProtocol.trackCode(code))
         assertEquals(85, OemKeyProtocol.trackCode(85))
+    }
+
+    @Test fun wheelLogTapParsesMediaKeys() {
+        assertEquals(87, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent MEDIA_NEXT"))
+        assertEquals(88, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent MEDIA_PREVIOUS"))
+        assertEquals(85, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent MEDIA_PLAY_PAUSE"))
+        assertEquals(87, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_MEDIA_FAST_FORWARD"))
+        assertEquals(88, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_MEDIA_REWIND"))
+        assertNull(com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_BACK"))
     }
 }
