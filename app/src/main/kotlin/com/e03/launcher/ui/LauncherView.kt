@@ -106,6 +106,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         private const val SWIPE_COMMIT_DESIGN = 80f
         /** 非高德分屏应用的后台预热延迟。 */
         private const val PREWARM_DELAY_MS = 10_000L
+        /** 空调本地写入后暂不回读，避免车控生效延迟导致按钮状态回跳。 */
+        private const val CLIMATE_SYNC_GRACE_MS = 3000L
         // 同一进程仅由最近恢复的桌面管理悬浮窗，旧实例销毁时只清理自己的窗口。
         private var dockOwner: LauncherView? = null
     }
@@ -2188,10 +2190,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
         if (readingVehicle) return
         readingVehicle = true
+        val readClimate = VehicleBridge.isReal && climatePollTick == 0
+        climatePollTick = (climatePollTick + 1) % 2
         android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute {
             val result = runCatching { VehicleBridge.snapshot() to VehicleBridge.readDriveMode() }
+            val powerRaw = if (readClimate) runCatching { VehicleBridge.readAcPowerRaw() }.getOrNull() else null
             post {
                 readingVehicle = false
+                if (readClimate) syncClimatePowerFromVehicle(powerRaw)
                 val (vehicle, mode) = result.getOrNull() ?: return@post
                 state.driveMode = mode ?: -1
                 updateVehicle(vehicle)
@@ -2200,6 +2206,26 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private var readingVehicle = false
+    private var climatePollTick = 0
+    private var climateWriteAt = 0L
+    private var climateProbeLogged = false
+
+    private fun syncClimatePowerFromVehicle(raw: Int?) {
+        if (!climateProbeLogged) {
+            climateProbeLogged = true
+            Logx.i(LogTags.HVAC, "空调开关回读", "raw" to raw)
+        }
+        val on = when (raw) {
+            0 -> false
+            1 -> true
+            else -> return
+        }
+        if (SystemClock.elapsedRealtime() - climateWriteAt < CLIMATE_SYNC_GRACE_MS) return
+        if (state.climate.power == on) return
+        state.climate = state.climate.copy(power = on)
+        Logx.i(LogTags.HVAC, "空调开关状态同步", "power" to on)
+        invalidateClimateViews()
+    }
 
     private fun updateVehicle(vehicle: com.e03.launcher.core.live.VehicleSnapshot) {
         state.vehicleReal = VehicleBridge.isReal
@@ -2255,12 +2281,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun invalidateClimate() {
+        climateWriteAt = SystemClock.elapsedRealtime()
         VehicleBridge.apply(state.climate)
         state.lastVehicleWrite = when {
             !VehicleBridge.isReal -> "未连接车辆 · 仅本地状态（未下发）"
             VehicleBridge.lastWriteOk -> "已写入车控"
             else -> "车控写入失败：${VehicleBridge.lastWriteError ?: "未知原因"}"
         }
+        invalidateClimateViews()
+    }
+
+    private fun invalidateClimateViews() {
         scene.invalidate()
         dock.invalidate()
         dockWindows.values.forEach { it.invalidate() }

@@ -126,7 +126,9 @@ class DockBarView(context: Context, private val state: DeskState) : View(context
 
         // 右组：电源 / 主驾温度 / 风量 / 副驾温度 / 前除霜（均匀间距）
         val on = state.climate.power
-        Icons.draw(canvas, Icons.Kind.POWER, 1224f, cy, 36f, if (on) ink else p.textDim)
+        Ui.circle(canvas, 1224f, cy, 21f, if (on) p.accent else p.surfaceSoft)
+        if (!on) Ui.ring(canvas, 1224f, cy, 21f, p.stroke, 1.2f)
+        Icons.draw(canvas, Icons.Kind.POWER, 1224f, cy, 30f, if (on) p.accentInk else p.textDim)
         drawTempGroup(canvas, 1296f, 1360f, 1424f, state.climate.driverTemp, on, 19f, 27f, 24f)
         Icons.draw(canvas, Icons.Kind.FAN, 1508f, cy, 34f, if (on) ink else p.textDim)
         drawTempGroup(canvas, 1580f, 1644f, 1708f, state.climate.passengerTemp, on, 19f, 27f, 23f)

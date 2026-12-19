@@ -118,7 +118,8 @@ object VehicleBridge {
     fun apply(climate: ClimateState) {
         val f = function ?: return
         var allOk = true
-        allOk = setInt(f, POWER, ZONE_GLOBAL, if (climate.power) 1 else 0) && allOk
+        // 其他空调信号在电源关闭后写入会把空调重新唤醒，关闭时 POWER 最后写。
+        if (climate.power) allOk = setInt(f, POWER, ZONE_GLOBAL, 1) && allOk
         allOk = setInt(f, AC, ZONE_GLOBAL, if (climate.ac) 1 else 0) && allOk
         allOk = setInt(f, AUTO, ZONE_GLOBAL, if (climate.auto) 1 else 0) && allOk
         allOk = setInt(f, FAN_SPEED, ZONE_GLOBAL, if (climate.fanAuto) FAN_SPEED_AUTO else fanRaw(climate.fan)) && allOk
@@ -132,6 +133,7 @@ object VehicleBridge {
         allOk = setInt(f, SEAT_HEAT, ZONE_DRIVER, climate.driverHeat) && allOk
         allOk = setInt(f, SEAT_VENT, ZONE_DRIVER, climate.driverVent) && allOk
         allOk = setInt(f, SEAT_HEAT, ZONE_PASSENGER, climate.passengerHeat) && allOk
+        if (!climate.power) allOk = setInt(f, POWER, ZONE_GLOBAL, 0) && allOk
         recordWrite(allOk, if (allOk) null else "部分空调功能号写入失败")
     }
 

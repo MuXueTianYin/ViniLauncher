@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 的格式，版本号见 `version.properties`。
 
+## [未发布]
+
+### 变更
+
+- **底部状态栏空调开关（`ui/shell/DockBarView.kt`）**：电源键改为 Control Center 风格圆底开关，开启为强调色实心圆底 + 反色电源图标，关闭为中性浅底 + 描边 + 弱化图标，桌面 Dock 与常驻悬浮 Dock 同步生效，位置与点击区域不变。
+- **空调状态低频回读（`ui/LauncherView.kt`）**：复用现有 1s 车控后台任务每 2s 读取一次 `VehicleBridge.readAcPowerRaw()`（AdaptAPI `POWER`），仅 `0/1` 生效；仅在与本地状态不同时更新并重绘场景、Dock、悬浮 Dock 与空调浮层，不新增线程且无高频重绘。本地写入后 3s 内忽略回读，避免车控生效延迟导致按钮状态回跳；首次回读与状态变化写入 `E03/Hvac` 日志。
+- **关闭空调写入顺序（`core/live/VehicleBridge.kt`）**：真车实测 `ClimateOn=Off` 后继续写风量/内外循环/温度会让空调重新开启；`apply` 改为开启时先写 `POWER=1`，关闭时其他信号写完后最后写 `POWER=0`。
+
+### 验证
+
+- `./gradlew --offline :app:testDebugUnitTest :app:assembleSystem` 通过；真车无线安装 `0.26.10-system`（`192.168.43.1:5555`）：启动回读 `raw=0` 自动同步为关闭；点击电源键开启后等待 >6s 保持开启；再点关闭等待 >6s 保持关闭、无回跳，车控 `PA_CL_ClimateOn` 事件为 `Off`；再点恢复开启事件为 `On`；`com.tencent.wecarflow` 保持 `enabled=3, stopped=true`。
+
 ## [0.26.10] - 2026-12-18
 
 壁纸改为统一可视化图库（不限制张数、缩略图 LRU 有界），日夜模式新增 4 种同步方式，设置页按 iOS/macOS 分组风格重排并修复选择器头部重叠。
