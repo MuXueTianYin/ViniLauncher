@@ -3006,7 +3006,8 @@ class SettingsCenter(
         line(c, 554f)
         valueRow(c, 574f, "总里程", v.odoKm?.let { "$it km" } ?: "—")
         line(c, 598f)
-        valueRow(c, 616f, "四轮胎压", if (real) v.tiresKpa.joinToString(" / ") { "$it" } + " kPa" else "—")
+        val tireWarn = if (real && v.tireWarnings.any { it != 0 }) " · 胎压异常" else ""
+        valueRow(c, 616f, "四轮胎压", if (real) v.tiresKpa.joinToString(" / ") { "$it" } + " kPa$tireWarn" else "—")
 
         val cl = state.climate
         section(c, "空调", 652f)

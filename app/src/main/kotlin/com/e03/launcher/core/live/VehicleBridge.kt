@@ -7,13 +7,65 @@ import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DayNightSync
 import com.e03.launcher.core.Refuel
 import com.e03.launcher.core.VehicleState
+import com.e03.launcher.core.log.LogTags
+import com.e03.launcher.core.log.Logx
+import java.lang.reflect.Proxy
+import kotlin.math.roundToInt
 
 data class VehicleSnapshot(
     val rangeKm: Int? = null,
     val fuelPct: Int? = null,
     val odoKm: Int? = null,
     val tiresKpa: List<Int>? = null,
+    val tireWarnings: List<Int>? = null,
 )
+
+/**
+ * 续航读数换算：E03 的 ENDURANCE_MILEAGE 由 car_signal 29524 上报（km），
+ * 部分固件以米为单位；0/负数/NaN 为无效值，返回 null 不伪造。
+ */
+fun parseRangeKm(raw: Float?): Int? {
+    if (raw == null || !raw.isFinite() || raw <= 0f) return null
+    val km = if (raw <= 3000f) raw.roundToInt() else (raw / 1000f).roundToInt()
+    return km.takeIf { it in 1..2999 }
+}
+
+/** 胎压报警等级：0 正常 / 1 提醒 / 2 报警 / 3 传感器故障；快速漏气按严重报警处理。 */
+fun tireWarningLevel(warning: Int?, pressureWarning: Boolean?, quickLeaking: Boolean?): Int {
+    warning?.takeIf { it > 0 }?.let { return it.coerceAtMost(3) }
+    if (quickLeaking == true) return 2
+    if (pressureWarning == true) return 1
+    return 0
+}
+
+/**
+ * 燃料液位换算：车机 `CarSignalManager.getFuLvlIndcdVal()` 为原厂信号，
+ * 原厂 `SensorPaUtil.getFuLvlIndcdValValue` 将其换算为 `raw * 0.2 * 1000`（mL），
+ * 即 `raw * 200` mL；`ISensor.getSensorLatestValue(1050112)` 直接返回该 mL 值。
+ * 油箱容量 `FLT_INFO_FUEL_CAPACITY` 标称上报 55L，E03 实际可用 50L
+ * （沿用 `Refuel.e03Capacity` 的 55→50 口径），换算出的百分比才与实车一致。
+ * 容量读不到时退回标准 0..250→0..100% 比例（如 230→92%），不伪造特定数值。
+ */
+fun e03CapacityMl(capacity: Float?): Float? {
+    if (capacity == null || !capacity.isFinite() || capacity <= 0f) return null
+    val ml = if (capacity <= 200f) capacity * 1000f else capacity
+    return if (Math.round(ml / 1000f) == 55) 50000f else ml
+}
+
+fun fuelPercentFromMl(mL: Float?, capacityMl: Float?): Int? {
+    if (mL == null || !mL.isFinite() || mL <= Float.MIN_VALUE) return null
+    val cap = e03CapacityMl(capacityMl) ?: return null
+    val pct = mL / cap * 100f
+    return pct.takeIf { it in 0f..100f }?.let { Math.round(it) }
+}
+
+fun fuelPercentFromRaw(raw: Int?, capacityMl: Float?): Int? {
+    if (raw == null || raw <= 0) return null
+    val cap = e03CapacityMl(capacityMl)
+    if (cap != null) return fuelPercentFromMl(raw * 200f, cap)
+    val pct = raw * 0.4f
+    return pct.takeIf { it in 0f..100f }?.let { Math.round(it) }
+}
 
 /** ECARX AdaptAPI 车控桥：空调/360/驾驶模式；探测失败保持“模拟”来源，不伪造实车数据。 */
 object VehicleBridge {
@@ -69,6 +121,8 @@ object VehicleBridge {
     private var fuelCapacity: Float? = null
     private var sensor: Any? = null
     private var tpms: Any? = null
+    private var rangeListener: Any? = null
+    @Volatile private var rangeKmCached: Int? = null
     val tankLiters get() = Refuel.e03Capacity(reportedTankLiters)
     val reportedTankLiters get() = if (isReal) Refuel.capacityLiters(fuelCapacity) else null
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -98,6 +152,8 @@ object VehicleBridge {
                 }.getOrNull()
             val iCar = invoke(instance, "getICar") ?: instance
             sensor = invoke(iCar, "getSensorManager") ?: invoke(instance, "getSensorManager")
+            rangeKmCached = null
+            listenRange()
             fuelCapacity = invoke(iCar, "getCarInfoManager")?.let { info ->
                 val raw = invoke(info, "getCarInfoFloat", INFO_FUEL_CAPACITY) as? Number
                     ?: invoke(info, "getCarInfoInt", INFO_FUEL_CAPACITY) as? Number
@@ -152,54 +208,162 @@ object VehicleBridge {
         return value?.takeIf { it in modes }
     }
 
+    /**
+     * 续航走传感器监听：E03 固件 SensorImpl.getSensorLatestValue(1050624) 未覆盖该类型恒返回 0，
+     * 真实值只在 car_signal 29524（DstToEmpty）到达时通过 ISensorListener.onSensorValueChanged 下发。
+     */
+    private fun listenRange() {
+        val s = sensor ?: return
+        if (rangeListener != null) return
+        runCatching {
+            val api = Class.forName("com.ecarx.xui.adaptapi.car.sensor.ISensor\$ISensorListener")
+            val proxy = Proxy.newProxyInstance(api.classLoader, arrayOf(api)) { p, method, args ->
+                when (method.name) {
+                    "onSensorValueChanged" -> {
+                        val type = (args[0] as? Number)?.toInt()
+                        if (type == SENSOR_RANGE) acceptRange((args[1] as? Number)?.toFloat())
+                    }
+                    "hashCode" -> return@newProxyInstance System.identityHashCode(p)
+                    "equals" -> return@newProxyInstance p === args?.getOrNull(0)
+                    "toString" -> return@newProxyInstance "VehicleBridgeRangeListener"
+                }
+                null
+            }
+            val register = s.javaClass.methods.firstOrNull {
+                it.name == "registerListener" && it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0].isInterface && it.parameterTypes[1] == Integer.TYPE
+            } ?: return@runCatching
+            val ok = register.invoke(s, proxy, SENSOR_RANGE) as? Boolean ?: false
+            if (ok) {
+                rangeListener = proxy
+                Logx.i(LogTags.VEHICLE, "续航传感器监听已注册", "sensor" to SENSOR_RANGE)
+            }
+        }.onFailure {
+            Logx.w(LogTags.VEHICLE, "续航传感器监听注册失败", "err" to (it.cause?.toString() ?: it.toString()))
+        }
+    }
+
+    private fun acceptRange(raw: Float?) {
+        val km = parseRangeKm(raw) ?: return
+        if (rangeKmCached != km) {
+            rangeKmCached = km
+            Logx.i(LogTags.VEHICLE, "续航读数更新", "raw" to raw, "km" to km)
+        }
+    }
+
+    /**
+     * 兜底：直接读取底层 CarSignalManager。
+     * 29524 DstToEmpty 是整车信号，E03 未上报恒为 0；仪表续航走 29720 ScrDstToEmpty
+     * （`getScrDstToEmpty()` 会直接查询属性服务），优先使用它。
+     */
+    private fun carSignalManager(): Any? = runCatching {
+        val impl = Class.forName("com.ecarx.xui.adaptapi.car.sensor.SensorImpl")
+        val field = impl.getDeclaredField("mCarSignalManager").apply { isAccessible = true }
+        field.get(null)
+    }.getOrNull()
+
+    private fun signalInt(manager: Any, method: String): Int? = runCatching {
+        (manager.javaClass.methods.firstOrNull { it.name == method && it.parameterCount == 0 }
+            ?.invoke(manager) as? Number)?.toInt()
+    }.getOrNull()
+
+    private var rangeProbeLogged = false
+    private var fuelProbeLogged = false
+
+    private fun directRangeKm(): Int? {
+        val manager = carSignalManager() ?: return null
+        val scr = signalInt(manager, "getScrDstToEmpty")
+        val dst = signalInt(manager, "getDstToEmpty")
+        if (!rangeProbeLogged) {
+            rangeProbeLogged = true
+            Logx.i(
+                LogTags.VEHICLE, "续航原始信号探测",
+                "ScrDstToEmpty" to scr, "DstToEmpty" to dst,
+                "FuCnsAvg" to signalInt(manager, "getFuCnsAvg"),
+                "FuCnsAvgUnit" to signalInt(manager, "getFuCnsAvgUnit"),
+                "FuLvlIndcdVal" to signalInt(manager, "getFuLvlIndcdVal"),
+                "BkpOfDstTrvld" to signalInt(manager, "getBkpOfDstTrvld"),
+                "DstTrvldHiResl" to signalInt(manager, "getDstTrvldHiResl"),
+            )
+        }
+        return parseRangeKm(scr?.toFloat()) ?: parseRangeKm(dst?.toFloat())
+    }
+
     fun snapshot(): VehicleSnapshot {
         val s = sensor
-        val tires = tirePressures()
+        val tires = tireData()
         if (s == null) {
             carNight = null
-            return VehicleSnapshot(tiresKpa = tires)
+            return VehicleSnapshot(tiresKpa = tires.pressures, tireWarnings = tires.warnings)
         }
         fun read(id: Int): Float? = runCatching { invoke(s, "getSensorLatestValue", id) as? Float }.getOrNull()
-        val rangeRaw = read(SENSOR_RANGE)
-        val range = when {
-            rangeRaw == null || rangeRaw <= 0f -> null
-            rangeRaw <= 3000f -> rangeRaw.toInt()
-            else -> (rangeRaw / 1000f).toInt()
-        }?.coerceIn(1, 2999)
-        val fuel = Refuel.sensorPercent(read(SENSOR_FUEL), fuelCapacity)
+        val rangeRaw = parseRangeKm(read(SENSOR_RANGE))
+        if (rangeRaw != null) rangeKmCached = rangeRaw
+        val range = rangeRaw ?: rangeKmCached ?: directRangeKm()?.also { rangeKmCached = it }
+        val sensorFuelRaw = read(SENSOR_FUEL)
+        val fuelSignalRaw = carSignalManager()?.let { signalInt(it, "getFuLvlIndcdVal") }
+        val fuel = fuelPercentFromMl(sensorFuelRaw, fuelCapacity)
+            ?: fuelPercentFromRaw(fuelSignalRaw, fuelCapacity)
+        if (!fuelProbeLogged) {
+            fuelProbeLogged = true
+            Logx.i(
+                LogTags.VEHICLE, "燃料原始信号探测",
+                "sensorFuel" to sensorFuelRaw, "capacity" to fuelCapacity,
+                "FuLvlIndcdVal" to fuelSignalRaw, "pct" to fuel,
+            )
+        }
         val odoRaw = read(SENSOR_ODO)
         val odo = if (odoRaw != null && odoRaw > 0f) odoRaw.toInt() else null
         carNight = DayNightSync.headlightFromSensor(read(SENSOR_DAY_NIGHT))
-        return VehicleSnapshot(range, fuel, odo, tires)
+        return VehicleSnapshot(range, fuel, odo, tires.pressures, tires.warnings)
     }
 
     // ------------------------------------------------------------------ 胎压（TPMS）
 
     /**
-     * 四轮胎压（kPa，顺序 左前/右前/左后/右后）；读不到返回 null。
+     * 四轮胎压（kPa，顺序 左前/右前/左后/右后）及报警等级；读不到返回 null。
      *
      * 领克 E03 的胎压**不在**属性通道（`ISensor`）上，而是独立的
      * `com.ecarx.xui.adaptapi.tpms.TPMS`：`getTireState(pos).getPressure()`，
      * pos 1/3/2/4 = 左前/右前/左后/右后（口径同 cardesk `AdaptapiTpms`）。
+     * 同接口的 getTireWarning / hasPressureWarning / isQuickLeaking 用于报警提示。
      */
-    private fun tirePressures(): List<Int>? {
-        val t = tpms ?: return null
-        val getState = findMethod(t, "getTireState", 1) ?: return null
+    private fun tireData(): TireData {
+        val t = tpms ?: return TireData(null, null)
+        val getState = findMethod(t, "getTireState", 1) ?: return TireData(null, null)
         val out = IntArray(4)
+        val warnings = IntArray(4)
         var any = false
         for ((pos, index) in TPMS_POS) {
             val state = runCatching { getState.invoke(t, pos) }.getOrNull() ?: continue
             val raw = runCatching {
                 state.javaClass.methods.firstOrNull { it.name == "getPressure" && it.parameterCount == 0 }
                     ?.invoke(state) as? Float
-            }.getOrNull() ?: continue
+            }.getOrNull()
+            val warning = runCatching {
+                (state.javaClass.methods.firstOrNull { it.name == "getTireWarning" && it.parameterCount == 0 }
+                    ?.invoke(state) as? Number)?.toInt()
+            }.getOrNull()
+            val pressureWarning = runCatching {
+                state.javaClass.methods.firstOrNull { it.name == "hasPressureWarning" && it.parameterCount == 0 }
+                    ?.invoke(state) as? Boolean
+            }.getOrNull()
+            val quickLeaking = runCatching {
+                state.javaClass.methods.firstOrNull { it.name == "isQuickLeaking" && it.parameterCount == 0 }
+                    ?.invoke(state) as? Boolean
+            }.getOrNull()
+            warnings[index] = tireWarningLevel(warning, pressureWarning, quickLeaking)
+            if (raw == null) continue
             // 厂商无效值：Float.MIN_VALUE / 0 / 超物理上限（637.5 kPa）
             if (raw.isNaN() || raw <= 1e-4f || raw >= 637.5f) continue
-            out[index] = raw.toInt()
+            out[index] = raw.roundToInt()
             any = true
         }
-        return if (any) out.toList() else null
+        val warnList = warnings.toList().takeIf { list -> list.any { it != 0 } }
+        return TireData(if (any) out.toList() else null, warnList)
     }
+
+    private data class TireData(val pressures: List<Int>?, val warnings: List<Int>?)
 
     var dockOpened360 = false
         private set

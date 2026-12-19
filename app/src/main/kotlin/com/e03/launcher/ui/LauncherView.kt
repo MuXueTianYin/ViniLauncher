@@ -2231,6 +2231,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         state.vehicleReal = VehicleBridge.isReal
         state.vehicle = state.vehicle.copy(
             tiresKpa = vehicle.tiresKpa.orEmpty(),
+            tireWarnings = vehicle.tireWarnings.orEmpty(),
             odoKm = vehicle.odoKm.takeIf { state.vehicleReal },
             rangeKm = vehicle.rangeKm.takeIf { state.vehicleReal },
             fuelPct = vehicle.fuelPct.takeIf { state.vehicleReal },

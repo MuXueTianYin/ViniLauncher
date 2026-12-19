@@ -222,8 +222,32 @@ class VehicleStatusPage(
             val l = CONTENT_L + i * (tw + 14f)
             Ui.fillRound(c, Ui.rect(l, tireTop, l + tw, 958f), 24f, p.surfaceSoft)
             Ui.text(c, names[i] + "胎压", l + 22f, 828f, 19f, p.textDim)
-            val kpa = v.tiresKpa.getOrNull(i).takeIf { real }
-            Ui.text(c, kpa?.toString() ?: "—", l + 22f, 890f, 38f, p.text, bold = true)
+            val kpa = v.tiresKpa.getOrNull(i)?.takeIf { real && it > 0 }
+            val warn = if (real) v.tireWarnings.getOrNull(i) ?: 0 else 0
+            val status = when {
+                !real -> ""
+                kpa == null -> "未读出"
+                warn == 3 -> "故障"
+                warn == 2 -> "报警"
+                warn == 1 -> "提醒"
+                else -> "正常"
+            }
+            val statusColor = when {
+                warn in 2..3 -> p.danger
+                warn == 1 -> p.warn
+                kpa == null -> p.textDim
+                real -> p.ok
+                else -> p.textDim
+            }
+            if (status.isNotEmpty()) {
+                Ui.text(c, status, l + tw - 22f, 828f, 17f, statusColor, bold = true, align = Ui.Align.RIGHT)
+            }
+            val valueColor = when {
+                warn in 2..3 -> p.danger
+                warn == 1 -> p.warn
+                else -> p.text
+            }
+            Ui.text(c, kpa?.toString() ?: "—", l + 22f, 890f, 38f, valueColor, bold = true)
             Ui.text(c, "kPa", l + 22f, 932f, 17f, p.textDim)
         }
 

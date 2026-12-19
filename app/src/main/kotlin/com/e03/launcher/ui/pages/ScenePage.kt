@@ -442,28 +442,48 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             Ui.fillRound(c, badge, 13f, Ui.withAlpha(p.text, if (p.dark) 0x1C else 0x10))
             Ui.text(c, "未连接 ›", badge.centerX(), badge.centerY(), 13f, p.textDim, align = Ui.Align.CENTER)
         } else {
-            Ui.text(c, "车况 ›", r.right - 14f, r.top + 25f, 13f, p.textDim, bold = true, align = Ui.Align.RIGHT)
+            val read = (0..3).count { (v.tiresKpa.getOrNull(it) ?: 0) > 0 }
+            val warn = (0..3).any { (v.tireWarnings.getOrNull(it) ?: 0) != 0 }
+            val status = when {
+                warn -> "胎压异常"
+                read == 4 -> "胎压正常"
+                read > 0 -> "读数不全"
+                else -> "暂无读数"
+            }
+            val color = when {
+                warn -> p.danger
+                read == 4 -> p.ok
+                else -> p.textDim
+            }
+            Ui.text(c, status, r.right - 14f, r.top + 25f, 13f, color, bold = true, align = Ui.Align.RIGHT)
         }
         CarTop.draw(c, r.centerX(), r.top + 86f, 120f, 50f, horizontal = true)
         val left = r.left + 20f
         val right = r.right - 20f
-        tireValue(c, v.tiresKpa.getOrNull(0).takeIf { state.vehicleReal }, left, r.top + 58f, false, ink)
-        tireValue(c, v.tiresKpa.getOrNull(1).takeIf { state.vehicleReal }, right, r.top + 58f, true, ink)
-        tireValue(c, v.tiresKpa.getOrNull(2).takeIf { state.vehicleReal }, left, r.top + 122f, false, ink)
-        tireValue(c, v.tiresKpa.getOrNull(3).takeIf { state.vehicleReal }, right, r.top + 122f, true, ink)
+        fun warnAt(i: Int) = if (state.vehicleReal) v.tireWarnings.getOrNull(i) ?: 0 else 0
+        tireValue(c, v.tiresKpa.getOrNull(0).takeIf { state.vehicleReal }, left, r.top + 58f, false, ink, warnAt(0))
+        tireValue(c, v.tiresKpa.getOrNull(1).takeIf { state.vehicleReal }, right, r.top + 58f, true, ink, warnAt(1))
+        tireValue(c, v.tiresKpa.getOrNull(2).takeIf { state.vehicleReal }, left, r.top + 122f, false, ink, warnAt(2))
+        tireValue(c, v.tiresKpa.getOrNull(3).takeIf { state.vehicleReal }, right, r.top + 122f, true, ink, warnAt(3))
     }
 
-    private fun tireValue(c: Canvas, kpa: Int?, x: Float, cy: Float, alignRight: Boolean, ink: Int) {
+    private fun tireValue(c: Canvas, kpa: Int?, x: Float, cy: Float, alignRight: Boolean, ink: Int, warning: Int = 0) {
         val p = Skin.pal
-        val value = kpa?.toString() ?: "—"
+        val value = kpa?.takeIf { it > 0 }?.toString() ?: "—"
+        val color = when (warning) {
+            1 -> p.warn
+            2, 3 -> p.danger
+            else -> ink
+        }
+        val unitColor = if (warning == 0) p.textDim else color
         val vw = Ui.textWidth(value, 28f, bold = true)
         val uw = Ui.textWidth("kPa", 12f)
         if (!alignRight) {
-            Ui.text(c, value, x, cy, 28f, ink, bold = true)
-            Ui.text(c, "kPa", x + vw + 4f, cy + 7f, 12f, p.textDim)
+            Ui.text(c, value, x, cy, 28f, color, bold = true)
+            Ui.text(c, "kPa", x + vw + 4f, cy + 7f, 12f, unitColor)
         } else {
-            Ui.text(c, "kPa", x, cy + 7f, 12f, p.textDim, align = Ui.Align.RIGHT)
-            Ui.text(c, value, x - uw - 4f, cy, 28f, ink, bold = true, align = Ui.Align.RIGHT)
+            Ui.text(c, "kPa", x, cy + 7f, 12f, unitColor, align = Ui.Align.RIGHT)
+            Ui.text(c, value, x - uw - 4f, cy, 28f, color, bold = true, align = Ui.Align.RIGHT)
         }
     }
 
