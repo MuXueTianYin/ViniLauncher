@@ -284,6 +284,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("media_key_takeover", true)
         set(value) { sp.edit().putBoolean("media_key_takeover", value).apply() }
 
+    /** 方控接管通道：0=car_signal 车控信号（推荐），1=XCInputService 日志监听。 */
+    var mediaKeySource: Int
+        get() = sp.getInt("media_key_source", MEDIA_KEY_SOURCE_CAR_SIGNAL).coerceIn(0, 1)
+        set(value) { sp.edit().putInt("media_key_source", value.coerceIn(0, 1)).apply() }
+
     /** 语音键动作「打开指定应用」目标包名。 */
     var voiceOpenAppPkg: String
         get() = sp.getString("voice_open_app_pkg", "") ?: ""
@@ -615,6 +620,9 @@ class Prefs(context: Context) {
         const val ACTION_OPEN_APP = 6
         val KEY_ACTION_LABELS = arrayOf("无", "切换驾驶模式", "360环影(开关)", "唤起语音助手", "忽略360 5分钟", "启停开关", "打开指定应用")
         val KEY_ACTION_VALUES = intArrayOf(ACTION_NONE, ACTION_DRIVE_MODE, ACTION_360_TOGGLE, ACTION_VOICE_ASSIST, ACTION_IGNORE_360, ACTION_ISS_TOGGLE, ACTION_OPEN_APP)
+        const val MEDIA_KEY_SOURCE_CAR_SIGNAL = 0
+        const val MEDIA_KEY_SOURCE_LOG_TAP = 1
+        val MEDIA_KEY_SOURCE_LABELS = arrayOf("车控信号", "日志监听")
         val CAMERA360_DELAYS = intArrayOf(100, 300, 800)
         val CAMERA360_VIEW_LABELS = arrayOf("无", "关闭", "前视", "广角前视", "前视+顶部", "顶视", "后视", "广角后视", "后视放大", "后视+顶部", "两侧")
         val CAMERA360_VIEW_IDS = intArrayOf(-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)

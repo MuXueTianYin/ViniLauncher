@@ -61,5 +61,7 @@ class E03RegressionTest {
         assertEquals(85, watch.mediaKeyOf(29502, 1))
         assertNull(watch.mediaKeyOf(29502, 0))
         assertNull(watch.mediaKeyOf(29498, 1))
+        assertEquals(2, Prefs.MEDIA_KEY_SOURCE_LABELS.size)
+        assertNotEquals(Prefs.MEDIA_KEY_SOURCE_CAR_SIGNAL, Prefs.MEDIA_KEY_SOURCE_LOG_TAP)
     }
 }

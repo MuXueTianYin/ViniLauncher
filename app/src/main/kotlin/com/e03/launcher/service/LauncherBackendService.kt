@@ -37,8 +37,8 @@ class LauncherBackendService : Service() {
         MediaBridge.get().start(this)
         registerReceiver(mediaKeys, OemKeyReceiver.mediaFilter())
         WheelTracks.sync(this, prefs.mediaKeyTakeover)
-        WheelLogTap.sync(this, prefs.mediaKeyTakeover)
-        CarSignalWatcher.sync(this, prefs.mediaKeyTakeover)
+        WheelLogTap.sync(this, prefs.mediaKeyTakeover && prefs.mediaKeySource == Prefs.MEDIA_KEY_SOURCE_LOG_TAP)
+        CarSignalWatcher.sync(this, prefs.mediaKeyTakeover && prefs.mediaKeySource == Prefs.MEDIA_KEY_SOURCE_CAR_SIGNAL)
         // 开机自动补齐媒体授权（通知使用权）：车机可能开机重置权限，导致媒体会话读不到。
         runCatching { MediaBridge.get().ensureNotificationAccess(this) }
         if (!VehicleBridge.isReal) VehicleBridge.start(this)
