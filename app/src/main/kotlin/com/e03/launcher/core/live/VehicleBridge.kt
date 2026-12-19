@@ -269,6 +269,54 @@ object VehicleBridge {
 
     private var rangeProbeLogged = false
     private var fuelProbeLogged = false
+    private var phevProbeLogged = false
+    private var phevManager: Any? = null
+
+    /** 原车 LynkDesk 同款：AdaptAPI 内部持有 ECarXCarPhevManager（`CarFunctionImpl.mECarXCarPhevManager`）。 */
+    private fun phevManager(): Any? {
+        phevManager?.let { return it }
+        val target = function ?: return null
+        runCatching {
+            var c: Class<*>? = target.javaClass
+            while (c != null) {
+                val f = c.declaredFields.firstOrNull { it.name == "mECarXCarPhevManager" }
+                if (f != null) {
+                    f.isAccessible = true
+                    val v = f.get(target)
+                    if (v != null) {
+                        phevManager = v
+                        return v
+                    }
+                }
+                c = c.superclass
+            }
+        }
+        return null
+    }
+
+    /**
+     * 原车续航（PHEV/DTE）通道：`ECarXCarPhevManager.getPA_TS_DTEIndicated()`
+     * 返回 `PATypes$PA_TS_DTEIndicated`（父类 `PA_IntBase`），`getData()` 即续航 km。
+     */
+    private fun phevRangeKm(): Int? {
+        val pm = phevManager() ?: return null
+        fun readIntSignal(method: String): Int? = runCatching {
+            val obj = findMethod(pm, method, 0)?.invoke(pm) ?: return@runCatching null
+            val data = (findMethod(obj, "getData", 0)?.invoke(obj) as? Number)?.toInt()
+            val avail = (findMethod(obj, "getAvailability", 0)?.invoke(obj) as? Number)?.toInt()
+            if (!phevProbeLogged) {
+                phevProbeLogged = true
+                Logx.i(
+                    LogTags.VEHICLE, "续航 PHEV 探测",
+                    "method" to method, "data" to data, "availability" to avail,
+                    "status" to (findMethod(obj, "getStatus", 0)?.invoke(obj) as? Number)?.toInt(),
+                )
+            }
+            data
+        }.getOrNull()
+        val total = readIntSignal("getPA_TS_DTEIndicated")
+        return parseRangeKm(total?.toFloat())
+    }
 
     private fun directRangeKm(): Int? {
         val manager = carSignalManager() ?: return null
@@ -300,6 +348,7 @@ object VehicleBridge {
         val rangeRaw = parseRangeKm(read(SENSOR_RANGE))
         if (rangeRaw != null) rangeKmCached = rangeRaw
         val range = rangeRaw ?: rangeKmCached ?: directRangeKm()?.also { rangeKmCached = it }
+            ?: phevRangeKm()?.also { rangeKmCached = it }
         val sensorFuelRaw = read(SENSOR_FUEL)
         val fuelSignalRaw = carSignalManager()?.let { signalInt(it, "getFuLvlIndcdVal") }
         val fuel = fuelPercentFromMl(sensorFuelRaw, fuelCapacity)

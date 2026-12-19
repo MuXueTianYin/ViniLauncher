@@ -9,7 +9,7 @@
 - **车机胎压与油量实读（`core/live/VehicleBridge.kt`、`core/DeskState.kt`、`ui/pages/ScenePage.kt`、`ui/pages/VehicleStatusPage.kt`、`ui/pages/SettingsCenter.kt`）**：
   - 胎压改走原车 `com.ecarx.xui.adaptapi.tpms.TPMS.getTireState(1/3/2/4).getPressure()`（左前/右前/左后/右后 kPa），并用 `getTireWarning` / `hasPressureWarning` / `isQuickLeaking` 映射提醒/报警/故障，桌面卡片与车况页按状态着色；无读数不伪造。
   - 油量按原厂口径读取：`ISensor.getSensorLatestValue(1050112)` 返回液位 mL（原厂 `getFuLvlIndcdValValue` 为 `FuLvlIndcdVal * 200`），并沿用 E03 实际油箱 50L（标称 55L→50L）换算百分比；`FuLvlIndcdVal` 信号（CarSignalManager）仅作兜底。实车 `46000mL / 50000mL → 92%`（约 46.0L），与仪表一致。
-  - 续航优先读 `SENSOR_TYPE_ENDURANCE_MILEAGE(1050624)` 与 `ScrDstToEmpty/DstToEmpty`；实车这些信号恒为 0 时如实显示“— / 暂无续航读数”，不写死、不伪造。
+  - 续航先读 `SENSOR_TYPE_ENDURANCE_MILEAGE(1050624)` 与 `ScrDstToEmpty/DstToEmpty`；实车这些信号恒为 0，再按原车 LynkDesk 同款方式读取 AdaptAPI 持有的 `ECarXCarPhevManager.getPA_TS_DTEIndicated().getData()`（仪表真实续航），实车读到 `560 km`。全部读不到时才显示“— / 暂无续航读数”，不写死、不伪造。
 - **底部状态栏空调开关（`ui/shell/DockBarView.kt`）**：电源键改为 Control Center 风格圆底开关，开启为强调色实心圆底 + 反色电源图标，关闭为中性浅底 + 描边 + 弱化图标，桌面 Dock 与常驻悬浮 Dock 同步生效，位置与点击区域不变。
 - **空调状态低频回读（`ui/LauncherView.kt`）**：复用现有 1s 车控后台任务每 2s 读取一次 `VehicleBridge.readAcPowerRaw()`（AdaptAPI `POWER`），仅 `0/1` 生效；仅在与本地状态不同时更新并重绘场景、Dock、悬浮 Dock 与空调浮层，不新增线程且无高频重绘。本地写入后 3s 内忽略回读，避免车控生效延迟导致按钮状态回跳；首次回读与状态变化写入 `E03/Hvac` 日志。
 - **关闭空调写入顺序（`core/live/VehicleBridge.kt`）**：真车实测 `ClimateOn=Off` 后继续写风量/内外循环/温度会让空调重新开启；`apply` 改为开启时先写 `POWER=1`，关闭时其他信号写完后最后写 `POWER=0`。
@@ -17,7 +17,7 @@
 ### 验证
 
 - `./gradlew --offline :app:testDebugUnitTest :app:assembleSystem` 通过；真车无线安装 `0.26.10-system`（`192.168.43.1:5555`）：启动回读 `raw=0` 自动同步为关闭；点击电源键开启后等待 >6s 保持开启；再点关闭等待 >6s 保持关闭、无回跳，车控 `PA_CL_ClimateOn` 事件为 `Off`；再点恢复开启事件为 `On`；`com.tencent.wecarflow` 保持 `enabled=3, stopped=true`。
-- 同一车机实测：日志 `sensorFuel=46000.0 capacity=55000.0 FuLvlIndcdVal=230 pct=92`，车况页油量显示 `92%`（约 46.0 L）、胎压四轮 `260/255/258/260 kPa` 且均“正常”；续航信号 `ScrDstToEmpty=0 / DstToEmpty=0` 时显示 `—`。新增 `VehicleDisplayTest` 覆盖换算与胎压告警等级。
+- 同一车机实测：日志 `sensorFuel=46000.0 capacity=55000.0 FuLvlIndcdVal=230 pct=92`，车况页油量显示 `92%`（约 46.0 L）、胎压四轮实时 kPa 且均“正常”；续航日志 `getPA_TS_DTEIndicated data=560 availability=1`，桌面续航卡显示 `560 km`、剩余 `92%`。新增 `VehicleDisplayTest` 覆盖换算与胎压告警等级。
 
 ## [0.26.10] - 2026-12-18
 
