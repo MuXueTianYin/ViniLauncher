@@ -1,0 +1,8 @@
+272af59c84196dbbf91a4272a556c91cb011dde235d68de082090710e79e31a0 *./README.md
+19a9e0483d3e6477893c2b79f889972a4d918acb8fa21cdd1951e6fc7bb544ee *./e03-car/build.prop
+7b70ce14347f7650c6dfa8fa7833bce3aeef898ffdc166290674a9b8e501019b *./e03-car/e03-platform-cert.pem
+4b0aa0dd48ff2f917cfa5a2d994fefda8653f8adcd42553552699c781bafc3a7 *./e03-car/ecarx.car.jar
+9da68be5b945018041e07b1e761b406fdaedde97f413ca47c984684fe15e163d *./e03-car/firmware-info.txt
+d4b37024223ff6f050dd85cc70bea1820d863261cdb0ad9b94b52d0eb75351c6 *./e03-launcher/apk-cert.txt
+94790cd8070459c095dda37c2fce0d7c5e7dfeedcaffc1e747cd73d57d4aeb0d *./e03-launcher/apk-info.txt
+a3069f73092e572f8b63f25928d8affc1c98bcdb4f298bf633f2f28762ab176a *./e03-launcher/viniLauncher-system.apk
