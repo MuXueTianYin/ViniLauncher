@@ -31,7 +31,7 @@ object WheelLogTap {
         val app = context.applicationContext ?: context
         val handler = Handler(Looper.getMainLooper())
         val p = runCatching {
-            ProcessBuilder("logcat", "-v", "brief", "-T", "1", "-s", "ECARX")
+            ProcessBuilder("/system/bin/logcat", "-v", "brief", "-T", "1", "-s", "ECARX")
                 .redirectErrorStream(true)
                 .start()
         }.getOrNull() ?: return

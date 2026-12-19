@@ -13,6 +13,7 @@ import com.e03.launcher.R
 import com.e03.launcher.core.AdbAutoStart
 import com.e03.launcher.core.HotspotController
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.key.CarSignalWatcher
 import com.e03.launcher.core.key.RecentsSuppressor
 import com.e03.launcher.core.key.OemKeyReceiver
 import com.e03.launcher.core.key.WheelLogTap
@@ -37,6 +38,7 @@ class LauncherBackendService : Service() {
         registerReceiver(mediaKeys, OemKeyReceiver.mediaFilter())
         WheelTracks.sync(this, prefs.mediaKeyTakeover)
         WheelLogTap.sync(this, prefs.mediaKeyTakeover)
+        CarSignalWatcher.sync(this, prefs.mediaKeyTakeover)
         // 开机自动补齐媒体授权（通知使用权）：车机可能开机重置权限，导致媒体会话读不到。
         runCatching { MediaBridge.get().ensureNotificationAccess(this) }
         if (!VehicleBridge.isReal) VehicleBridge.start(this)
@@ -59,6 +61,7 @@ class LauncherBackendService : Service() {
     override fun onDestroy() {
         WheelTracks.sync(this, false)
         WheelLogTap.sync(this, false)
+        CarSignalWatcher.sync(this, false)
         unregisterReceiver(mediaKeys)
         Camera360Link.stop()
         VehicleAuto.stop()

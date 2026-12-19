@@ -52,4 +52,14 @@ class E03RegressionTest {
         assertEquals(88, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_MEDIA_REWIND"))
         assertNull(com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_BACK"))
     }
+
+    @Test fun carSignalMapsMediaKeys() {
+        val watch = com.e03.launcher.core.key.CarSignalWatcher
+        assertEquals(88, watch.mediaKeyOf(29500, 1))
+        assertEquals(87, watch.mediaKeyOf(29500, 2))
+        assertNull(watch.mediaKeyOf(29500, 0))
+        assertEquals(85, watch.mediaKeyOf(29502, 1))
+        assertNull(watch.mediaKeyOf(29502, 0))
+        assertNull(watch.mediaKeyOf(29498, 1))
+    }
 }

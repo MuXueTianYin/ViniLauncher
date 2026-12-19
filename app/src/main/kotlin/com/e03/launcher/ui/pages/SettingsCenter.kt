@@ -43,6 +43,7 @@ import com.e03.launcher.core.InstalledApps
 import com.e03.launcher.core.PlatformInfo
 import com.e03.launcher.core.PlatformRules
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.key.CarSignalWatcher
 import com.e03.launcher.core.key.WheelLogTap
 import com.e03.launcher.core.key.WheelTracks
 import com.e03.launcher.core.key.InputHub
@@ -620,6 +621,7 @@ class SettingsCenter(
             prefs.mediaKeyTakeover = it
             WheelTracks.sync(context, it)
             WheelLogTap.sync(context, it)
+            CarSignalWatcher.sync(context, it)
             invalidate()
         }
         line(c, 646f + baseY)
