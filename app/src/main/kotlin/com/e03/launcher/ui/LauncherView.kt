@@ -633,7 +633,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (!mediaLaunchTried) {
             mediaLaunchTried = true
             mediaBridge.applyDefaultSource(context)
-            mediaBridge.launchDefaultIfNeeded(context)
+            if (prefs.flag("skip_media_autostart_once")) {
+                prefs.setFlag("skip_media_autostart_once", false)
+            } else {
+                mediaBridge.launchDefaultIfNeeded(context)
+            }
             // 普通包没有 MEDIA_CONTENT_CONTROL 时必须开通知使用权，否则读不到任何歌曲（只提示一次）
             if (!mediaBridge.canEnumerate(context) && !prefs.flag("asked_notification_access")) {
                 prefs.setFlag("asked_notification_access", true)
