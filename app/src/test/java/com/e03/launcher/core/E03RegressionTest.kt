@@ -44,15 +44,6 @@ class E03RegressionTest {
         assertEquals(85, OemKeyProtocol.trackCode(85))
     }
 
-    @Test fun wheelLogTapParsesMediaKeys() {
-        assertEquals(87, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent MEDIA_NEXT"))
-        assertEquals(88, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent MEDIA_PREVIOUS"))
-        assertEquals(85, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent MEDIA_PLAY_PAUSE"))
-        assertEquals(87, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_MEDIA_FAST_FORWARD"))
-        assertEquals(88, com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_MEDIA_REWIND"))
-        assertNull(com.e03.launcher.core.key.WheelLogTap.keyCodeOf("D/ECARX ( 1388): injectInputEvent KEYCODE_BACK"))
-    }
-
     @Test fun carSignalMapsMediaKeys() {
         val watch = com.e03.launcher.core.key.CarSignalWatcher
         assertEquals(88, watch.mediaKeyOf(29500, 1))
@@ -61,7 +52,5 @@ class E03RegressionTest {
         assertEquals(85, watch.mediaKeyOf(29502, 1))
         assertNull(watch.mediaKeyOf(29502, 0))
         assertNull(watch.mediaKeyOf(29498, 1))
-        assertEquals(2, Prefs.MEDIA_KEY_SOURCE_LABELS.size)
-        assertNotEquals(Prefs.MEDIA_KEY_SOURCE_CAR_SIGNAL, Prefs.MEDIA_KEY_SOURCE_LOG_TAP)
     }
 }

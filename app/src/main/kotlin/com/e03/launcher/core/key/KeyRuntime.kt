@@ -249,35 +249,6 @@ object KeyRuntime {
     private fun prefs(context: Context): Prefs = Prefs(context)
 }
 
-/** 静态方控接收器：语音键 → KeyRuntime；媒体键接管（ecarx 媒体广播 + MEDIA_BUTTON）→ MediaBridge。 */
-object WheelTracks : InputHub.Listener {
-    private val main = Handler(Looper.getMainLooper())
-    @Volatile private var app: Context? = null
-
-    fun sync(context: Context, enabled: Boolean) {
-        if (enabled == (app != null)) return
-        app = if (enabled) context.applicationContext else null
-        if (enabled) InputHub.register(context, OemKeyProtocol.trackKeys, this)
-        else InputHub.unregister(this)
-    }
-
-    override fun onKeyPressed(keyCode: Int): Boolean {
-        val ctx = app ?: return false
-        val active = MediaBridge.get().currentPackage().isNotBlank()
-        main.post {
-            if (app == null) return@post
-            if (active && MediaBridge.get().currentPackage().isNotBlank()) {
-                OemKeyReceiver.handleMedia(ctx, keyCode, "AdaptAPI")
-            } else {
-                Prefs(ctx).lastKeyDiag = "AdaptAPI · $keyCode · 无媒体会话"
-            }
-        }
-        return active
-    }
-
-    override fun onKeyReleased(keyCode: Int) = app != null && MediaBridge.get().currentPackage().isNotBlank()
-}
-
 class OemKeyReceiver(private val mediaOnly: Boolean = false) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action.orEmpty()

@@ -44,9 +44,6 @@ import com.e03.launcher.core.PlatformInfo
 import com.e03.launcher.core.PlatformRules
 import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.key.CarSignalWatcher
-import com.e03.launcher.core.key.WheelLogTap
-import com.e03.launcher.core.key.WheelTracks
-import com.e03.launcher.core.key.InputHub
 import com.e03.launcher.core.ScheduledTask
 import com.e03.launcher.core.ScheduledTasks
 import com.e03.launcher.core.Skin
@@ -435,7 +432,7 @@ class SettingsCenter(
             val tasks = if (selectedKey == "boot") ScheduledTasks.load(prefs) else emptyList()
             rightMaxScroll = when (selectedKey) {
                 "boot" -> if (tasks.isEmpty()) 56f else 580f
-                "cluster" -> if (prefs.keysEnhanced) 398f else 150f
+                "cluster" -> if (prefs.keysEnhanced) 300f else 52f
                 "p360" -> 870f
                 "apkstore" -> apkStoreScrollMax()
                 "about" -> 0f
@@ -616,47 +613,23 @@ class SettingsCenter(
 
         val baseY = if (enabled) 0f else -248f
         section(c, "方控多媒体键接管", 566f + baseY)
-        group(c, 586f + baseY, 984f + baseY)
+        group(c, 586f + baseY, 886f + baseY)
         switchRow(c, 616f + baseY, "接管方向盘多媒体键（上/下一曲、播放暂停）", prefs.mediaKeyTakeover) {
             prefs.mediaKeyTakeover = it
-            syncMediaKeySources(it)
+            CarSignalWatcher.sync(context, it)
             invalidate()
         }
         line(c, 646f + baseY)
-        chipRow(
-            c,
-            686f + baseY,
-            "接管方案",
-            Prefs.MEDIA_KEY_SOURCE_LABELS.asList(),
-            prefs.mediaKeySource,
-        ) { idx ->
-            prefs.mediaKeySource = idx
-            syncMediaKeySources(prefs.mediaKeyTakeover)
-            invalidate()
-        }
-        Ui.text(
-            c,
-            if (prefs.mediaKeySource == Prefs.MEDIA_KEY_SOURCE_CAR_SIGNAL) {
-                "车控信号：订阅原车方向键信号，不依赖日志（推荐）"
-            } else {
-                "日志监听：读取 XCInputService 的 ECARX 媒体键日志，需系统包权限"
-            },
-            460f,
-            728f + baseY,
-            18f,
-            Skin.pal.textFaint,
-        )
-        line(c, 758f + baseY)
-        val lastKey = prefs.lastKeyDiag.ifEmpty { "还没收到（在车上按一下语音/方控键）" }
-        valueRow(c, 786f + baseY, "最近按键", lastKey)
-        line(c, 814f + baseY)
-        valueRow(c, 842f + baseY, "AdaptAPI 方控", if (prefs.mediaKeyTakeover) InputHub.statusText else "未启用")
-        line(c, 870f + baseY)
-        valueRow(c, 898f + baseY, "当前播放器", MediaBridge.get().currentPackage().ifBlank { "无媒体会话" })
-        line(c, 926f + baseY)
+        Ui.text(c, "车控信号：订阅原车 29500/29502 方向键信号（car_signal），不改原厂组件", 460f, 678f + baseY, 18f, Skin.pal.textFaint)
+        line(c, 716f + baseY)
+        val lastKey = prefs.lastKeyDiag.ifEmpty { "还没收到（在车上按一下方控键）" }
+        valueRow(c, 744f + baseY, "最近按键", lastKey)
+        line(c, 772f + baseY)
+        valueRow(c, 800f + baseY, "当前播放器", MediaBridge.get().currentPackage().ifBlank { "无媒体会话" })
+        line(c, 828f + baseY)
         actionRow(
             c,
-            954f + baseY,
+            856f + baseY,
             "自测",
             "模拟一次方控按键，验证接管是否生效",
             listOf(
@@ -671,13 +644,6 @@ class SettingsCenter(
             ),
         )
 
-    }
-
-    private fun syncMediaKeySources(enabled: Boolean) {
-        val source = prefs.mediaKeySource
-        WheelTracks.sync(context, enabled)
-        WheelLogTap.sync(context, enabled && source == Prefs.MEDIA_KEY_SOURCE_LOG_TAP)
-        CarSignalWatcher.sync(context, enabled && source == Prefs.MEDIA_KEY_SOURCE_CAR_SIGNAL)
     }
 
     private fun keySlot(
@@ -720,7 +686,7 @@ class SettingsCenter(
     private fun drawCluster(c: Canvas) {
         val p = Skin.pal
         drawKeys(c)
-        val dy = if (prefs.keysEnhanced) 558f else 310f
+        val dy = if (prefs.keysEnhanced) 460f else 212f
         section(c, "仪表盘投屏（DIM）", 470f + dy)
         group(c, 490f + dy, 760f + dy)
         switchRow(c, 520f + dy, "导航投屏（高德 → 仪表）", prefs.dimNavCast) { on ->

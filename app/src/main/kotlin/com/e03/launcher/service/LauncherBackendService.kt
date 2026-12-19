@@ -16,8 +16,6 @@ import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.key.CarSignalWatcher
 import com.e03.launcher.core.key.RecentsSuppressor
 import com.e03.launcher.core.key.OemKeyReceiver
-import com.e03.launcher.core.key.WheelLogTap
-import com.e03.launcher.core.key.WheelTracks
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.InstrumentCast
 import com.e03.launcher.core.live.VehicleAuto
@@ -36,9 +34,7 @@ class LauncherBackendService : Service() {
         val prefs = Prefs(this)
         MediaBridge.get().start(this)
         registerReceiver(mediaKeys, OemKeyReceiver.mediaFilter())
-        WheelTracks.sync(this, prefs.mediaKeyTakeover)
-        WheelLogTap.sync(this, prefs.mediaKeyTakeover && prefs.mediaKeySource == Prefs.MEDIA_KEY_SOURCE_LOG_TAP)
-        CarSignalWatcher.sync(this, prefs.mediaKeyTakeover && prefs.mediaKeySource == Prefs.MEDIA_KEY_SOURCE_CAR_SIGNAL)
+        CarSignalWatcher.sync(this, prefs.mediaKeyTakeover)
         // 开机自动补齐媒体授权（通知使用权）：车机可能开机重置权限，导致媒体会话读不到。
         runCatching { MediaBridge.get().ensureNotificationAccess(this) }
         if (!VehicleBridge.isReal) VehicleBridge.start(this)
@@ -59,8 +55,6 @@ class LauncherBackendService : Service() {
     }
 
     override fun onDestroy() {
-        WheelTracks.sync(this, false)
-        WheelLogTap.sync(this, false)
         CarSignalWatcher.sync(this, false)
         unregisterReceiver(mediaKeys)
         Camera360Link.stop()

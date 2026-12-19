@@ -82,8 +82,13 @@ object CarSignalWatcher {
             add.invoke(filter, SIGNAL_MEDIA)
             add.invoke(filter, SIGNAL_MEDIA_SET)
             val cbCls = Class.forName("ecarx.car.hardware.signal.CarSignalManager\$CarSignalEventCallback")
-            val proxy = Proxy.newProxyInstance(cbCls.classLoader, arrayOf(cbCls)) { _, method, args ->
-                if (method.name == "onChangeEvent" && args != null && args.isNotEmpty()) onProperty(args[0])
+            val proxy = Proxy.newProxyInstance(cbCls.classLoader, arrayOf(cbCls)) { p, method, args ->
+                when (method.name) {
+                    "onChangeEvent" -> if (args != null && args.isNotEmpty()) onProperty(args[0])
+                    "hashCode" -> return@newProxyInstance System.identityHashCode(p)
+                    "equals" -> return@newProxyInstance p === args?.getOrNull(0)
+                    "toString" -> return@newProxyInstance "CarSignalWatcherCallback"
+                }
                 null
             }
             val reg = m.javaClass.methods.firstOrNull {
@@ -93,6 +98,8 @@ object CarSignalWatcher {
             manager = m
             callback = proxy
             Logx.i(LogTags.KEYS, "car_signal 已订阅", "signals" to "29500,29502")
+        }.onFailure {
+            Logx.w(LogTags.KEYS, "car_signal 订阅失败", "err" to (it.cause?.toString() ?: it.toString()))
         }
     }
 
