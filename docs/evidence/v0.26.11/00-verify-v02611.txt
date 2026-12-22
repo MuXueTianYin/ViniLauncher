@@ -1,0 +1,36 @@
+e03-launcher v0.26.11 · 导航状态栏下一机动 + 一键回家/公司
+日期：2026-12-22
+
+## 需求
+1. 顶部状态栏在导航中显示下一机动瞥视（无导航时不占位）
+2. 一键回家/公司：地址只在高德设置，桌面触发广播；入口=首页按钮 + 语音键动作
+
+## 实现摘要
+- AmapNavBridge：解析 glanceText；navigateHome/Company 发 KEY_TYPE 10040/10042 + AUTO_WIDGET_GO_* + ecarx.navi.GO_* 并拉起高德
+- ShellStatusBar：导航中缩短驾驶模式胶囊，中部显示瞥视胶囊，点击进分屏页
+- ScenePage：左上「回家 / 公司」两胶囊
+- Prefs 语音键新增 ACTION_NAVI_HOME=7 / ACTION_NAVI_COMPANY=8（标签「回家」「公司」）
+
+## 自动化
+- JVM 单测：含 AmapNavGlanceTest（瞥视文案/箭头/协议常量/语音键动作/instruction）
+- 全仓 testDebugUnitTest：132 条 / 0 failures
+- assembleSystem：成功；APK app/build/outputs/apk/system/viniLauncher.apk
+  SHA-256 E074D0B69B0E64EA7CBCF3EF7FFB0A4A2A639FDF52BFDA81DFF49FB274A8756B
+  versionCode=41 versionName=0.26.11-system uid=1000 sharedUser=android.uid.system
+
+## 设备
+- MuMu 12 · Android 12 · 1600×900 · adb 127.0.0.1:16512（兼 7555）
+- 仅覆盖安装 system 包；注入引导帧：
+  adb shell am broadcast -a AUTONAVI_STANDARD_BROADCAST_SEND --ei KEY_TYPE 10001 --ei ICON 2 --es NEXT_ROAD_NAME "人民路" --ei SEG_REMAIN_DIS 320
+- 模拟器高德已装但未设家/公司 → toast「正在导航到家（地址取自高德）」+ 高德提示「未设置家」
+
+## 验收点
+[x] 首页左上可见「回家」「公司」（01-home.png）
+[x] 设置→方控仪表→启用按键增强后，单击/双击/长按动作 chips 含「回家」「公司」，并有高德地址提示（05-settings.png）
+[x] 注入 10001 广播后状态栏出现「← 320 米 · 人民路」类瞥视（02-glance.png）
+[x] 点击「回家」拉起高德并 toast「正在导航到家（地址取自高德）」；高德侧「未设置家」（03-tap-home.png）
+[x] 点击「公司」同样拉起高德（04-tap-company.png）
+[ ] 无广播 15s 后瞥视消失，城市名恢复（逻辑 consume 15s 超时；未长时间截图）
+[ ] 点击瞥视进入分屏导航页（未点测）
+
+证据截图：01-home.png / 02-glance.png / 03-tap-home.png / 04-tap-company.png / 05-settings.png

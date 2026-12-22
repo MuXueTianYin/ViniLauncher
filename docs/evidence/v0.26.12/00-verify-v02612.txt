@@ -1,0 +1,15 @@
+e03-launcher v0.26.12 · 去掉首页回家/公司胶囊 + DIM 媒体封面
+日期：2026-12-22
+
+## 变更
+1. 移除 ScenePage 左上「回家 / 公司」胶囊；状态栏下一机动瞥视与语音键动作保留
+2. InstrumentCast 媒体投屏补专辑封面 Uri（会话 Uri 或落盘 probe_cover.jpg → getArtwork / setAlbumCover2）
+
+## 构建
+- testDebugUnitTest + assembleSystem 通过
+- system APK versionCode=42 versionName=0.26.12-system
+- SHA-256 01794C862BACC4638BDDCDB55F286C892CEE28F5E36941306E764D7B2C4E8B90
+
+## MuMu（127.0.0.1:16512）
+[x] 首页左上无「回家」「公司」胶囊（01-home-no-pills.png）
+[ ] 实车 DIM 仪表封面显示（模拟器无 DiServer，仅代码路径就绪）

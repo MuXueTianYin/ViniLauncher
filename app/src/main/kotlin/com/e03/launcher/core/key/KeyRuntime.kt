@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.Prefs
+import com.e03.launcher.core.live.AmapNavBridge
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
 import com.e03.launcher.core.log.LogTags
@@ -224,6 +225,16 @@ object KeyRuntime {
                 dockToast(context, "无法打开指定应用")
                 true
             }
+        }
+        Prefs.ACTION_NAVI_HOME -> {
+            val ok = AmapNavBridge.navigateHome(context)
+            dockToast(context, if (ok) "正在导航回家（地址取自高德）" else "未找到高德地图，请先安装")
+            true
+        }
+        Prefs.ACTION_NAVI_COMPANY -> {
+            val ok = AmapNavBridge.navigateCompany(context)
+            dockToast(context, if (ok) "正在导航去公司（地址取自高德）" else "未找到高德地图，请先安装")
+            true
         }
         else -> false
     }

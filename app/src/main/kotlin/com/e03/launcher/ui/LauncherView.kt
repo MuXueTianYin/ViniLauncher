@@ -59,6 +59,7 @@ import com.e03.launcher.core.live.AmapNavBridge
 import com.e03.launcher.core.live.LightSensorBridge
 import com.e03.launcher.core.live.Camera360Link
 import com.e03.launcher.core.live.VehicleBridge
+import com.e03.launcher.core.live.VehicleSignals
 import com.e03.launcher.core.live.WeatherBridge
 import com.e03.launcher.core.media.MediaBridge
 import com.e03.launcher.core.media.MediaSources
@@ -421,6 +422,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
         status.apply {
             onSettings = { openSettings() }
             onMode = { cycleDriveMode() }
+            onNavGlance = {
+                closeOverlay(immediate = true)
+                openSplit(userEntry = true)
+            }
         }
         addChild(status, 0, 0, Design.W, Design.STATUS_BAR_H.toInt())
 
@@ -1792,6 +1797,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
     }
 
     private fun openClimate() {
+        // Dock 吹风键二次点击：已打开则收回
+        if (overlay is ClimatePage) {
+            closeOverlay()
+            return
+        }
         if (overlay != null) return
         showOverlay(
             ClimatePage(
@@ -1981,13 +1991,18 @@ class LauncherView(context: Context) : FrameLayout(context) {
         )
     }
 
-    /** 行程自动入账：只在检测到真实车辆数据（AdaptAPI）时喂给 [TripLedgerStore]，不伪造实车数据。 */
+    /**
+     * 行程自动入账：仅 [VehicleBridge.isReal] 时喂信号。
+     * 里程/油量来自 AdaptAPI；车速来自 [VehicleSignals]（CarSignal 29535），读不到则不传（不伪造）。
+     */
     private fun syncTripLedger() {
         if (!VehicleBridge.isReal) return
         val vehicle = state.vehicle
         val tank = prefs.effectiveTank(VehicleBridge.tankLiters).toFloatOrNull() ?: 50f
+        val speed = VehicleSignals.snapshot().takeIf { it.available }?.speedKmh?.takeIf { it >= 0 }
         val signals = TripSignals(
             odometerKm = vehicle.odoKm?.takeIf { it > 0 },
+            speedKmh = speed,
             fuelLiters = vehicle.fuelPct?.let { it * tank / 100f },
         )
         val ledger = TripLedgerStore.get(context)

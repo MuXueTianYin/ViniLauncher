@@ -2,8 +2,6 @@ package com.e03.launcher.core.live
 
 import com.e03.launcher.core.dockToast
 import android.content.Context
-import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -83,7 +81,10 @@ object Camera360Policy {
     }
 }
 
-/** 360 联动执行端：设置变化/模拟雷达/车速/转向灯/车门均走同一策略与去重。 */
+/**
+ * 360 联动执行端：仅读 [VehicleSignals] 实车信号（仪表车速/转向灯/车门/泊车辅助），
+ * 不再提供模拟输入与 GPS 回退。
+ */
 object Camera360Link {
     private var started = false
     private var prefs: Prefs? = null
@@ -92,16 +93,12 @@ object Camera360Link {
     private var lastSpeed = 0
     private var lastTurnLamp = "off"
     private var lastDoor = false
-    private var simSpeed: Int? = null
-    private var simTurnLamp = "off"
-    private var simDoor = false
     private var lastOverSpeedAlertAt = 0L
     private var suppressUntil = 0L
     private var openedBy: String? = null
     private var radarCloseRunnable: Runnable? = null
     private var speedCloseRunnable: Runnable? = null
     private var turnCloseRunnable: Runnable? = null
-    private var locationManager: LocationManager? = null
     private val deduper = Camera360Policy.Deduper()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val poll = object : Runnable {
@@ -110,28 +107,34 @@ object Camera360Link {
             var prevSpeed = lastSpeed
             var prevTurn = lastTurnLamp
             var prevDoor = lastDoor
+            var prevRadar = lastRadar
             var changed = false
-            val speed = readCurrentSpeed()
-            if (speed != lastSpeed) {
+            val snap = VehicleSignals.snapshot()
+            if (snap.speedKmh != lastSpeed) {
                 prevSpeed = lastSpeed
-                lastSpeed = speed
+                lastSpeed = snap.speedKmh
                 changed = true
             }
-            if (simTurnLamp != lastTurnLamp) {
+            if (snap.turnLamp != lastTurnLamp) {
                 prevTurn = lastTurnLamp
-                lastTurnLamp = simTurnLamp
+                lastTurnLamp = snap.turnLamp
                 changed = true
             }
-            if (simDoor != lastDoor) {
+            if (snap.doorOpen != lastDoor) {
                 prevDoor = lastDoor
-                lastDoor = simDoor
+                lastDoor = snap.doorOpen
+                changed = true
+            }
+            if (snap.parkAssist != lastRadar) {
+                prevRadar = lastRadar
+                lastRadar = snap.parkAssist
                 changed = true
             }
             if (!VehicleBridge.is360On && openedBy != null) {
                 openedBy = null
                 cancelCloseTimers()
             }
-            if (changed) evaluate(prevSpeed, prevTurn, prevDoor = prevDoor)
+            if (changed) evaluate(prevSpeed, prevTurn, prevRadar = prevRadar, prevDoor = prevDoor)
             checkOverSpeed()
             main.postDelayed(this, 1000L)
         }
@@ -143,16 +146,23 @@ object Camera360Link {
         if (started) return
         prefs.migrateCamera360Legacy()
         started = true
-        lastRadar = prefs.camera360SimRadar
-        lastTurnLamp = prefs.camera360SimTurnLamp
-        simTurnLamp = lastTurnLamp
-        simSpeed = prefs.camera360SimSpeedKmh.takeIf { it >= 0 }
-        simDoor = prefs.camera360SimDoor
-        lastDoor = simDoor
-        lastSpeed = readCurrentSpeed()
+        val snap = VehicleSignals.snapshot()
+        lastRadar = snap.parkAssist
+        lastTurnLamp = snap.turnLamp
+        lastDoor = snap.doorOpen
+        lastSpeed = snap.speedKmh
         openedBy = if (VehicleBridge.is360On) "已打开" else null
         evaluate()
         main.postDelayed(poll, 1000L)
+        Logx.i(
+            LogTags.CAM360,
+            "360 联动已启动（仅实车信号）",
+            "signal" to snap.available,
+            "speed" to lastSpeed,
+            "turn" to lastTurnLamp,
+            "door" to lastDoor,
+            "radar" to lastRadar,
+        )
     }
 
     fun stop() {
@@ -167,66 +177,24 @@ object Camera360Link {
         evaluate()
     }
 
-    /** 语音键/方控动作：忽略 360 事件触发 N 分钟（参考车速事件「忽略360事件触发5分钟」）。 */
+    /** 语音键/方控动作：忽略 360 事件触发 N 分钟。 */
     fun ignoreTriggersMinutes(minutes: Int) {
         suppressUntil = SystemClock.elapsedRealtime() + minutes.coerceAtLeast(1) * 60_000L
         Logx.i(LogTags.CAM360, "360 增强：忽略触发", "minutes" to minutes)
     }
 
-    fun simulateRadar(active: Boolean) {
-        if (active == lastRadar) return
-        val prev = lastRadar
-        lastRadar = active
-        evaluate(prevRadar = prev)
+    /** 当前实车信号快照（设置页状态行）。 */
+    fun liveStatus(): String {
+        val snap = VehicleSignals.snapshot()
+        if (!snap.available) return "车控信号未就绪"
+        return "车速 ${snap.speedKmh} · 转向 ${turnLabel(snap.turnLamp)} · 车门 ${if (snap.doorOpen) "开" else "关"} · 雷达 ${if (snap.parkAssist) "有" else "无"}"
     }
 
-    /** 调试模拟车速（km/h）：-1 关闭模拟并回退 GPS 速度；实车仪表信号待真机接入。 */
-    fun simulateSpeed(kmh: Int) {
-        simSpeed = if (kmh < 0) null else kmh
-        val speed = readCurrentSpeed()
-        if (speed != lastSpeed) {
-            val prev = lastSpeed
-            lastSpeed = speed
-            evaluate(prevSpeed = prev)
-        }
-        checkOverSpeed()
-    }
-
-    /** 调试模拟转向灯：off / left / right / hazard（实车转向灯信号待真机接入）。 */
-    fun simulateTurnLamp(state: String) {
-        simTurnLamp = state.takeIf { it in Prefs.CAMERA360_TURN_LAMP_VALUES } ?: "off"
-        if (simTurnLamp != lastTurnLamp) {
-            val prev = lastTurnLamp
-            lastTurnLamp = simTurnLamp
-            evaluate(prevTurnLamp = prev)
-        }
-    }
-
-    /** 调试模拟车门开关（实车车门信号待真机接入）。 */
-    fun simulateDoor(active: Boolean) {
-        if (active == lastDoor) return
-        val prev = lastDoor
-        lastDoor = active
-        evaluate(prevDoor = prev)
-    }
-
-    private fun readCurrentSpeed(): Int = simSpeed ?: readGpsSpeedKmh()
-
-    private fun readGpsSpeedKmh(): Int {
-        val ctx = app ?: return 0
-        val granted = runCatching {
-            ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        if (!granted) return 0
-        val lm = locationManager ?: runCatching {
-            ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        }.getOrNull()?.also { locationManager = it } ?: return 0
-        val loc = runCatching {
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-        }.getOrNull() ?: return 0
-        return (loc.speed * 3.6f).coerceAtLeast(0f).toInt()
+    private fun turnLabel(v: String): String = when (v) {
+        "left" -> "左"
+        "right" -> "右"
+        "hazard" -> "双闪"
+        else -> "关"
     }
 
     private fun checkOverSpeed() {
@@ -352,7 +320,6 @@ object Camera360Link {
             prevDoor = prevDoor,
             doorTrigger = p.camera360DoorTrigger,
         )
-        // 雷达/转向灯消失后的延时自动关闭（只关闭由对应触发源打开的 360，避免误关手动打开的 360）
         if (lastRadar || !p.camera360RadarAutoClose || !p.camera360RadarOpen) cancelRadarClose()
         else if (prevRadar && openedBy == "雷达") scheduleRadarClose(p.camera360RadarCloseSec)
         if (lastTurnLamp != "off" || !p.camera360TurnAutoClose) cancelTurnClose()

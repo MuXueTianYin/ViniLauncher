@@ -15,6 +15,8 @@ import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.InstalledApp
 import com.e03.launcher.core.Skin
+import com.e03.launcher.core.TripLedger
+import com.e03.launcher.core.TripLedgerStore
 import com.e03.launcher.ui.AppIcons
 import com.e03.launcher.ui.CarTop
 import com.e03.launcher.ui.Icons
@@ -516,8 +518,22 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
             Ui.circle(c, (x + innerW * ratio).coerceIn(x + 4f, x + innerW - 4f), r.top + 106f, 4.5f, 0xFFFFFFFF.toInt())
         }
 
-        val footer = v.fuelPct?.let { "剩余 $it% · 车况与加油  ›" } ?: "车况与加油  ›"
-        Ui.text(c, Ui.fitText(footer, 15f, innerW), x, r.top + 127f, 15f, p.textDim)
+        // 本段行程：仅实车 + TripLedger 活动行程；费用为估算（约 ¥）
+        val footer = rangeCardFooter(innerW)
+        Ui.text(c, footer, x, r.top + 127f, 15f, p.textDim)
+    }
+
+    /** 续航卡脚注：有活动行程显示本段 km / 约 ¥；否则油量% + 入口。 */
+    private fun rangeCardFooter(innerW: Float): String {
+        if (state.vehicleReal) {
+            val trip = TripLedgerStore.get(context).currentTrip()
+            if (trip != null && trip.km >= TripLedger.MIN_TRIP_KM) {
+                val cost = "约 ¥%.0f".format(Locale.US, trip.costYuan)
+                return Ui.fitText("本段 %.1f km · %s  ›".format(Locale.US, trip.km, cost), 15f, innerW)
+            }
+        }
+        val base = state.vehicle.fuelPct?.let { "剩余 $it% · 车况与加油  ›" } ?: "车况与加油  ›"
+        return Ui.fitText(base, 15f, innerW)
     }
 
     // ---------------------------------------------------------------- 交互

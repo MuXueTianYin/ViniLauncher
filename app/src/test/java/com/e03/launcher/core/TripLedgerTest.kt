@@ -154,7 +154,8 @@ class TripLedgerTest {
         assertEquals(29.8f, r.activeStartFuel!!, 0.0001f)
         assertEquals(l.lastOdo, r.lastOdo)
         assertEquals(l.lastSaveAt, r.lastSaveAt)
-        assertEquals(TripLedger.DEFAULT_PRICE, r.activePrice95, 0.0)
+        // 新行程油价取最近加油记录（202 → 7.9），不再写死 DEFAULT_PRICE
+        assertEquals(7.9, r.activePrice95, 0.0)
         assertEquals(json, r.toJson())
         for (bad in listOf(null, "", "not json", "[1,2]", "{\"trips\":\"x\"}")) {
             val e = TripLedger.fromJson(bad)
@@ -246,6 +247,10 @@ class TripLedgerTest {
         assertEquals(t0 + 1000L, cur.id)
         assertEquals(3.0, cur.km, 1e-9)
         assertEquals(4, cur.minutes)
+        // 最近加油价 8.0；无小计油耗时按 DEFAULT_AVG_FUEL 估算
+        val fuel = 3.0 * TripLedger.DEFAULT_AVG_FUEL / 100.0
+        assertEquals(fuel, cur.fuelLiters, 1e-9)
+        assertEquals(8.0 * fuel, cur.costYuan, 1e-9)
         assertNull(TripLedger().currentTrip())
     }
 }

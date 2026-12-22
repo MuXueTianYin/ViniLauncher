@@ -180,10 +180,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("camera360_radar_open", false)
         set(value) { sp.edit().putBoolean("camera360_radar_open", value).apply() }
 
-    var camera360SimRadar: Boolean
-        get() = sp.getBoolean("camera360_sim_radar", false)
-        set(value) { sp.edit().putBoolean("camera360_sim_radar", value).apply() }
-
     /** 车速事件：减速至指定速度触发 360（参考车速事件 1.5 / E03 2.40）。 */
     var camera360SpeedTrigger: Boolean
         get() = sp.getBoolean("camera360_speed_trigger", false)
@@ -218,14 +214,10 @@ class Prefs(context: Context) {
         get() = sp.getInt("camera360_turn_close_sec", 3).let { if (it in CAMERA360_TURN_CLOSE_SECS) it else 3 }
         set(value) { sp.edit().putInt("camera360_turn_close_sec", value).apply() }
 
-    /** 车门联动显示 360（需车门信号，实车待验证；模拟调试可测）。 */
+    /** 车门联动显示 360（实车 CarSignal 四门状态）。 */
     var camera360DoorTrigger: Boolean
         get() = sp.getBoolean("camera360_door_trigger", false)
         set(value) { sp.edit().putBoolean("camera360_door_trigger", value).apply() }
-
-    var camera360SimDoor: Boolean
-        get() = sp.getBoolean("camera360_sim_door", false)
-        set(value) { sp.edit().putBoolean("camera360_sim_door", value).apply() }
 
     var camera360RadarAutoClose: Boolean
         get() = sp.getBoolean("camera360_radar_auto_close", false)
@@ -243,16 +235,6 @@ class Prefs(context: Context) {
     var camera360OverSpeedRepeatMin: Int
         get() = sp.getInt("camera360_over_speed_repeat_min", 5).let { if (it in CAMERA360_OVER_SPEED_REPEAT_MIN) it else 5 }
         set(value) { sp.edit().putInt("camera360_over_speed_repeat_min", value).apply() }
-
-    /** 调试模拟车速（km/h）：-1=关闭（读取 GPS 速度）。 */
-    var camera360SimSpeedKmh: Int
-        get() = sp.getInt("camera360_sim_speed", -1).let { if (it in CAMERA360_SIM_SPEED_OPTIONS) it else -1 }
-        set(value) { sp.edit().putInt("camera360_sim_speed", value).apply() }
-
-    /** 调试模拟转向灯：off / left / right / hazard。 */
-    var camera360SimTurnLamp: String
-        get() = sp.getString("camera360_sim_turnlamp", "off")?.takeIf { it in CAMERA360_TURN_LAMP_VALUES } ?: "off"
-        set(value) { sp.edit().putString("camera360_sim_turnlamp", value).apply() }
 
     /** 旧配置迁移：旧总开关 → 雷达触发；旧转向灯（单开关 / v0.23 左·右独立）→ 转向灯触发。 */
     fun migrateCamera360Legacy() {
@@ -613,8 +595,18 @@ class Prefs(context: Context) {
         const val ACTION_IGNORE_360 = 4
         const val ACTION_ISS_TOGGLE = 5
         const val ACTION_OPEN_APP = 6
-        val KEY_ACTION_LABELS = arrayOf("无", "切换驾驶模式", "360环影(开关)", "唤起语音助手", "忽略360 5分钟", "启停开关", "打开指定应用")
-        val KEY_ACTION_VALUES = intArrayOf(ACTION_NONE, ACTION_DRIVE_MODE, ACTION_360_TOGGLE, ACTION_VOICE_ASSIST, ACTION_IGNORE_360, ACTION_ISS_TOGGLE, ACTION_OPEN_APP)
+        /** 语音键：触发高德导航到家（地址在高德内设置）。 */
+        const val ACTION_NAVI_HOME = 7
+        /** 语音键：触发高德导航到公司（地址在高德内设置）。 */
+        const val ACTION_NAVI_COMPANY = 8
+        val KEY_ACTION_LABELS = arrayOf(
+            "无", "切换驾驶模式", "360环影(开关)", "唤起语音助手",
+            "忽略360 5分钟", "启停开关", "打开指定应用", "回家", "公司",
+        )
+        val KEY_ACTION_VALUES = intArrayOf(
+            ACTION_NONE, ACTION_DRIVE_MODE, ACTION_360_TOGGLE, ACTION_VOICE_ASSIST,
+            ACTION_IGNORE_360, ACTION_ISS_TOGGLE, ACTION_OPEN_APP, ACTION_NAVI_HOME, ACTION_NAVI_COMPANY,
+        )
         val CAMERA360_DELAYS = intArrayOf(100, 300, 800)
         val CAMERA360_VIEW_LABELS = arrayOf("无", "关闭", "前视", "广角前视", "前视+顶部", "顶视", "后视", "广角后视", "后视放大", "后视+顶部", "两侧")
         val CAMERA360_VIEW_IDS = intArrayOf(-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
@@ -624,9 +616,6 @@ class Prefs(context: Context) {
         val CAMERA360_TURN_CLOSE_SECS = intArrayOf(1, 3, 5)
         val CAMERA360_OVER_SPEED_OPTIONS = intArrayOf(0, 100, 120, 140)
         val CAMERA360_OVER_SPEED_REPEAT_MIN = intArrayOf(1, 3, 5, 10)
-        val CAMERA360_SIM_SPEED_OPTIONS = intArrayOf(-1, 10, 30, 60, 120)
-        val CAMERA360_TURN_LAMP_VALUES = arrayOf("off", "left", "right", "hazard")
-        val CAMERA360_TURN_LAMP_LABELS = arrayOf("关", "左", "右", "双闪")
         val AUTO_RECIRC_INNER_OPTIONS = intArrayOf(15, 30, 45, 60)
         val AUTO_RECIRC_OUTER_OPTIONS = intArrayOf(3, 5, 10, 15)
         val BOOT_APPS_DELAY_OPTIONS = intArrayOf(5, 10, 15, 30)

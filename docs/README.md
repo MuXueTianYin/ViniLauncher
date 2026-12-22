@@ -2,9 +2,9 @@
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.26.10`（`versionCode 40`）
+- 版本：`0.26.13`（`versionCode 43`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
-- 更新：2026-12-18
+- 更新：2026-12-22
 
 ## 文档清单
 
@@ -30,6 +30,10 @@
 - **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.23.1/00-verify-v0231.txt`（360 移除挡位联动/转向灯合并/设置页无参考来源标注/反编译归档）、`docs/evidence/v0.23.0/00-verify-v0230.txt`（360 全套独立开关/方控媒体键接管/开机启动应用/DIM 投屏/应用备份恢复/低风险车控）、`docs/evidence/v0.22.0/00-verify-v0220.txt`（Dock 重排/重启关机/音乐自启/环境优化/360 车速联动）、`docs/evidence/v0.21.0/00-verify-v0210.txt`（公签研究/应用管理/自启动/媒体自动授权/Dock 收起）、`docs/evidence/v0.20.0/00-verify-v0200.txt`（权限自检与一键申请）与 `docs/evidence/v0.19.0/00-verify-v0190.txt`（右侧分屏隔离/卡片新布局/日志 UI）
 
 ## 证据目录（`docs/evidence/`）
+
+### v0.26.13（`docs/evidence/v0.26.13/`，`00-verify-v02613.txt` + 8 张截图）
+
+空调 Dock 二次收回、360 实车信号（无模拟）、局域网调试页与 HTTP `/debug*`；MuMu 安装 0.26.13-system，curl status/prefs 通过；实车 CarSignal 待验。
 
 ### v0.26.10（`docs/evidence/v0.26.10/`，`00-verify-v02610.txt` + 6 张截图）
 

@@ -331,7 +331,12 @@ class VehicleStatusPage(
         if (active != null) {
             val br = Ui.rect(CONTENT_L, 528f, CONTENT_R, 582f)
             Ui.fillRound(c, br, 20f, p.accentSoft)
-            Ui.text(c, "本次行程进行中：%.1f km · %s".format(Locale.US, active.km, tripDurationText(active.minutes)), br.left + 22f, br.centerY(), 20f, p.accent, bold = true)
+            val cost = if (active.costYuan > 0.05) " · 约 ¥%.0f".format(Locale.US, active.costYuan) else ""
+            Ui.text(
+                c,
+                "本次行程进行中：%.1f km · %s%s".format(Locale.US, active.km, tripDurationText(active.minutes), cost),
+                br.left + 22f, br.centerY(), 20f, p.accent, bold = true,
+            )
         }
 
         val list = Ui.rect(CONTENT_L, LIST_TOP, CONTENT_R, LIST_BOTTOM)

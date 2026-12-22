@@ -1,21 +1,33 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.10
-
-### 工作区更新（待测试）
-
-- 在「设置 → 壁纸 → 添加壁纸」中跨目录混选照片、GIF 和 MP4，选择日夜通用、仅日间或仅夜间后点「导入并应用」。首张成功导入的壁纸在对应时段生效。
-- 「多选 → 管理所选」可批量设置时段、混搭预设和自定义壁纸、移出切换列表。仅选自定义项时可确认删除图库副本，原文件保留。
-- 首次自定义后，未加入的预设不参与横滑。开启「自动轮播静态壁纸」后只轮播当前时段的静态图，视频和 GIF 播放时暂停轮播。
-- 轻点预设或图库壁纸应用，长按打开管理菜单。菜单标出当前用途，可重新指定日夜时段、移出列表或取消。移出不会删除图库副本。
-- 桌面前台打开设置及其选择器时暂停显示同屏悬浮 Dock，保留面板下方的桌面 Dock。关闭动画结束或桌面退到后台后恢复悬浮显示。常驻 Dock 按屏复用，MuMu 只为有应用任务的非私有物理标签屏额外挂载。歌词动画不再带动 Dock 高频重绘。
-- 最近任务按应用合并，关闭时在后台移除同包任务，保留锁定和受保护应用。刷新后若仍有同包任务，显示对应提示。
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.13
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.26.10`（`versionCode 40`，单一来源 `version.properties`）
-- 更新：2026-12-18
+- 版本：`0.26.13`（`versionCode 43`，单一来源 `version.properties`）
+- 更新：2026-12-22
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.13 要点
+
+- **空调 Dock toggle**：吹风键二次点击收回空调浮层。
+- **360 实车信号**：仅读 CarSignal（车速/转向/车门/雷达），去掉模拟与 GPS；设置页「实车信号」状态行。
+- **局域网**：设置→局域网（传输+调试合并）；`:8686/debug*` 只读（prefs / logs / status）。
+
+[构建与 MuMu 验证记录](docs/evidence/v0.26.13/00-verify-v02613.txt)
+
+## v0.26.12 要点
+
+- **首页去胶囊**：去掉「回家 / 公司」桌面快捷；状态栏下一机动瞥视与语音键动作保留。
+- **DIM 媒体封面**：媒体投屏推送专辑封面 Uri（落盘 `probe_cover.jpg` 或复用会话 Uri）。
+
+## v0.26.11 要点
+
+- **状态栏下一机动瞥视**：导航中顶部状态栏显示箭头 + 距离 + 路名（高德 `KEY_TYPE=10001` 引导帧）；无导航时不占位，15 秒无新帧自动收回；点击瞥视进入分屏导航页。
+- **一键回家 / 公司**：语音键动作触发高德已保存的家/公司（`10040/10042` + 小部件/ecarx 广播），桌面不另存坐标。
+- **按键增强 chips**：方控仪表启用后，单击/双击/长按动作可选「回家」「公司」。
+
+[构建与 MuMu 验证记录](docs/evidence/v0.26.11/00-verify-v02611.txt) · [设计取舍与参考案例](docs/调研案例.md)
 
 ## v0.26.10 要点
 
@@ -137,13 +149,13 @@
 
 | 项目 | 结果 |
 |------|------|
-| JVM 单测 | v0.26.10 debug 共 103 条（20 类），全部通过 |
-| 三变体构建 | `debug/viniLauncher.apk` 5,291,756 B、`release/viniLauncher.apk` 4,499,309 B、`system/viniLauncher.apk` 4,500,609 B；车机副本 `release/viniLauncher-车机版.apk` 与 system 同字节，验签通过（SHA-256 `70211337…ec2a7df`） |
+| JVM 单测 | v0.26.11 debug 共 132 条，全部通过 |
+| 三变体构建 | system `viniLauncher.apk` 4,572,229 B（0.26.13-system，SHA-256 `1E803C4F…419802`）；debug/release 本轮未重编 |
 | 签名 | release 与 system 使用本机 AOSP testkey（与公签同证书），只有 system 声明 `android.uid.system`。实车需匹配的 OEM 平台签名；**分屏内嵌、应用管理、自启动管理、媒体自动授权、环境优化、开机应用列表、静默安装/在线更新/抽屉长按管理/ADB 调试操作必须安装 system 包** |
-| MuMu | v0.26.10 `127.0.0.1:7555`（Android 12，1600×900）仅覆盖安装 `system/viniLauncher.apk`（0.26.10-system，versionCode 40，uid 1000）：壁纸页可视化图库（迁移后的动图/视频缩略图、导入照片即时生效、预设/自定义切换、删除）、选择器头部无重叠、日夜模式 4 种同步方式点选与光感降级提示、主题色滚动到底无重叠，无崩溃/ANR；详见 [v0.26.10 记录](docs/evidence/v0.26.10/00-verify-v02610.txt)。历史验证：v0.26.9 分屏任务复用与 MuMu 标签修复；v0.26.8 歌词两行折行与跨行高亮；v0.26.7 歌词 50ms 推进；v0.26.6 Dock 最高层级等 |
+| MuMu | v0.26.13 `127.0.0.1:16512`（Android 12，1600×900）安装 `0.26.13-system`（versionCode 43）：空调 Dock toggle、局域网调试 `/debug*`、360 实车信号页；详见 [v0.26.13 记录](docs/evidence/v0.26.13/00-verify-v02613.txt)。历史：v0.26.11 导航瞥视；v0.26.10 壁纸图库等 |
 | 后端（muxuetianyin.cn） | `e03-backend`（suzuriel-server-app 56789）、`e03-redis`（6380，独立实例）、PostgreSQL 15（库 `muxue_tianyin`）、RabbitMQ 3.12 均为 active；Nginx `/app-api/`、`/admin-api/` 反代已生效，WordPress 站点不受影响；线上最新版本 0.24.3（28），云端应用为高德地图/ES文件浏览器 |
 | Android 9/10 | API 28/29 AVD 使用 debug 包验证启动、布局、无高德占位与媒体长文本。实车特权分屏/车控信号/DIM 投屏待验证 |
-| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.10 记录](docs/evidence/v0.26.10/00-verify-v02610.txt)、[v0.26.9 记录](docs/evidence/v0.26.9/00-verify-v0269.txt)、[v0.26.8 记录](docs/evidence/v0.26.8/00-verify-v0268.txt)、[v0.26.7 记录](docs/evidence/v0.26.7/00-verify-v0267.txt)、[v0.26.6 记录](docs/evidence/v0.26.6/00-verify-v0266.txt) 等 |
+| 证据 | [验收对照](docs/验收对照.md) 与 [v0.26.13 记录](docs/evidence/v0.26.13/00-verify-v02613.txt)、[v0.26.11 记录](docs/evidence/v0.26.11/00-verify-v02611.txt)、[v0.26.10 记录](docs/evidence/v0.26.10/00-verify-v02610.txt) 等 |
 
 ## 功能一览
 
@@ -151,9 +163,9 @@
 |------|------|
 | 场景页（页 0） | 居中日期/大时钟/三行真实歌词、右上天气；底部卡片支持 4 套固定布局：经典五卡（快捷应用/音乐/座舱舒适/胎压/续航）、右侧竖排（快捷/音乐/车控 400 宽靠右垂直堆叠，歌词区收窄）、双卡大组件（音乐 + 车控各 904 宽左右对半大卡）、隐藏卡片（仅留壁纸+时钟歌词+天气，Dock 保留）。快捷应用支持编辑/拖动交换/清空，持久化 `scene_quick_apps`。首页左右滑切换预设壁纸（动态壁纸生效时禁用），不弹提示 |
 | 导航页（页 1） | 左分屏大卡内嵌选定应用（默认自动优先高德），自建 `VirtualDisplay + TextureView`、平台签名触摸注入/焦点回收；支持任务隔离、占位回退、显式重试、输出面重绑、周期体检、高德按需启动和其他应用 10 秒预热。**v0.19.0 右侧恢复可切换内嵌应用（如 B 站）**：默认音乐卡（来源切换、封面、歌词、进度 seek、播放控制；**v0.26.8 歌词最多两行自动换行、英文按词断行、跨行连续高亮**）；音乐卡右上「切换应用」选择右侧应用（排除本桌面/左侧应用，可恢复音乐卡），应用模式保留 72 头栏（图标/名称/「切换」/「音乐」）与加载/失败/占用占位；右侧独立 `MapEmbed(rightPane=true)`，仅第二页启动、离开/切回音乐卡释放并清理自身任务，开机/首页不建屏；左右同包冲突左侧优先；卡片高度 48..976（v0.26.5 紧凑状态栏 48 设计像素）、高德地图 6px 细边框（v0.17.0）；分隔条拖动同步调整左右内嵌视图并持久化 `nav_split_ratio` |
-| 顶部状态栏与页面胶囊 | 高度 48 设计像素（v0.26.5 紧凑版，较 84 降 43%）：齿轮（半径 18/图标 22）、驾驶模式胶囊（高 32/字号 17）、页面胶囊（126×28，可点击切页）、时间/电量/WiFi/气温/城市/定位（字号 17-20、图标 18-22） |
+| 顶部状态栏与页面胶囊 | 高度 48 设计像素（v0.26.5 紧凑版，较 84 降 43%）：齿轮（半径 18/图标 22）、驾驶模式胶囊（高 32/字号 17）、**导航中下一机动瞥视**（v0.26.11）、页面胶囊（126×28，可点击切页）、时间/电量/WiFi/气温/城市/定位（字号 17-20、图标 18-22） |
 | 底部 Dock | macOS 风格悬浮圆角玻璃底板：三段分组（v0.22.0）：左功能组（分屏胶囊、返回、主页、应用、后台管理、360）、中迷你媒体、右车控组（电源、主/副驾温度、风量、前除霜），分隔线 712/1162；底板右侧外独立圆形收起钮（中心 1880，半径 22）；收起后缩为右下角小胶囊「展开」把手（`HANDLE_RECT 1748..1872×28..84`），桌面内与常驻悬浮窗同步并持久化 `dock_collapsed`；常驻模式在其它应用前台时以悬浮窗显示并隐藏原车底栏；v0.23.0 增加多实例残留悬浮窗清理；v0.26.6 常驻悬浮窗在 system 包优先 `TYPE_SYSTEM_ERROR(2010)`（最高可交互层，覆盖所有应用与系统栏），普通包回退 `TYPE_APPLICATION_OVERLAY` |
-| 方控与按键 | 语音键单击/双击/长按 7 种动作（含 360 环影、驾驶模式、忽略 360 5 分钟、启停开关、打开指定应用）；v0.23.0 方控多媒体键接管（静态最高优先级 ecarx 媒体广播 + MEDIA_BUTTON、500ms 去重、直连 MediaBridge、保留语音键分流） |
+| 方控与按键 | 语音键单击/双击/长按 9 种动作（含 360 环影、驾驶模式、忽略 360 5 分钟、启停开关、打开指定应用、**回家/公司**）；v0.23.0 方控多媒体键接管（静态最高优先级 ecarx 媒体广播 + MEDIA_BUTTON、500ms 去重、直连 MediaBridge、保留语音键分流） |
 | 最近任务 | 真实任务列表/应用图标/任务快照缩略图、内存条、切回、单条关闭、锁定/清空，无权限时降级 |
 | 应用抽屉 | iOS App Library 风格 6 列滚动 + 搜索（单行/不抽取/搜索动作/清除按钮）+ 惯性滚动；**v0.15.0 动态刷新：打开时实时查询 PackageManager，监听包变化广播原地更新已打开的抽屉，无需重启**；复用作快捷应用/分屏应用选择器；高德作为分屏目标时（system 包）点击图标直接进入分屏页，普通包自动全屏打开；**v0.24.2 长按应用图标弹出 iOS/macOS 风格毛玻璃上下文菜单：应用详情 / 强制停止 / 清除缓存 / 禁用（冻结）/ 清除数据 / 卸载（红色末项，卸载前自动备份 APK，危险操作二次确认，受保护应用自动隐藏不可用项）；v0.24.3 卸载结果回调修复（Android 12+ 可变 PendingIntent + 包状态复核，不再误报失败）** |
 | 媒体与车控 | `MediaSession` + 网易云/QQ 车机版桥、9 个媒体源、歌词时间轴/联网歌词（**v0.26.7 歌词 50ms 本地推进 + elapsedRealtime/倍速修正 + 会话回调即时同步**）；**v0.22.0 开机自启动状态机**（多触发点 + 10s 轮询重试 + 自动补齐通知使用权）；高德车机广播；定位+网络天气；ECARX AdaptAPI 与 TPMS 真实读取/写入，未连接实车显示「—」并标注来源 |
@@ -214,7 +226,7 @@ e03-launcher/
 | applicationId / namespace | `com.e03.launcher` |
 | compileSdk / minSdk / targetSdk | 29 / 28 / 29 |
 | Java / Kotlin | Java 8 / `jvmTarget 1.8` |
-| 版本 | `version.properties`：`versionCode=39`、`versionName=0.26.9` |
+| 版本 | `version.properties`：`versionCode=41`、`versionName=0.26.11` |
 | 云端服务 | `CloudApi.BASE_URL = https://muxuetianyin.cn`；`GET /app-api/launcher/app/list`、`GET /app-api/launcher/update/check?versionCode=&platform=e03&channel=stable`；APK 站点目录 `/launcher/apk/` |
 | Dock 状态 | `dock_collapsed`（默认 false，展开；true=缩为右下角小胶囊把手，桌面内与常驻悬浮窗共用） |
 | 360 独立开关键 | `camera360_radar_open`（默认 false）/ `radar_auto_close` / `radar_close_sec(3)`、`camera360_speed_trigger` / `speed_kmh(15)` / `speed_auto_close` / `speed_close_sec(5)`、`camera360_turn_trigger`（转向灯左/右合并）/ `hazard` / `turn_auto_close` / `turn_close_sec(3)`、`camera360_door_trigger`、`camera360_over_speed_kmh(0)` / `over_speed_repeat_min(5)`、`camera360_sim_*`（雷达/车速/转向灯/车门）；旧 `camera360_enabled_v2`、`camera360_turn_left/right`、`camera360_turnlamp_trigger` 仅用于迁移；挡位联动键已移除 |
@@ -259,7 +271,7 @@ e03-launcher/
 - **媒体授权自动开启**：优先走系统隐藏接口 `INotificationManager.setNotificationListenerAccessGranted`（system uid 直接放行），回退 `cmd notification allow_listener` 与 `enabled_notification_listeners` 安全设置；全部失败时打开系统通知使用权页由用户手动开启。Android 12 实测通过，旧版本 2 参数方法已由反射适配。
 - **重启 / 关机**：Android 12 MuMu 的 `ShutdownThread` 只接受 `TriggeredByNemu` 作为 reason，且对非法 reason 的 binder 调用可能不返回；实现中对 PowerManager 调用设 1.2 秒超时并自动回退系统命令（`svc power`、`reboot`、`su`）。实车 Android 9/10 使用 `PowerManager.reboot("userrequested")` 即可；页面不提供 recovery/bootloader 等高风险项。
 - **车速联动与 360 独立开关**：车速事件的车速/转向灯/雷达/车门真实信号 ID 需实车验证；当前车速回退 GPS 速度，转向灯/雷达/车门用模拟输入验证策略；超速提醒为 Toast 提示。360 自动关闭只关闭对应触发源打开的 360，不影响手动/Dock 打开的 360。v0.23.1 起挡位联动（倒档/R→D/D 挡/N·P）不接管，由原车自行处理；左/右转向灯合并为一个触发开关，双闪单独开关。
-- **DIM 仪表投屏**：按 E03Tools 反射新 AdaptAPI `DimInteraction` + 旧 `DiServer` 双接口移植；模拟器无 DIM 服务仅验证不可用降级不崩溃，实车导航/媒体投屏显示效果与字段需真机确认；未推送专辑封面；开启媒体投屏会自动关闭原车 MediaCenter 桥接。
+- **DIM 仪表投屏**：按 E03Tools 反射新 AdaptAPI `DimInteraction` + 旧 `DiServer` 双接口移植；模拟器无 DIM 服务仅验证不可用降级不崩溃；v0.26.12 起媒体投屏含专辑封面 Uri（落盘 `probe_cover.jpg`）；开启媒体投屏会自动关闭原车 MediaCenter 桥接。
 - **低风险车控 3 项**：自动内外循环（依赖空调电源信号与内外循环写入）、启停持续守护（依赖启停读取/写入）、车门联动显示（依赖车门信号）均需实车 eCarX 句柄验证，模拟器不做写入、不伪造状态。
 - **第三方工具共存**：若 E03Tools / L工具箱 / 车速事件仍安装，请关闭其同名功能（方控接管、360 触发、开机自启等）避免广播/车控竞争；本桌面内部已做方控媒体键与语音键分流、DIM 与 MediaCenter 互斥、360 触发源归属与开机应用跳过默认音乐源。车速事件 2.40 其余车控（车窗/天窗/座椅/后视镜/转向助力/LKA/主题亮度等）与加速计时/壁纸/应用市场/系统工具（DPI/分辨率/开机动画/priv-app）本轮未采纳。
 - **主题 Wallpaper 夜间罩层**：预设与自定义壁纸夜间统一叠 40% 黑 + 顶部渐深，不再为每张预设单独维护夜间配色。

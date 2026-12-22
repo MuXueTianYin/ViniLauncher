@@ -107,7 +107,8 @@ class TripLedger {
                 activeMaxTripDurMs = activeStartTripDurMs
                 activeLastMoveAt = now
                 activeUnreadyAt = 0L
-                activePrice95 = DEFAULT_PRICE
+                // 油价优先用最近一次实车加油记录，否则默认 95# 标价（估算，非伪造油量）
+                activePrice95 = fuels.maxByOrNull { it.at }?.price?.takeIf { it > 0.0 } ?: DEFAULT_PRICE
                 saveActive(now)
             }
         } else {
@@ -186,19 +187,40 @@ class TripLedger {
         }
     }
 
+    /**
+     * 进行中行程快照。费用按与 [finishActive] 相同优先级估算（小计油耗 → 平均油耗×里程），
+     * UI 须标注「约」；无活动行程返回 null。
+     */
     fun currentTrip(now: Long = System.currentTimeMillis()): TripRecord? {
         if (activeStartAt <= 0L) return null
+        val km = activeDistanceKm(lastOdo)
+        val fuel = estimateActiveFuelLiters(km)
+        val minutes = max(((now - activeStartAt) / 60000L).toInt(), 0)
         return TripRecord(
             id = activeStartAt,
             startAt = activeStartAt,
             endAt = now,
-            km = activeDistanceKm(lastOdo),
-            minutes = max(((now - activeStartAt) / 60000L).toInt(), 0),
-            avgSpeedKmh = 0.0,
-            fuelLiters = 0.0,
-            avgFuelL100 = 0.0,
-            costYuan = 0.0,
+            km = km,
+            minutes = minutes,
+            avgSpeedKmh = if (minutes > 0) km / (minutes / 60.0) else 0.0,
+            fuelLiters = fuel,
+            avgFuelL100 = if (km > 0.1) fuel / km * 100.0 else 0.0,
+            costYuan = activePrice95 * fuel,
         )
+    }
+
+    /** 进行中油耗估算：有仪表小计油耗差则用其，否则按 [DEFAULT_AVG_FUEL]×里程（与入账兜底一致）。 */
+    private fun estimateActiveFuelLiters(km: Double): Double {
+        val fuelTrip = if (activeStartTripFuel >= 0.0 && activeMaxTripFuel >= activeStartTripFuel) {
+            activeMaxTripFuel - activeStartTripFuel
+        } else {
+            -1.0
+        }
+        return when {
+            fuelTrip >= TRIP_KM_STEP -> fuelTrip
+            km >= MIN_TRIP_KM -> km * DEFAULT_AVG_FUEL / 100.0
+            else -> 0.0
+        }
     }
 
     fun finishActive(now: Long, info: TripSignals, reason: String) {

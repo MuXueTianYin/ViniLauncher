@@ -1,6 +1,8 @@
 ﻿package com.e03.launcher.core.net
 
 import android.content.Context
+import com.e03.launcher.core.live.Camera360Link
+import com.e03.launcher.core.live.VehicleSignals
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import java.io.BufferedInputStream
@@ -15,17 +17,15 @@ import java.net.URLDecoder
 import java.util.Locale
 
 /**
- * 局域网文件传输：车机起一个极简 HTTP 服务，同一网段的电脑用浏览器打开
- * `http://<车机IP>:8686/` 就能浏览 / 下载 / 上传文件（对照 cardesk `LanTransfer` 的使用方式，
- * 按最小实现重写，不引入任何 HTTP 框架）。
+ * 局域网 HTTP：文件传输 + 只读调试页（同一端口）。
  *
- * 只做三件事：
- * - `GET /`            文件列表 + 上传入口
- * - `GET /f/<name>`    下载
- * - `PUT /u/<name>`    上传（请求体就是文件内容，浏览器端用 fetch 直接 PUT）
- *
- * 目录固定为应用外部私有目录 `Android/data/<pkg>/files/LanTransfer`，
- * 免存储权限、各版本可写，adb 也能直接取。
+ * - `GET /`                 文件列表 + 上传
+ * - `GET /f/<name>`         下载
+ * - `PUT /u/<name>`         上传
+ * - `GET /debug`            调试首页（HTML）
+ * - `GET /debug/prefs.json` 偏好快照
+ * - `GET /debug/logs.txt`   最近日志
+ * - `GET /debug/status.txt` 运行状态（含 360 实车信号）
  */
 object LanServer {
 
@@ -41,6 +41,8 @@ object LanServer {
     private var server: ServerSocket? = null
     private var thread: Thread? = null
     private var rootDir: File? = null
+    @Volatile
+    private var appCtx: Context? = null
 
     fun root(context: Context): File =
         File(context.applicationContext.getExternalFilesDir(null) ?: context.filesDir, "LanTransfer")
@@ -61,7 +63,9 @@ object LanServer {
 
     fun start(context: Context): Boolean {
         if (running) return true
-        val dir = root(context)
+        val app = context.applicationContext
+        appCtx = app
+        val dir = root(app)
         rootDir = dir
         return runCatching {
             val socket = ServerSocket(PORT)
@@ -121,6 +125,18 @@ object LanServer {
             method == "GET" && (path == "/" || path.isEmpty()) ->
                 respond(output, 200, "text/html; charset=utf-8", page(dir).toByteArray())
 
+            method == "GET" && (path == "/debug" || path == "/debug/") ->
+                respond(output, 200, "text/html; charset=utf-8", debugPage().toByteArray())
+
+            method == "GET" && path == "/debug/prefs.json" ->
+                respond(output, 200, "application/json; charset=utf-8", prefsJson().toByteArray())
+
+            method == "GET" && path == "/debug/logs.txt" ->
+                respond(output, 200, "text/plain; charset=utf-8", Logx.tail(200).ifBlank { "(暂无日志)" }.toByteArray())
+
+            method == "GET" && path == "/debug/status.txt" ->
+                respond(output, 200, "text/plain; charset=utf-8", statusText().toByteArray())
+
             method == "GET" && path.startsWith("/f/") -> {
                 val name = decode(path.removePrefix("/f/"))
                 val file = safeFile(dir, name)
@@ -161,6 +177,57 @@ object LanServer {
             else -> respond(output, 404, "text/plain; charset=utf-8", "not found".toByteArray())
         }
     }
+
+    private fun prefsJson(): String {
+        val ctx = appCtx ?: return "{}"
+        val all = runCatching {
+            ctx.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE).all
+        }.getOrDefault(emptyMap())
+        val body = all.entries.sortedBy { it.key }.joinToString(",\n") { (k, v) ->
+            val value = when (v) {
+                null -> "null"
+                is Boolean, is Number -> v.toString()
+                else -> "\"${escapeJson(v.toString())}\""
+            }
+            "  \"${escapeJson(k)}\": $value"
+        }
+        return "{\n$body\n}\n"
+    }
+
+    private fun statusText(): String {
+        val snap = VehicleSignals.snapshot()
+        return buildString {
+            append("running=").append(running).append('\n')
+            append("ip=").append(localIpv4() ?: "-").append('\n')
+            append("port=").append(PORT).append('\n')
+            append("360=").append(Camera360Link.liveStatus()).append('\n')
+            append("signal.available=").append(snap.available).append('\n')
+            append("signal.speedKmh=").append(snap.speedKmh).append('\n')
+            append("signal.turnLamp=").append(snap.turnLamp).append('\n')
+            append("signal.doorOpen=").append(snap.doorOpen).append('\n')
+            append("signal.parkAssist=").append(snap.parkAssist).append('\n')
+        }
+    }
+
+    private fun debugPage(): String = """
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>viniLauncher · 局域网调试</title>
+<style>
+body{font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;background:#0f1519;color:#e6edf3;margin:0;padding:24px}
+h1{font-size:20px;margin:0 0 8px}a{color:#5ee0b5;text-decoration:none;margin-right:16px}
+p.muted{color:#8b98a5;font-size:13px}pre{background:#161d23;border:1px solid #232c34;border-radius:12px;padding:14px;overflow:auto;white-space:pre-wrap}
+</style></head><body>
+<h1>viniLauncher · 局域网调试</h1>
+<p class="muted">只读快照 · 端口 $PORT</p>
+<p><a href="/debug/status.txt">status.txt</a><a href="/debug/prefs.json">prefs.json</a><a href="/debug/logs.txt">logs.txt</a><a href="/">文件传输</a></p>
+<pre>${escape(statusText())}</pre>
+</body></html>
+""".trimIndent()
+
+    private fun escapeJson(value: String): String =
+        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+
 
     /** 只允许根目录下的单层文件名，挡掉 `../` 之类的路径穿越。 */
     private fun safeFile(dir: File, name: String): File? {

@@ -188,7 +188,7 @@ class DeskStateTest {
         assertEquals(19, WeatherState().tempC)
         assertEquals(null, VehicleState().rangeKm)
         assertEquals(null, VehicleState().fuelPct)
-        assertEquals(listOf(240, 240, 238, 235), VehicleState().tiresKpa)
+        assertEquals(emptyList<Int>(), VehicleState().tiresKpa)
     }
 
     @Test

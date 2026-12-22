@@ -65,6 +65,9 @@ data class NavState(
     val eta: String = "10:05",
     val destination: String = "公司 · 科技园",
     val avgSpeed: String = "32 km/h",
+    /** 顶部状态栏短文案，如「← 320 米 · 人民路」；空表示无可用瞥视。 */
+    val glanceText: String = "",
+    val turnIcon: Int = 0,
 )
 
 data class WeatherState(
@@ -78,12 +81,10 @@ data class WeatherState(
 data class VehicleState(
     val rangeKm: Int? = null,
     val fuelPct: Int? = null,
-    val tiresKpa: List<Int> = listOf(240, 240, 238, 235),
+    /** 四轮胎压 kPa；空列表表示未读到，禁止填演示数。 */
+    val tiresKpa: List<Int> = emptyList(),
     val tireWarnings: List<Int> = emptyList(),
     val odoKm: Int? = null,
-    val tripKm: Float = 38.4f,
-    val tripMin: Int = 52,
-    val avgEnergy: Float = 14.2f,
 )
 
 /** 模拟空调状态：温度 16.0–30.0 步进 0.5；主驾加热 / 通风互斥；SYNC 同步主副驾。 */

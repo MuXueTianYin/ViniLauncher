@@ -19,6 +19,58 @@
 - `./gradlew --offline :app:testDebugUnitTest :app:assembleSystem` 通过；真车无线安装 `0.26.10-system`（`192.168.43.1:5555`）：启动回读 `raw=0` 自动同步为关闭；点击电源键开启后等待 >6s 保持开启；再点关闭等待 >6s 保持关闭、无回跳，车控 `PA_CL_ClimateOn` 事件为 `Off`；再点恢复开启事件为 `On`；`com.tencent.wecarflow` 保持 `enabled=3, stopped=true`。
 - 同一车机实测：日志 `sensorFuel=46000.0 capacity=55000.0 FuLvlIndcdVal=230 pct=92`，车况页油量显示 `92%`（约 46.0 L）、胎压四轮实时 kPa 且均“正常”；续航日志 `getPA_TS_DTEIndicated data=560 availability=1`，桌面续航卡显示 `560 km`、剩余 `92%`。新增 `VehicleDisplayTest` 覆盖换算与胎压告警等级。
 
+## [0.26.14] - 2026-12-22
+
+续航卡露出本段行程一眼看；行程信号补实车车速；去掉车辆演示默认值。
+
+### 变更
+
+- **续航卡**：实车且有活动行程时脚注 `本段 X.X km · 约 ¥N ›`（`TripLedger.currentTrip` 估算费用）；点进车况页。
+- **TripLedger**：进行中行程补算油耗/费用；新行程油价优先最近加油记录；`syncTripLedger` 附带 `VehicleSignals` 仪表车速（有则传）。
+- **DeskState**：移除胎压/行程演示默认值，未连接只显示「—」。
+- 版本：`0.26.13`（43）→ `0.26.14`（44）。
+
+## [0.26.13] - 2026-12-22
+
+空调面板 Dock 二次点击收回；360 仅读实车 CarSignal；局域网传输/调试合并。
+
+### 变更
+
+- **空调**：Dock 吹风键在空调浮层已打开时再次点击 → 收回（toggle）。
+- **360 实车信号（`VehicleSignals` + `Camera360Link`）**：仪表车速 `getVehSpdIndcdVal(29535)`、转向 `getCtraIndcnLe/Ri` + `getIndcrTurnSts1WdSts`、车门四门状态、雷达 `getIndcnOfParkAssiSts`；取消模拟输入与 GPS 回退；设置页改为「实车信号」状态行。
+- **局域网**：设置→网络与升级→「局域网」合并传输与调试；`LanServer` `/debug`、`/debug/prefs.json`、`/debug/logs.txt`、`/debug/status.txt`（端口 8686）；标签/路径分列排版避免贴死。
+- 版本：`0.26.12`（42）→ `0.26.13`（43）。
+
+## [0.26.12] - 2026-12-22
+
+去掉首页「回家 / 公司」胶囊（保留状态栏瞥视与语音键动作）；DIM 媒体投屏补专辑封面 Uri。
+
+### 变更
+
+- **首页**：移除 `ScenePage` 左上「回家 / 公司」快捷胶囊；状态栏下一机动瞥视与方控语音键「回家 / 公司」动作保留。
+- **DIM 媒体封面（`InstrumentCast`）**：从 MediaSession 取 `ALBUM_ART_URI`/`ART_URI` 或位图，落盘 `/sdcard/Music/mediacenter/images/probe_cover.jpg`，经 `IPlaybackInfo.getArtwork` / `Media.setAlbumCover2` 推送；封面晚到时会重新推送。
+- 版本：`0.26.11`（41）→ `0.26.12`（42）。
+
+### 验证
+
+- JVM 单测 + `assembleSystem`；MuMu 覆盖安装确认首页无回家/公司胶囊、设置文案含封面。
+
+## [0.26.11] - 2026-12-22
+
+导航进行中时顶部状态栏显示下一机动瞥视；首页与语音键可一键触发高德「回家 / 公司」（地址只在高德内设置）。
+
+### 变更
+
+- **状态栏下一机动（`core/live/AmapNavBridge.kt`、`ui/shell/ShellStatusBar.kt`、`core/DeskState.kt`）**：解析高德 `KEY_TYPE=10001/10003/12205` 引导帧，生成 `glanceText`（箭头 + 距离 + 路名）；导航中缩短驾驶模式胶囊，中部显示瞥视胶囊，点击进入分屏导航页；15 秒无新帧自动收回。
+- **一键回家/公司（`AmapNavBridge.navigateFavorite`、`ui/pages/ScenePage.kt`、`ui/LauncherView.kt`、`core/key/KeyRuntime.kt`）**：桌面左上「回家 / 公司」胶囊；多路径广播 `KEY_TYPE 10040/10042` + `AUTO_WIDGET_GO_*` + `ecarx.navi.GO_*` 并拉起高德；不在桌面存地址。
+- **语音键动作（`core/Prefs.kt`、`ui/pages/SettingsCenter.kt`）**：新增 `ACTION_NAVI_HOME=7` / `ACTION_NAVI_COMPANY=8`，方控仪表→按键增强动作 chips 含「回家」「公司」，并提示地址取自高德。
+- 版本：`0.26.10`（40）→ `0.26.11`（41）。
+
+### 验证
+
+- 132 条 JVM 单测 / 0 failures；system APK `0.26.11-system`（versionCode 41，uid 1000）SHA-256 `E074D0B69B0E64EA7CBCF3EF7FFB0A4A2A639FDF52BFDA81DFF49FB274A8756B`。
+- MuMu `127.0.0.1:16512`：注入 `AUTONAVI_STANDARD_BROADCAST_SEND` KEY_TYPE=10001 后状态栏出现「← 320 米 · 人民路」；首页「回家」拉起高德并 toast「正在导航到家（地址取自高德）」（高德未设家则提示「未设置家」）；设置→方控仪表启用按键增强后 chips 可见「回家」「公司」。证据 [00-verify-v02611.txt](docs/evidence/v0.26.11/00-verify-v02611.txt) + 5 张截图。
+
 ## [0.26.10] - 2026-12-18
 
 壁纸改为统一可视化图库（不限制张数、缩略图 LRU 有界），日夜模式新增 4 种同步方式，设置页按 iOS/macOS 分组风格重排并修复选择器头部重叠。

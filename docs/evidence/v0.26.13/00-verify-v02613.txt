@@ -1,0 +1,35 @@
+e03-launcher v0.26.13 · 空调 toggle + 360 实车信号 + 局域网调试
+日期：2026-12-22
+
+## 变更
+1. Dock 吹风键二次点击收回空调浮层（`LauncherView.openClimate` toggle）
+2. 360 仅读 `VehicleSignals` / CarSignalManager（车速 29535、转向 28720/28721/29228、四门、雷达 29225）；移除模拟输入与 GPS 回退；设置页「实车信号」状态行
+3. 设置→网络与升级→「局域网调试」；`LanServer` `/debug` `/debug/prefs.json` `/debug/logs.txt` `/debug/status.txt`（端口 8686）
+4. 清理 Prefs 中 `camera360_sim_*` 死键
+
+## 构建
+- testDebugUnitTest + assembleSystem 通过
+- system APK versionCode=43 versionName=0.26.13-system
+- SHA-256 1E803C4F1399E8DF7807581124BEA1A658C147F568933B24DA864AFABE419802
+- 体积 4,572,229 B
+
+## MuMu（127.0.0.1:16512，Android 12，1600×900）
+[x] 安装 system 包 versionName=0.26.13-system（uid 1000）
+[x] 设置侧栏可见「局域网调试」（02-settings / 03-landebug.png）
+[x] 启动服务 → 运行中 · 端口 8686；toast「调试服务已启动」（03-landebug-running.png）
+[x] adb forward + curl：`/debug/status.txt` 返回 running=true、360=车控信号未就绪、signal.*=空态
+[x] `/debug` HTML、`/debug/prefs.json` 可读
+[x] 360 页无模拟控件；底部「实车信号」+「车控信号未就绪」（04-p360*.png；模拟器无 CarSignal）
+[x] Dock 吹风键打开空调浮层（05-climate-open.png）
+[x] 二次点击同一吹风键收回（06-climate-toggle-close.png）
+[ ] 实车 CarSignal 车速/转向/车门/雷达联动（模拟器不可验）
+
+## 证据截图
+01-home.png
+02-settings.png
+03-landebug.png
+03-landebug-running.png
+04-p360.png
+04-p360-signals.png
+05-climate-open.png
+06-climate-toggle-close.png

@@ -209,7 +209,7 @@ class SettingsCenter(
     private var adbState: AdbState? = null
     private var adbSupport: AdbSupport? = null
     private var caps: List<Pair<SystemOps.Capability, Boolean>>? = null
-    private var selectedKey = initialKey
+    private var selectedKey = if (initialKey == "landebug") "lan" else initialKey
     private var downX = 0f
     private var downY = 0f
     private var navScroll = 0f
@@ -254,7 +254,7 @@ class SettingsCenter(
             NavItem("autostart", "自启动管理", "应用"),
         ),
         "网络与升级" to listOf(
-            NavItem("lan", "局域网传输", "网络与升级"),
+            NavItem("lan", "局域网", "网络与升级"),
             NavItem("apkstore", "云端应用", "网络与升级"),
             NavItem("update", "在线更新", "网络与升级"),
         ),
@@ -427,16 +427,17 @@ class SettingsCenter(
         }
         // 内容较多的页（360 / 云端应用 / 关于 / 日夜 / 壁纸）：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
         if (selectedKey == "boot" || selectedKey == "cluster" || selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
-            selectedKey == "daynight" || selectedKey == "wallpaper"
+            selectedKey == "daynight" || selectedKey == "wallpaper" || selectedKey == "lan"
         ) {
             val tasks = if (selectedKey == "boot") ScheduledTasks.load(prefs) else emptyList()
             rightMaxScroll = when (selectedKey) {
                 "boot" -> if (tasks.isEmpty()) 56f else 580f
                 "cluster" -> if (prefs.keysEnhanced) 300f else 52f
-                "p360" -> 870f
+                "p360" -> 520f
                 "apkstore" -> apkStoreScrollMax()
                 "about" -> 0f
                 "daynight" -> dayNightScrollMax()
+                "lan" -> lanScrollMax()
                 else -> wallpaperScrollMax()
             }
             rightScroll = rightScroll.coerceIn(0f, rightMaxScroll)
@@ -452,6 +453,7 @@ class SettingsCenter(
                 "apkstore" -> drawApkStore(c)
                 "about" -> drawAbout(c)
                 "daynight" -> drawDayNight(c)
+                "lan" -> drawLan(c)
                 else -> drawWallpaper(c)
             }
             scrollHitFilter = false
@@ -491,7 +493,6 @@ class SettingsCenter(
             "oemsettings" -> drawOemSettings(c)
             "env" -> drawEnv(c)
             "carinfo" -> drawVehicleInfo(c)
-            "lan" -> drawLan(c)
             "apkstore" -> drawApkStore(c)
             "update" -> drawUpdate(c)
             "diagnostics" -> drawDiagnostics(c)
@@ -599,7 +600,8 @@ class SettingsCenter(
         postDelayed(refreshKeys, 750L)
         val enabled = prefs.keysEnhanced
         section(c, "语音助手 / * 键", 166f)
-        group(c, 186f, if (enabled) 540f else 256f)
+        // 启用时多两行动作 chips（回家/公司），组高略增；地址仅在高德内设置
+        group(c, 186f, if (enabled) 560f else 256f)
         switchRow(c, 220f, "启用按键增强", prefs.keysEnhanced) {
             prefs.keysEnhanced = it
             invalidate()
@@ -609,6 +611,7 @@ class SettingsCenter(
             keySlot(c, 292f, "单击", prefs.voiceClickAction, { prefs.voiceClickAction = it }, prefs.voiceClickMode, { prefs.voiceClickMode = it })
             keySlot(c, 382f, "双击", prefs.voiceDoubleAction, { prefs.voiceDoubleAction = it }, prefs.voiceDoubleMode, { prefs.voiceDoubleMode = it })
             keySlot(c, 472f, "长按", prefs.voiceLongAction, { prefs.voiceLongAction = it }, prefs.voiceLongMode, { prefs.voiceLongMode = it })
+            Ui.text(c, "「回家 / 公司」使用高德内已保存地址；请先在高德设置家与公司。", 460f, 540f, 17f, Skin.pal.textFaint)
         }
 
         val baseY = if (enabled) 0f else -248f
@@ -695,7 +698,7 @@ class SettingsCenter(
             invalidate()
         }
         line(c, 550f + dy)
-        switchRow(c, 580f + dy, "媒体投屏（歌名/歌手/专辑）", prefs.dimMediaCast) { on ->
+        switchRow(c, 580f + dy, "媒体投屏（歌名/歌手/专辑/封面）", prefs.dimMediaCast) { on ->
             prefs.dimMediaCast = on
             InstrumentCast.sync(context)
             invalidate()
@@ -1073,7 +1076,7 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "车门联动（实车待验证）", 1366f)
+        section(c, "车门联动", 1366f)
         group(c, 1386f, 1478f)
         switchRow(c, 1416f, "车门打开显示 360", prefs.camera360DoorTrigger) {
             prefs.camera360DoorTrigger = it
@@ -1081,35 +1084,13 @@ class SettingsCenter(
             invalidate()
         }
 
-        section(c, "调试（模拟输入）", 1518f)
-        group(c, 1538f, 1910f)
-        chipRow(c, 1568f, "模拟转向灯", Prefs.CAMERA360_TURN_LAMP_LABELS.asList(), Prefs.CAMERA360_TURN_LAMP_VALUES.indexOf(prefs.camera360SimTurnLamp)) { idx ->
-            prefs.camera360SimTurnLamp = Prefs.CAMERA360_TURN_LAMP_VALUES[idx]
-            Camera360Link.simulateTurnLamp(prefs.camera360SimTurnLamp)
-            invalidate()
-        }
+        section(c, "实车信号", 1518f)
+        group(c, 1538f, 1688f)
+        valueRow(c, 1568f, "当前信号", Camera360Link.liveStatus())
         line(c, 1598f)
-        chipRow(c, 1626f, "模拟车速", Prefs.CAMERA360_SIM_SPEED_OPTIONS.map { if (it < 0) "关" else "$it km/h" }, Prefs.CAMERA360_SIM_SPEED_OPTIONS.indexOf(prefs.camera360SimSpeedKmh)) { idx ->
-            prefs.camera360SimSpeedKmh = Prefs.CAMERA360_SIM_SPEED_OPTIONS[idx]
-            Camera360Link.simulateSpeed(prefs.camera360SimSpeedKmh)
-            invalidate()
-        }
-        line(c, 1656f)
-        switchRow(c, 1684f, "模拟雷达触发", prefs.camera360SimRadar) {
-            prefs.camera360SimRadar = it
-            Camera360Link.simulateRadar(it)
-            invalidate()
-        }
-        line(c, 1714f)
-        switchRow(c, 1742f, "模拟车门打开", prefs.camera360SimDoor) {
-            prefs.camera360SimDoor = it
-            Camera360Link.simulateDoor(it)
-            invalidate()
-        }
-        line(c, 1772f)
-        valueRow(c, 1798f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
-        Ui.text(c, "真实 360 画面由原车 AVM/PAC 窗口显示；实车车速/转向灯/雷达/车门信号待真机验证，可用模拟输入测试。", 460f, 1864f, 18f, p.textFaint)
-        Ui.text(c, "超速提醒以 Toast 提示；重复间隔内不重复提醒，速度回落后重新计数；雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360。", 460f, 1894f, 18f, p.textFaint)
+        valueRow(c, 1626f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
+        Ui.text(c, "车速/转向灯/车门/雷达仅读 CarSignalManager 实车信号（29535 / 28720·28721 / 29207… / 29225），无模拟、无 GPS 回退。", 460f, 1668f, 17f, p.textFaint)
+        Ui.text(c, "超速提醒以 Toast 提示；雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360。", 460f, 1696f, 17f, p.textFaint)
     }
 
     private fun viewCycleRow(c: Canvas, y: Float, label: String, value: Int, onChange: (Int) -> Unit) {
@@ -2710,24 +2691,43 @@ class SettingsCenter(
         }
     }
 
-    // ---------------------------------------------------------------- 局域网传输
+    // ---------------------------------------------------------------- 局域网（传输 + 调试）
+
+    /** 标签与值分列左对齐（值从 780 起），避免长路径贴到标签。 */
+    private fun lanKv(c: Canvas, y: Float, label: String, value: String) {
+        val p = Skin.pal
+        Ui.text(c, label, 460f, y, 22f, p.text)
+        Ui.text(c, Ui.fitText(value, 20f, 1040f), 780f, y, 20f, p.textDim)
+    }
+
+    private fun lanScrollMax(): Float {
+        val files = LanServer.root(context).listFiles()?.size ?: 0
+        val shown = minOf(files, 10)
+        val contentEnd = if (files == 0) 1020f else 960f + shown * 36f + if (files > 10) 30f else 0f
+        return (contentEnd + 24f - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
+    }
 
     private fun drawLan(c: Canvas) {
         val p = Skin.pal
-        section(c, "局域网传输", 166f)
-        group(c, 186f, 504f)
-        Ui.text(c, "车机开一个 HTTP 服务：同一局域网 / 车机热点下的电脑用浏览器即可浏览、上传、下载车机文件。", 460f, 216f, 18f, p.textDim)
         val ip = LanServer.localIpv4() ?: "未连接网络"
-        valueRow(c, 262f, "服务状态", if (LanServer.running) "运行中 · 端口 ${LanServer.PORT}" else "已停止")
-        valueRow(c, 304f, "访问地址", "http://$ip:${LanServer.PORT}/")
-        valueRow(c, 346f, "传输目录", LanServer.root(context).absolutePath)
-        LanServer.error()?.let { valueRow(c, 388f, "最近错误", it) }
+        val base = "http://$ip:${LanServer.PORT}"
+        val err = LanServer.error()
+
+        section(c, "服务", 166f)
+        val btnY = if (err != null) 468f else 418f
+        val svcBottom = btnY + 64f
+        group(c, 186f, svcBottom)
+        Ui.text(c, "同一 Wi‑Fi / 车机热点下，浏览器可传文件，也可打开调试页查看日志与偏好（只读）。", 460f, 214f, 18f, p.textDim)
+        lanKv(c, 268f, "服务状态", if (LanServer.running) "运行中 · 端口 ${LanServer.PORT}" else "已停止")
+        lanKv(c, 318f, "访问地址", "$base/")
+        lanKv(c, 368f, "传输目录", LanServer.root(context).absolutePath)
+        if (err != null) lanKv(c, 418f, "最近错误", err)
         buttonRow(
             c,
-            430f,
+            btnY,
             listOf(
                 "启动服务" to {
-                    toast(if (LanServer.start(context)) "局域网传输已启动" else "启动失败：${LanServer.error() ?: "端口被占用"}")
+                    toast(if (LanServer.start(context)) "局域网服务已启动" else "启动失败：${LanServer.error() ?: "端口被占用"}")
                     invalidate()
                 },
                 "停止服务" to {
@@ -2737,23 +2737,39 @@ class SettingsCenter(
                 "刷新" to { invalidate() },
             ),
         )
-        Ui.text(c, "目录在应用外部私有目录（免存储权限），adb 或电脑浏览器都能直接读写。", 460f, 530f, 18f, p.textFaint)
 
-        section(c, "目录内容", 574f)
+        val dbgSec = svcBottom + 36f
+        section(c, "调试入口", dbgSec)
+        // 路径相对访问地址，避免整段 URL 挤在标签旁
+        group(c, dbgSec + 20f, dbgSec + 250f)
+        Ui.text(c, "在访问地址后接下列路径即可（只读）。", 460f, dbgSec + 52f, 17f, p.textFaint)
+        lanKv(c, dbgSec + 96f, "调试首页", "/debug")
+        lanKv(c, dbgSec + 140f, "偏好 JSON", "/debug/prefs.json")
+        lanKv(c, dbgSec + 184f, "最近日志", "/debug/logs.txt")
+        lanKv(c, dbgSec + 228f, "运行状态", "/debug/status.txt")
+
+        val sigSec = dbgSec + 290f
+        section(c, "实车信号", sigSec)
+        group(c, sigSec + 20f, sigSec + 90f)
+        lanKv(c, sigSec + 54f, "360 信号", Camera360Link.liveStatus())
+
+        val filesTop = sigSec + 130f
+        section(c, "目录内容", filesTop)
         val files = LanServer.root(context).listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
         if (files.isEmpty()) {
-            group(c, 594f, 664f)
-            Ui.text(c, "目录为空：在电脑浏览器打开上面的地址上传文件。", 460f, 628f, 19f, p.textDim)
+            group(c, filesTop + 20f, filesTop + 100f)
+            Ui.text(c, "目录为空：启动服务后，在电脑浏览器打开访问地址即可上传。", 460f, filesTop + 58f, 19f, p.textDim)
             return
         }
-        group(c, 594f, minOf(1008f, 606f + minOf(files.size, 10) * 34f + 14f))
-        files.take(10).forEachIndexed { i, f ->
-            val y = 626f + i * 34f
-            Ui.text(c, Ui.fitText(f.name, 19f, 900f), 460f, y, 19f, p.text)
+        val shown = files.take(10)
+        group(c, filesTop + 20f, filesTop + 40f + shown.size * 36f + if (files.size > 10) 30f else 12f)
+        shown.forEachIndexed { i, f ->
+            val y = filesTop + 52f + i * 36f
+            Ui.text(c, Ui.fitText(f.name, 19f, 1100f), 460f, y, 19f, p.text)
             Ui.text(c, Diagnostics.humanBytes(f.length()), 1856f, y, 19f, p.textDim, align = Ui.Align.RIGHT)
         }
         if (files.size > 10) {
-            Ui.text(c, "仅显示最近 10 个，共 ${files.size} 个", 460f, 606f + 10 * 34f + 26f, 18f, p.textFaint)
+            Ui.text(c, "仅显示最近 10 个，共 ${files.size} 个", 460f, filesTop + 52f + 10 * 36f + 10f, 18f, p.textFaint)
         }
     }
 

@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -18,6 +20,8 @@ import com.e03.launcher.core.Prefs
 import com.e03.launcher.core.log.LogTags
 import com.e03.launcher.core.log.Logx
 import com.e03.launcher.core.media.MediaNotificationListener
+import java.io.File
+import java.io.FileOutputStream
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
@@ -25,7 +29,7 @@ import java.lang.reflect.Proxy
  * 仪表盘投屏（DIM，参考 E03Tools DimApi/DimClient/NavCastService/MediaCastService，按需精简）：
  * - 导航投屏：监听高德车机广播（ICON/路名/剩余距离/时间），通过原车 DiServer 旧接口 Turn 或新
  *   AdaptAPI DimInteraction 推送到仪表盘；12 秒无数据自动收回；
- * - 媒体投屏：每 1.5 秒读取 MediaSession，把歌名/歌手/专辑/播放状态/进度推送到仪表盘；
+ * - 媒体投屏：每 1.5 秒读取 MediaSession，把歌名/歌手/专辑/封面 Uri/播放状态/进度推送到仪表盘；
  * - 双接口反射：优先 `com.ecarx.xui.adaptapi.diminteraction.DimInteraction`，同时绑定旧服务
  *   `com.ecarx.dim_interaction/.server.DiServer`；模拟器无服务时安全降级为不可用，不崩溃。
  */
@@ -37,6 +41,10 @@ object InstrumentCast {
     private const val ACT_INFO = "com.autonavi.amapauto.action.NAVI_INFO"
     private const val ACT_STD = "AUTONAVI_STANDARD_BROADCAST"
     private const val IDLE_MS = 12000L
+    /** 与原车 MediaCenter / E03Tools 同源目录，仪表侧按 file Uri 读封面。 */
+    private const val COVER_DIR = "/sdcard/Music/mediacenter/images"
+    private const val COVER_FILE = "probe_cover.jpg"
+    private const val COVER_MAX_PX = 512
 
     private var app: Context? = null
     private var prefs: Prefs? = null
@@ -358,13 +366,32 @@ object InstrumentCast {
         val state = controller.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
         val position = state?.position?.coerceAtLeast(0L) ?: 0L
-        val key = "${controller.packageName}|$title|$artist|$album|$playing"
+        val artwork = resolveArtworkUri(meta)
+        val artKey = artwork?.toString().orEmpty()
+        val key = "${controller.packageName}|$title|$artist|$album|$playing|$artKey"
         if (key != lastMediaKey) {
             lastMediaKey = key
-            val ok = pushMedia(controller.packageName.orEmpty(), title, artist, album, playing, duration, position)
+            val ok = pushMedia(
+                controller.packageName.orEmpty(),
+                title,
+                artist,
+                album,
+                artwork,
+                playing,
+                duration,
+                position,
+            )
             if (ok) {
-                mediaText = "投屏中：${title.ifBlank { "—" }} - ${artist.ifBlank { "—" }}"
-                Logx.i(LogTags.CLUSTER, "DIM 媒体投屏", "title" to title, "artist" to artist, "playing" to playing)
+                mediaText = "投屏中：${title.ifBlank { "—" }} - ${artist.ifBlank { "—" }}" +
+                    if (artwork != null) " · 封面" else ""
+                Logx.i(
+                    LogTags.CLUSTER,
+                    "DIM 媒体投屏",
+                    "title" to title,
+                    "artist" to artist,
+                    "playing" to playing,
+                    "cover" to (artwork != null),
+                )
             } else {
                 mediaText = "投屏失败"
             }
@@ -378,7 +405,58 @@ object InstrumentCast {
         } ?: sessions.firstOrNull { !it.metadata?.getText(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() } ?: sessions.firstOrNull()
     }
 
-    private fun pushMedia(pkg: String, title: String, artist: String, album: String, playing: Boolean, duration: Long, position: Long): Boolean {
+    /**
+     * 优先复用会话自带 Uri；否则把位图落盘到原车 MediaCenter 封面目录，返回 file Uri
+     *（`IPlaybackInfo.getArtwork` / `Media.setAlbumCover2` 均要 Uri）。
+     */
+    private fun resolveArtworkUri(meta: MediaMetadata): Uri? {
+        for (key in arrayOf(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI)) {
+            val raw = meta.getString(key)?.takeIf { it.isNotBlank() } ?: continue
+            val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: continue
+            when (uri.scheme) {
+                "content", "file", "android.resource" -> return uri
+            }
+        }
+        val bitmap = runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) }.getOrNull()
+            ?: runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_ART) }.getOrNull()
+            ?: return null
+        return persistCover(bitmap)
+    }
+
+    private fun persistCover(src: Bitmap): Uri? = runCatching {
+        val scaled = scaleCover(src)
+        val dir = File(COVER_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        val out = File(dir, COVER_FILE)
+        FileOutputStream(out).use { fos ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+            fos.flush()
+        }
+        if (scaled !== src) scaled.recycle()
+        out.setReadable(true, false)
+        Uri.fromFile(out)
+    }.getOrNull()
+
+    private fun scaleCover(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        val max = maxOf(w, h)
+        if (max <= COVER_MAX_PX) return src
+        val scale = COVER_MAX_PX.toFloat() / max
+        return Bitmap.createScaledBitmap(src, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
+    }
+
+    private fun pushMedia(
+        pkg: String,
+        title: String,
+        artist: String,
+        album: String,
+        artwork: Uri?,
+        playing: Boolean,
+        duration: Long,
+        position: Long,
+    ): Boolean {
         if (newMedia != null) {
             val ok = runCatching {
                 val cls = Class.forName("com.ecarx.xui.adaptapi.diminteraction.IMediaInteraction\$IPlaybackInfo")
@@ -386,7 +464,7 @@ object InstrumentCast {
                 map["getTitle"] = title
                 map["getArtist"] = artist
                 map["getAlbum"] = album
-                map["getArtwork"] = null
+                map["getArtwork"] = artwork
                 map["getDuration"] = duration
                 map["getPlaybackStatus"] = if (playing) 1 else 0
                 map["getSourceType"] = sourceType(pkg)
@@ -402,6 +480,7 @@ object InstrumentCast {
             invokeObj(bean, "setSongTitle10", title)
             invokeObj(bean, "setArtistName11", artist)
             invokeObj(bean, "setAlbumName9", album)
+            if (artwork != null) invokeObj(bean, "setAlbumCover2", artwork)
             invokeObj(bean, "setCurrentSource8", sourceName(pkg))
             invokeObj(bean, "setBasePlayState", if (playing) 1 else 0)
             invokeObj(bean, "setBaseMediaType", 1)
