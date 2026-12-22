@@ -1,12 +1,17 @@
-# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.13
+# e03-launcher · 领克 03（E03）纯 Kotlin 车机桌面 v0.26.14
 
 面向 22 款领克 03（E03 车机）的车机 Launcher：**纯 Kotlin 自定义 View / Canvas 渲染**，运行时**零第三方依赖**（仅 Android SDK + Kotlin stdlib），兼容 **Android 9（API 28）** 与 **Android 10（API 29）**。
 
 - 包名 / 应用名：`com.e03.launcher` / `E03桌面`
-- 版本：`0.26.13`（`versionCode 43`，单一来源 `version.properties`）
+- 版本：`0.26.14`（`versionCode 44`，单一来源 `version.properties`）
 - 更新：2026-12-22
 - 工具链：`compileSdk 29` / `minSdk 28` / `targetSdk 29` / `jvmTarget 1.8` / JDK 17 / Gradle 8.3 / AGP 8.1.0 / Kotlin 1.8.22
 - 文档索引：[docs/README.md](docs/README.md) · 变更记录：[CHANGELOG.md](CHANGELOG.md)
+
+## v0.26.14 要点
+
+- **续航卡本段一眼看**：实车活动行程时脚注 `本段 X.X km · 约 ¥N ›`（TripLedger 估算，油价优先最近加油记录）。
+- **实车信号**：行程入账附带仪表车速；去掉车辆演示默认值。
 
 ## v0.26.13 要点
 
