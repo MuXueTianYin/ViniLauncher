@@ -314,6 +314,56 @@ class Prefs(context: Context) {
         get() = sp.getInt("auto_recirc_outer_min", 5).coerceIn(1, 30)
         set(value) { sp.edit().putInt("auto_recirc_outer_min", value.coerceIn(1, 30)).apply() }
 
+    /** 开机自动应用空调场景（与车辆状态「场景」同源；空=关闭）。 */
+    var climateBootSceneEnabled: Boolean
+        get() = sp.getBoolean("climate_boot_scene_enabled", false)
+        set(value) { sp.edit().putBoolean("climate_boot_scene_enabled", value).apply() }
+
+    var climateBootSceneId: String
+        get() = (sp.getString("climate_boot_scene_id", ClimateScenes.ID_NONE) ?: ClimateScenes.ID_NONE)
+            .let { if (it in ClimateScenes.bootChipIds) it else ClimateScenes.ID_NONE }
+        set(value) {
+            val id = if (value in ClimateScenes.bootChipIds) value else ClimateScenes.ID_NONE
+            sp.edit().putString("climate_boot_scene_id", id).apply()
+        }
+
+    var climateCustomTempC: Float
+        get() {
+            val raw = sp.getFloat("climate_custom_temp_c", 24f).coerceIn(ClimateState.TEMP_MIN, ClimateState.TEMP_MAX)
+            // 对齐空调页 0.5°C 步进
+            return (kotlin.math.round(raw / ClimateState.TEMP_STEP) * ClimateState.TEMP_STEP)
+                .coerceIn(ClimateState.TEMP_MIN, ClimateState.TEMP_MAX)
+        }
+        set(value) {
+            val snapped = (kotlin.math.round(value / ClimateState.TEMP_STEP) * ClimateState.TEMP_STEP)
+                .coerceIn(ClimateState.TEMP_MIN, ClimateState.TEMP_MAX)
+            sp.edit().putFloat("climate_custom_temp_c", snapped).apply()
+        }
+
+    var climateCustomFan: Int
+        get() = sp.getInt("climate_custom_fan", ClimateState.FAN_DEFAULT).coerceIn(ClimateState.FAN_MIN, ClimateState.FAN_MAX)
+        set(value) { sp.edit().putInt("climate_custom_fan", value.coerceIn(ClimateState.FAN_MIN, ClimateState.FAN_MAX)).apply() }
+
+    var climateCustomAc: Boolean
+        get() = sp.getBoolean("climate_custom_ac", true)
+        set(value) { sp.edit().putBoolean("climate_custom_ac", value).apply() }
+
+    var climateCustomDefrost: Boolean
+        get() = sp.getBoolean("climate_custom_defrost", false)
+        set(value) { sp.edit().putBoolean("climate_custom_defrost", value).apply() }
+
+    var climateCustomRecirc: Boolean
+        get() = sp.getBoolean("climate_custom_recirc", false)
+        set(value) { sp.edit().putBoolean("climate_custom_recirc", value).apply() }
+
+    var climateCustomSeatHeat: Boolean
+        get() = sp.getBoolean("climate_custom_seat_heat", false)
+        set(value) { sp.edit().putBoolean("climate_custom_seat_heat", value).apply() }
+
+    var climateCustomSeatVent: Boolean
+        get() = sp.getBoolean("climate_custom_seat_vent", false)
+        set(value) { sp.edit().putBoolean("climate_custom_seat_vent", value).apply() }
+
     var lastKeyDiag: String
         get() = sp.getString("key_diag_last", "") ?: ""
         set(value) { sp.edit().putString("key_diag_last", value).apply() }
@@ -462,7 +512,7 @@ class Prefs(context: Context) {
         get() = intValue("dialog_opacity", 100).coerceIn(0, 100)
         set(v) = setIntValue("dialog_opacity", v.coerceIn(0, 100))
 
-    // ---------------------------------------------------------------- 启停控制 / 氛围灯（v0.9.0）
+    // ---------------------------------------------------------------- 启停控制 / 氛围灯偏好（E03 无实车通道，设置入口已下线）
 
     var issKeepEnabled: Boolean
         get() = flag("iss_keep_enabled")

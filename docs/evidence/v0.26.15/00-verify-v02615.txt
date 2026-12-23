@@ -1,0 +1,23 @@
+e03-launcher v0.26.15 验证记录
+日期：2026-12-23
+
+构建
+- ./gradlew --offline :app:testDebugUnitTest :app:assembleSystem
+- JVM 单测：135 条通过（新增 ServiceLedgerTest 3 条）
+- system APK：app/build/outputs/apk/system/viniLauncher.apk
+  versionName=0.26.15-system  versionCode=45
+  size=4603441 B
+  SHA-256=A4E019E68045F61732ABFF54EC87BAEC666EBEC983F291A8556D5F6084DDA368
+
+功能摘要
+1. 车辆状态 Tab：车况 / 行程账本 / 保养 / 场景
+2. 保养录入：里程默认车机 odoKm；15 预设多选 + 自定义；费用/备注可选
+3. 车况页去掉四轮胎压小卡；底部「最近保养」+「座舱空调」；胎压仅首页卡
+4. 面板整体上移 24 设计像素；续航卡脚注「车况 · 加油 · 保养 ›」
+
+MuMu 安装（2026-12-23）
+- adb 127.0.0.1:16512（Piaget / Android 12，1600×900）
+- install -r app/build/outputs/apk/system/viniLauncher.apk → Success
+- dumpsys：versionName=0.26.15-system versionCode=45 userId=1000
+- force-stop + HOME 后 MainActivity resumed；截图 01-mumu-home.png
+- 请在模拟器点续航卡验收：车况/行程账本/保养/场景 四 Tab、保养录入、胎压仅首页卡

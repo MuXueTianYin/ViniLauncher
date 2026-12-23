@@ -186,7 +186,9 @@ object Camera360Link {
     /** 当前实车信号快照（设置页状态行）。 */
     fun liveStatus(): String {
         val snap = VehicleSignals.snapshot()
-        if (!snap.available) return "车控信号未就绪"
+        if (!snap.available) {
+            return if (VehicleBridge.isReal) "车控已连 · 信号读不到" else "模拟器 · 未连接车控"
+        }
         return "车速 ${snap.speedKmh} · 转向 ${turnLabel(snap.turnLamp)} · 车门 ${if (snap.doorOpen) "开" else "关"} · 雷达 ${if (snap.parkAssist) "有" else "无"}"
     }
 

@@ -10,3 +10,7 @@ platform-key/
 
 # æœ¬è½®å¤‡ä»½ç›®å½•ï¼ˆä¸å…¥åº“ï¼‰
 .backup-working-tree/
+
+# ±¾µØµ÷ÊÔ²úÎï£¨²»Èë¿â£©
+.tmp/
+.screenshots/

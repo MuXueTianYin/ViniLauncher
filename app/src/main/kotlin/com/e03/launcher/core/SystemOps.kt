@@ -39,14 +39,27 @@ object SystemOps {
         Capability.INSTALL_PACKAGES,
     )
 
-    fun isPlatformSigned(context: Context): Boolean = runCatching {
-        val pm = context.packageManager
-        pm.checkSignatures(context.packageName, "android") == PackageManager.SIGNATURE_MATCH
-    }.getOrDefault(false)
+    @Volatile private var cachedPlatformSigned: Boolean? = null
+    @Volatile private var cachedSystemUid: Boolean? = null
 
-    fun isSystemUid(context: Context): Boolean = runCatching {
-        context.packageManager.getApplicationInfo(context.packageName, 0).uid == 1000
-    }.getOrDefault(false)
+    fun isPlatformSigned(context: Context): Boolean {
+        cachedPlatformSigned?.let { return it }
+        val ok = runCatching {
+            val pm = context.packageManager
+            pm.checkSignatures(context.packageName, "android") == PackageManager.SIGNATURE_MATCH
+        }.getOrDefault(false)
+        cachedPlatformSigned = ok
+        return ok
+    }
+
+    fun isSystemUid(context: Context): Boolean {
+        cachedSystemUid?.let { return it }
+        val ok = runCatching {
+            context.packageManager.getApplicationInfo(context.packageName, 0).uid == 1000
+        }.getOrDefault(false)
+        cachedSystemUid = ok
+        return ok
+    }
 
     fun hasPermission(context: Context, permission: String?): Boolean {
         if (permission == null) return true
@@ -55,25 +68,28 @@ object SystemOps {
         }.getOrDefault(false)
     }
 
-    fun isAvailable(context: Context, capability: Capability): Boolean {
+    fun isAvailable(context: Context, capability: Capability, log: Boolean = true): Boolean {
         val granted = hasPermission(context, capability.permission)
         val ok = when (capability) {
             Capability.SYSTEM_UID -> isSystemUid(context)
             in SIGNATURE_OR_PRIVILEGED -> granted || (isPlatformSigned(context) && isSystemUid(context))
             else -> granted
         }
-        Logx.d(
-            LogTags.SYS,
-            "系统能力检测",
-            "capability" to capability.name,
-            "permission" to capability.permission,
-            "available" to ok,
-        )
+        if (log) {
+            Logx.d(
+                LogTags.SYS,
+                "系统能力检测",
+                "capability" to capability.name,
+                "permission" to capability.permission,
+                "available" to ok,
+            )
+        }
         return ok
     }
 
+    /** 诊断页批量探测：不逐项打日志，签名/UID 结果进程内缓存。 */
     fun capabilityReport(context: Context): List<Pair<Capability, Boolean>> =
-        Capability.values().map { it to isAvailable(context, it) }
+        Capability.values().map { it to isAvailable(context, it, log = false) }
 
     /**
      * 重启 / 关机：按顺序尝试多条路径（参考应用管家公签版重启列表，去掉 recovery/bootloader 等高风险项）：

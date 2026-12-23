@@ -532,7 +532,7 @@ class ScenePage(context: Context, private val state: DeskState) : View(context) 
                 return Ui.fitText("本段 %.1f km · %s  ›".format(Locale.US, trip.km, cost), 15f, innerW)
             }
         }
-        val base = state.vehicle.fuelPct?.let { "剩余 $it% · 车况与加油  ›" } ?: "车况与加油  ›"
+        val base = state.vehicle.fuelPct?.let { "剩余 $it% · 车况 · 加油 · 保养  ›" } ?: "车况 · 加油 · 保养  ›"
         return Ui.fitText(base, 15f, innerW)
     }
 

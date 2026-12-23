@@ -45,6 +45,7 @@ import com.e03.launcher.core.Skin
 import com.e03.launcher.core.SplitScreen
 import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.Themes
+import com.e03.launcher.core.ServiceLedgerStore
 import com.e03.launcher.core.TripLedgerStore
 import com.e03.launcher.core.TripSignals
 import com.e03.launcher.core.VideoProbe
@@ -74,6 +75,7 @@ import com.e03.launcher.ui.pages.MusicSourcePickerPage
 import com.e03.launcher.ui.pages.NavPage
 import com.e03.launcher.ui.pages.RecentsPage
 import com.e03.launcher.ui.pages.ScenePage
+import com.e03.launcher.ui.pages.ServiceEntryPage
 import com.e03.launcher.ui.pages.SettingsCenter
 import com.e03.launcher.ui.pages.VehicleStatusPage
 import com.e03.launcher.ui.pages.WallpaperPickerPage
@@ -635,6 +637,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 Thread({
                     runCatching { VehicleBridge.setIssEnabled(false) { _, _ -> } }
                 }, "iss-autostart").apply { isDaemon = true }.start()
+            }
+            if (prefs.climateBootSceneEnabled) {
+                val scene = com.e03.launcher.core.ClimateScenes.resolve(prefs)
+                if (scene != null) {
+                    state.climate = scene.apply(state.climate)
+                    invalidateClimate()
+                    Logx.i(LogTags.HVAC, "开机空调场景", "id" to scene.id, "title" to scene.title)
+                }
             }
         }
         if (!mediaLaunchTried) {
@@ -1958,12 +1968,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
             prefs = prefs,
             state = state,
             ledger = TripLedgerStore.get(context),
+            services = ServiceLedgerStore.get(context),
             initialTab = tab,
             initialSubTab = subTab,
             onLedgerChanged = { TripLedgerStore.save(context) },
+            onServicesChanged = { ServiceLedgerStore.save(context) },
             onClimateChanged = { invalidateClimate() },
             onOpenFuelEstimate = { showOverlay(FuelPage(context, prefs, state, statusPage) { showOverlay(statusPage) }) },
             onOpenFuelEntry = { liters -> openFuelEntry(statusPage, liters) },
+            onOpenServiceEntry = { openServiceEntry(statusPage) },
             onToast = { toast(it) },
             close = { closeOverlay() },
         )
@@ -1985,6 +1998,30 @@ class LauncherView(context: Context) : FrameLayout(context) {
                     Logx.i(LogTags.APP, "记录加油", "liters" to record.liters, "price" to record.price, "total" to record.totalYuan, "grade" to record.grade)
                     toast("已记录加油 · ¥%.2f".format(Locale.US, record.totalYuan))
                     openVehicleStatus(VehicleStatusPage.TAB_LEDGER, VehicleStatusPage.SUB_FUELS)
+                },
+                close = { showOverlay(statusPage) },
+            ),
+        )
+    }
+
+    private fun openServiceEntry(statusPage: VehicleStatusPage) {
+        showOverlay(
+            ServiceEntryPage(
+                context = context,
+                state = state,
+                onSaved = { record ->
+                    val ledger = ServiceLedgerStore.get(context)
+                    ledger.add(record)
+                    ServiceLedgerStore.save(context)
+                    Logx.i(
+                        LogTags.APP, "记录保养",
+                        "odo" to (record.odometerKm ?: -1),
+                        "items" to record.itemsLabel(),
+                        "cost" to record.costYuan,
+                    )
+                    val odo = record.odometerKm?.let { " · $it km" }.orEmpty()
+                    toast("已记录保养$odo")
+                    openVehicleStatus(VehicleStatusPage.TAB_SERVICE)
                 },
                 close = { showOverlay(statusPage) },
             ),

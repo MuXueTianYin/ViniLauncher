@@ -33,6 +33,8 @@ import com.e03.launcher.core.AdbSupport
 import com.e03.launcher.core.AppManager
 import com.e03.launcher.core.CardLayout
 import com.e03.launcher.core.CardStyle
+import com.e03.launcher.core.ClimateScenes
+import com.e03.launcher.core.ClimateState
 import com.e03.launcher.core.DayNightSync
 import com.e03.launcher.core.DeskState
 import com.e03.launcher.core.Design
@@ -53,6 +55,7 @@ import com.e03.launcher.core.SystemPolicy
 import com.e03.launcher.core.SystemSettingsCatalog
 import com.e03.launcher.core.TaskScheduler
 import com.e03.launcher.core.Themes
+import com.e03.launcher.core.UsbStorage
 import com.e03.launcher.core.WallpaperCarousel
 import com.e03.launcher.core.WallpaperLibrary
 import com.e03.launcher.core.Wallpapers
@@ -76,8 +79,11 @@ import com.e03.launcher.ui.Ui
 import com.e03.launcher.ui.widget.MapEmbed
 import com.e03.launcher.ui.widget.WallpaperRenderer
 import com.e03.launcher.ui.withOverlayOpacity
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** 双栏 Canvas 设置中心：左分组导航、右内容页；未接入入口显示占位页。 */
@@ -197,19 +203,25 @@ class SettingsCenter(
         "石墨" to 0xFF1E2228.toInt(),
         "奶白" to 0xFFF4F1EA.toInt(),
     )
-    private val ambientColors = listOf(
-        "青" to 0xFF16C2B2.toInt(),
-        "白" to 0xFFEAF0F5.toInt(),
-        "红" to 0xFFFF4D4F.toInt(),
-        "橙" to 0xFFFF9F1C.toInt(),
-        "绿" to 0xFF34D399.toInt(),
-        "蓝" to 0xFF3B82F6.toInt(),
-    )
     private var adbLast = ""
     private var adbState: AdbState? = null
     private var adbSupport: AdbSupport? = null
     private var caps: List<Pair<SystemOps.Capability, Boolean>>? = null
-    private var selectedKey = if (initialKey == "landebug") "lan" else initialKey
+    private var capsLoading = false
+    private var usbVolumes: List<UsbStorage.Volume> = emptyList()
+    private var usbVolumeIdx = 0
+    private var usbDir: File? = null
+    private var usbEntries: List<UsbStorage.Entry> = emptyList()
+    private var usbLoading = false
+    private var usbBusy = false
+    private var usbScroll = 0f
+    private var usbMaxScroll = 0f
+    private var usbDeleteTarget: UsbStorage.Entry? = null
+    private var selectedKey = when (initialKey) {
+        "landebug" -> "lan"
+        "ambient" -> "p360" // 氛围灯入口已下线
+        else -> initialKey
+    }
     private var downX = 0f
     private var downY = 0f
     private var navScroll = 0f
@@ -251,6 +263,7 @@ class SettingsCenter(
         ),
         "应用" to listOf(
             NavItem("apps", "应用管理", "应用"),
+            NavItem("usbfiles", "U盘文件", "应用"),
             NavItem("autostart", "自启动管理", "应用"),
         ),
         "网络与升级" to listOf(
@@ -259,7 +272,6 @@ class SettingsCenter(
             NavItem("update", "在线更新", "网络与升级"),
         ),
         "车控" to listOf(
-            NavItem("ambient", "氛围灯", "车控"),
             NavItem("p360", "360 环影", "车控"),
             NavItem("autostop", "启停控制", "车控"),
             NavItem("hvac", "空调联动", "车控"),
@@ -387,7 +399,7 @@ class SettingsCenter(
         "lan" -> Icons.Kind.WIFI to 0xFF0A84FF.toInt()
         "apkstore" -> Icons.Kind.CLOUD to 0xFF64D2FF.toInt()
         "update" -> Icons.Kind.UPDATE to 0xFF30D158.toInt()
-        "ambient" -> Icons.Kind.LIGHT to 0xFFBF5AF2.toInt()
+        "usbfiles" -> Icons.Kind.FILE to 0xFF64D2FF.toInt()
         "p360" -> Icons.Kind.CAMERA to 0xFF8E8E93.toInt()
         "autostop" -> Icons.Kind.POWER to 0xFFFF9F0A.toInt()
         "hvac" -> Icons.Kind.FAN to 0xFF5AC8FA.toInt()
@@ -427,13 +439,15 @@ class SettingsCenter(
         }
         // 内容较多的页（360 / 云端应用 / 关于 / 日夜 / 壁纸）：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
         if (selectedKey == "boot" || selectedKey == "cluster" || selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
-            selectedKey == "daynight" || selectedKey == "wallpaper" || selectedKey == "lan"
+            selectedKey == "daynight" || selectedKey == "wallpaper" || selectedKey == "lan" || selectedKey == "hvac" || selectedKey == "usbfiles"
         ) {
             val tasks = if (selectedKey == "boot") ScheduledTasks.load(prefs) else emptyList()
             rightMaxScroll = when (selectedKey) {
                 "boot" -> if (tasks.isEmpty()) 56f else 580f
                 "cluster" -> if (prefs.keysEnhanced) 300f else 52f
-                "p360" -> 520f
+                "p360" -> camera360ScrollMax()
+                "hvac" -> hvacScrollMax()
+                "usbfiles" -> usbScrollMax()
                 "apkstore" -> apkStoreScrollMax()
                 "about" -> 0f
                 "daynight" -> dayNightScrollMax()
@@ -450,6 +464,8 @@ class SettingsCenter(
                 "boot" -> { drawBoot(c); drawTasks(c, tasks) }
                 "cluster" -> drawCluster(c)
                 "p360" -> drawCamera360(c)
+                "hvac" -> drawAutoHvac(c)
+                "usbfiles" -> drawUsbFiles(c)
                 "apkstore" -> drawApkStore(c)
                 "about" -> drawAbout(c)
                 "daynight" -> drawDayNight(c)
@@ -487,8 +503,8 @@ class SettingsCenter(
             "apps" -> drawModuleEntry(c, "apps")
             "autostart" -> drawModuleEntry(c, "autostart")
             "overlays" -> drawOverlays(c)
-            "ambient" -> drawAmbient(c)
             "autostop" -> drawAutostop(c)
+            "usbfiles" -> drawUsbFiles(c)
             "hvac" -> drawAutoHvac(c)
             "oemsettings" -> drawOemSettings(c)
             "env" -> drawEnv(c)
@@ -1085,13 +1101,20 @@ class SettingsCenter(
         }
 
         section(c, "实车信号", 1518f)
-        group(c, 1538f, 1688f)
+        group(c, 1538f, 1736f)
         valueRow(c, 1568f, "当前信号", Camera360Link.liveStatus())
         line(c, 1598f)
         valueRow(c, 1626f, "360 开关", if (VehicleBridge.is360On) "已打开" else "已关闭")
-        Ui.text(c, "车速/转向灯/车门/雷达仅读 CarSignalManager 实车信号（29535 / 28720·28721 / 29207… / 29225），无模拟、无 GPS 回退。", 460f, 1668f, 17f, p.textFaint)
-        Ui.text(c, "超速提醒以 Toast 提示；雷达/转向灯/减速自动关闭只关闭对应触发源打开的 360。", 460f, 1696f, 17f, p.textFaint)
+        line(c, 1656f)
+        Ui.text(c, "信号源与车速事件 / LTools 同源：CarSignalManager（车速 29535、转向 28720/28721、车门 29207…、雷达 29225）。", 460f, 1688f, 16f, p.textFaint)
+        Ui.text(c, "无模拟、无 GPS 回退；模拟器会显示「未连接车控」。自动关闭只关对应触发源打开的 360。", 460f, 1716f, 16f, p.textFaint)
     }
+
+    private fun camera360ScrollMax(): Float =
+        (CAMERA360_CONTENT_END + 24f - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
+
+    private fun hvacScrollMax(): Float =
+        (HVAC_CONTENT_END + 24f - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
 
     private fun viewCycleRow(c: Canvas, y: Float, label: String, value: Int, onChange: (Int) -> Unit) {
         val index = Prefs.CAMERA360_VIEW_IDS.indexOf(value).coerceAtLeast(0)
@@ -2496,62 +2519,192 @@ class SettingsCenter(
         uiText13(c, "透明度只影响卡面与内嵌块，1px 描边与文字保持清晰可读。", 696f)
     }
 
-    // ---------------------------------------------------------------- 氛围灯（参考 cardesk，如实降级）
+    // ---------------------------------------------------------------- U盘文件
 
-    private fun drawAmbient(c: Canvas) {
-        val p = Skin.pal
-        val mode = prefs.ambientMode
-        section(c, "音乐律动氛围灯", 166f)
-        group(c, 186f, 358f)
-        switchRow(c, 218f, "启用氛围灯", prefs.ambientEnabled) {
-            prefs.ambientEnabled = it
-            invalidate()
-        }
-        line(c, 250f)
-        switchRow(c, 280f, "仅夜间模式启用", prefs.ambientNightOnly) {
-            prefs.ambientNightOnly = it
-            invalidate()
-        }
-        val active = prefs.ambientEnabled && (!prefs.ambientNightOnly || prefs.nightMode)
-        line(c, 312f)
-        valueRow(c, 336f, "当前状态", if (active) "已启用（偏好已保存）" else "未启用 / 当前模式不生效")
-        Ui.text(c, "车控通道：${VehicleBridge.source} · 实车氛围灯适配层尚未接入，本页仅保存偏好并在下方预览。", 460f, 394f, 18f, p.textFaint)
+    private fun usbScrollMax(): Float {
+        val rowH = 72f
+        val gap = 8f
+        val listTop = 424f
+        val n = max(1, usbEntries.size)
+        val contentEnd = listTop + n * (rowH + gap) + 80f
+        return (contentEnd - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
+    }
 
-        val brightY = if (mode == 1) 588f else 538f
-        section(c, "颜色与亮度", 438f)
-        group(c, 458f, brightY + 36f)
-        chipRow(c, 492f, "颜色模式", listOf("随音乐律动", "固定色"), mode) { idx ->
-            prefs.ambientMode = idx
-            invalidate()
-        }
-        if (mode == 1) {
-            chipRow(c, 540f, "固定颜色", ambientColors.map { it.first }, prefs.ambientFixedColor) { idx ->
-                prefs.ambientFixedColor = idx
+    private fun refreshUsbVolumes(resetPath: Boolean = true) {
+        if (usbLoading) return
+        usbLoading = true
+        invalidate()
+        Thread({
+            val vols = runCatching { UsbStorage.volumes(context.applicationContext) }.getOrDefault(emptyList())
+            post {
+                usbVolumes = vols
+                if (vols.isEmpty()) {
+                    usbVolumeIdx = 0
+                    usbDir = null
+                    usbEntries = emptyList()
+                } else {
+                    if (usbVolumeIdx !in vols.indices) usbVolumeIdx = 0
+                    if (resetPath || usbDir == null || !UsbStorage.isUnderVolume(usbDir!!, vols[usbVolumeIdx].root)) {
+                        usbDir = vols[usbVolumeIdx].root
+                    }
+                    usbEntries = usbDir?.let { UsbStorage.list(it) }.orEmpty()
+                }
+                usbScroll = 0f
+                rightScroll = 0f
+                usbLoading = false
                 invalidate()
             }
+        }, "usb-scan").apply { isDaemon = true }.start()
+    }
+
+    private fun openUsbDir(dir: File) {
+        val root = usbVolumes.getOrNull(usbVolumeIdx)?.root ?: return
+        if (!UsbStorage.isUnderVolume(dir, root)) {
+            toast("路径不在当前 U 盘内")
+            return
         }
-        sliderRow(c, brightY, "亮度", prefs.ambientBrightness, 10, 100, "%") { v ->
-            prefs.ambientBrightness = v
-            invalidate()
-        }
-        section(c, "颜色预览", brightY + 76f)
-        val rect = Ui.rect(460f, brightY + 100f, 1856f, brightY + 202f)
-        group(c, brightY + 86f, brightY + 224f)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        val a = (prefs.ambientBrightness / 100f).coerceIn(0.1f, 1f)
-        if (mode == 0) {
-            val colors = intArrayOf(
-                0xFFFF4D4F.toInt(), 0xFFFF9F1C.toInt(), 0xFFFFE066.toInt(),
-                0xFF34D399.toInt(), 0xFF16C2B2.toInt(), 0xFF3B82F6.toInt(), 0xFF9B6DFF.toInt(),
-            ).map { Ui.withAlpha(it, (((it ushr 24) and 0xFF) * a).toInt().coerceIn(0, 255)) }.toIntArray()
-            paint.shader = android.graphics.LinearGradient(rect.left, 0f, rect.right, 0f, colors, null, android.graphics.Shader.TileMode.CLAMP)
-            c.drawRoundRect(rect, 18f, 18f, paint)
+        usbLoading = true
+        invalidate()
+        Thread({
+            val entries = UsbStorage.list(dir)
+            post {
+                usbDir = dir
+                usbEntries = entries
+                usbScroll = 0f
+                rightScroll = 0f
+                usbLoading = false
+                invalidate()
+            }
+        }, "usb-list").apply { isDaemon = true }.start()
+    }
+
+    private fun drawUsbFiles(c: Canvas) {
+        val p = Skin.pal
+        if (usbVolumes.isEmpty() && !usbLoading) refreshUsbVolumes()
+        section(c, "可移动存储", 166f)
+        group(c, 186f, 320f)
+        if (usbLoading && usbVolumes.isEmpty()) {
+            Ui.text(c, "正在扫描 U 盘…", 460f, 250f, 22f, p.textDim)
+        } else if (usbVolumes.isEmpty()) {
+            Ui.text(c, "未检测到 U 盘", 460f, 240f, 24f, p.text, bold = true)
+            Ui.text(c, "插入 U 盘后点「刷新」。仅列出可移动卷，不含内部存储。", 460f, 278f, 18f, p.textDim)
         } else {
-            val color = ambientColors[prefs.ambientFixedColor].second
-            Ui.fillRound(c, rect, 18f, Ui.withAlpha(color, (((color ushr 24) and 0xFF) * a).toInt().coerceIn(0, 255)))
+            val labels = usbVolumes.map { it.label }
+            chipRow(c, 220f, "卷", labels, usbVolumeIdx.coerceIn(0, labels.lastIndex)) { idx ->
+                usbVolumeIdx = idx
+                openUsbDir(usbVolumes[idx].root)
+            }
+            line(c, 250f)
+            val path = usbDir?.absolutePath ?: usbVolumes[usbVolumeIdx].root.absolutePath
+            valueRow(c, 280f, "当前路径", Ui.fitText(path, 18f, 900f))
         }
-        Ui.strokeRound(c, rect, 18f, p.stroke, 1.1f)
-        Ui.text(c, "以上仅为界面预览；接入原车氛围灯 SDK 后可同步下发颜色与亮度。", 460f, brightY + 256f, 18f, p.textFaint)
+        button(c, 460f, 336f, "刷新", 120f) { refreshUsbVolumes(resetPath = false) }
+        val root = usbVolumes.getOrNull(usbVolumeIdx)?.root
+        val parent = usbDir?.parentFile
+        if (root != null && usbDir != null && parent != null && UsbStorage.isUnderVolume(parent, root)) {
+            button(c, 600f, 336f, "上级", 120f) { openUsbDir(parent) }
+        }
+        if (usbBusy) Ui.text(c, "处理中…", 760f, 360f, 18f, p.warn)
+
+        section(c, "文件列表", 400f)
+        val listTop = 424f
+        val rowH = 72f
+        val gap = 8f
+        if (usbEntries.isEmpty() && !usbLoading) {
+            group(c, listTop, listTop + 100f)
+            Ui.text(c, if (usbVolumes.isEmpty()) "先插入 U 盘" else "此目录为空", 460f, listTop + 50f, 20f, p.textDim)
+        } else {
+            val bottom = listTop + usbEntries.size * (rowH + gap) + 12f
+            group(c, listTop, bottom.coerceAtLeast(listTop + 80f))
+            usbEntries.forEachIndexed { i, entry ->
+                val top = listTop + 12f + i * (rowH + gap)
+                val row = Ui.rect(448f, top, 1868f, top + rowH)
+                Ui.fillRound(c, row, 16f, p.surfaceSoft)
+                val tag = when {
+                    entry.isDir -> "DIR"
+                    entry.isApk -> "APK"
+                    else -> "FILE"
+                }
+                val tagColor = when {
+                    entry.isApk -> p.accent
+                    entry.isDir -> 0xFF64D2FF.toInt()
+                    else -> p.textDim
+                }
+                val box = Ui.rect(row.left + 14f, top + 14f, row.left + 66f, top + 58f)
+                Ui.fillRound(c, box, 12f, Ui.withAlpha(tagColor, 0x28))
+                Ui.text(c, tag, box.centerX(), box.centerY(), 13f, tagColor, bold = true, align = Ui.Align.CENTER)
+                Ui.text(c, Ui.fitText(entry.name, 20f, 780f, bold = true), row.left + 80f, top + 28f, 20f, p.text, bold = true)
+                val sub = if (entry.isDir) "文件夹" else UsbStorage.formatSize(entry.size)
+                Ui.text(c, sub, row.left + 80f, top + 52f, 15f, p.textDim)
+                if (entry.isDir) {
+                    val open = Ui.rect(row.right - 120f, top + 16f, row.right - 16f, top + 56f)
+                    Ui.fillRound(c, open, 14f, p.accentSoft)
+                    Ui.text(c, "打开", open.centerX(), open.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+                    hit(row) { openUsbDir(entry.file) }
+                } else {
+                    if (entry.isApk && !usbBusy) {
+                        val install = Ui.rect(row.right - 250f, top + 16f, row.right - 136f, top + 56f)
+                        Ui.fillRound(c, install, 14f, p.accentSoft)
+                        Ui.text(c, "安装", install.centerX(), install.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+                        hit(install) { installUsbApk(entry) }
+                    }
+                    val del = Ui.rect(row.right - 120f, top + 16f, row.right - 16f, top + 56f)
+                    Ui.fillRound(c, del, 14f, Ui.withAlpha(0xFFFF453A.toInt(), 0x22))
+                    Ui.text(c, "删除", del.centerX(), del.centerY(), 18f, 0xFFFF453A.toInt(), bold = true, align = Ui.Align.CENTER)
+                    hit(del) { usbDeleteTarget = entry; invalidate() }
+                }
+            }
+        }
+        Ui.text(c, "APK 可直接安装（需 system 包）；删除不可恢复，请确认后再点。", 460f, listTop + usbEntries.size * (rowH + gap) + 36f, 16f, p.textFaint)
+
+        usbDeleteTarget?.let { target ->
+            c.drawRect(0f, 0f, 1920f, 1080f, scrimPaint.apply { color = 0x99000000.toInt() })
+            val panel = Ui.rect(560f, 360f, 1360f, 640f)
+            Ui.card(c, panel, 28f, strong = true)
+            Ui.text(c, "删除文件", panel.left + 36f, panel.top + 48f, 28f, p.text, bold = true)
+            Ui.text(c, Ui.fitText(target.file.absolutePath, 18f, 720f), panel.left + 36f, panel.top + 100f, 18f, p.textDim)
+            Ui.text(c, "删除后无法恢复，确认删除？", panel.left + 36f, panel.top + 148f, 20f, p.text)
+            val cancel = Ui.rect(panel.left + 36f, panel.bottom - 92f, panel.left + 280f, panel.bottom - 32f)
+            val ok = Ui.rect(panel.right - 280f, panel.bottom - 92f, panel.right - 36f, panel.bottom - 32f)
+            Ui.fillRound(c, cancel, 16f, p.surfaceSoft)
+            Ui.fillRound(c, ok, 16f, 0xFFFF453A.toInt())
+            Ui.text(c, "取消", cancel.centerX(), cancel.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
+            Ui.text(c, "删除", ok.centerX(), ok.centerY(), 20f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+            hit(Ui.rect(0f, 0f, 1920f, 1080f)) { usbDeleteTarget = null; invalidate() }
+            hit(cancel) { usbDeleteTarget = null; invalidate() }
+            hit(ok) {
+                val f = target.file
+                usbDeleteTarget = null
+                usbBusy = true
+                invalidate()
+                Thread({
+                    val okDel = runCatching {
+                        if (f.isDirectory) f.deleteRecursively() else f.delete()
+                    }.getOrDefault(false)
+                    post {
+                        usbBusy = false
+                        toast(if (okDel) "已删除 ${target.name}" else "删除失败")
+                        usbDir?.let { openUsbDir(it) } ?: refreshUsbVolumes(resetPath = false)
+                    }
+                }, "usb-del").apply { isDaemon = true }.start()
+            }
+        }
+    }
+
+    private fun installUsbApk(entry: UsbStorage.Entry) {
+        if (usbBusy || !entry.isApk) return
+        usbBusy = true
+        invalidate()
+        toast("正在安装 ${entry.name}…")
+        Thread({
+            AppManager.installApk(context.applicationContext, entry.file, entry.name) { ok, msg ->
+                post {
+                    usbBusy = false
+                    toast(if (ok) "安装成功：$msg" else "安装失败：$msg")
+                    invalidate()
+                }
+            }
+        }, "usb-install").apply { isDaemon = true }.start()
     }
 
     // ---------------------------------------------------------------- 启停控制（参考 cardesk）
@@ -2644,6 +2797,59 @@ class SettingsCenter(
         valueRow(c, 420f, "车控状态", if (VehicleBridge.isReal) "车控已连接（实车待验证）" else "未连接车控（模拟器不写入）")
         Ui.text(c, "逻辑：空调电源为开时先内循环，达到内循环时长切外循环，达到外循环时长切回内循环；空调关闭后重置。", 460f, 534f, 18f, p.textFaint)
         Ui.text(c, "内循环达到设定时长后切换外循环，再按外循环时长切回；模拟器无车控句柄时不写入，不伪造成功。", 460f, 566f, 18f, p.textFaint)
+
+        section(c, "开机空调场景", 616f)
+        val custom = prefs.climateBootSceneId == ClimateScenes.ID_CUSTOM
+        group(c, 636f, if (custom) HVAC_CONTENT_END - 24f else 860f)
+        switchRow(c, 666f, "开机自动应用所选场景", prefs.climateBootSceneEnabled) {
+            prefs.climateBootSceneEnabled = it
+            invalidate()
+        }
+        line(c, 696f)
+        val bootIdx = ClimateScenes.bootChipIds.indexOf(prefs.climateBootSceneId).coerceAtLeast(0)
+        chipRow(c, 726f, "预设", ClimateScenes.bootChipLabels, bootIdx) { idx ->
+            prefs.climateBootSceneId = ClimateScenes.bootChipIds[idx]
+            if (ClimateScenes.bootChipIds[idx] == ClimateScenes.ID_NONE) prefs.climateBootSceneEnabled = false
+            invalidate()
+        }
+        line(c, 756f)
+        val preview = ClimateScenes.resolve(prefs)?.steps?.joinToString(" · ") ?: "不自动写入"
+        valueRow(c, 786f, "将写入", Ui.fitText(preview, 20f, 980f))
+        Ui.text(c, "与车辆状态「场景」同源；桌面就绪后写入一次。未选预设或关闭开关则不动作。", 460f, 830f, 17f, p.textFaint)
+        if (custom) {
+            line(c, 860f)
+            val tempLabel = String.format(java.util.Locale.US, "%.1f°C", prefs.climateCustomTempC)
+            stepperRow(c, 890f, "温度", tempLabel, step = ClimateState.TEMP_STEP) { delta ->
+                prefs.climateCustomTempC = (prefs.climateCustomTempC + delta)
+                    .coerceIn(ClimateState.TEMP_MIN, ClimateState.TEMP_MAX)
+                invalidate()
+            }
+            line(c, 920f)
+            val fanLabel = if (prefs.climateCustomFan >= ClimateState.FAN_MAX) "最大" else "${prefs.climateCustomFan} 档"
+            stepperRow(c, 950f, "风量", fanLabel, step = 1f) { delta ->
+                prefs.climateCustomFan = (prefs.climateCustomFan + delta.toInt())
+                    .coerceIn(ClimateState.FAN_MIN, ClimateState.FAN_MAX)
+                invalidate()
+            }
+            line(c, 980f)
+            switchRow(c, 1010f, "A/C", prefs.climateCustomAc) { prefs.climateCustomAc = it; invalidate() }
+            line(c, 1040f)
+            switchRow(c, 1070f, "前风挡除霜", prefs.climateCustomDefrost) { prefs.climateCustomDefrost = it; invalidate() }
+            line(c, 1100f)
+            switchRow(c, 1130f, "内循环", prefs.climateCustomRecirc) { prefs.climateCustomRecirc = it; invalidate() }
+            line(c, 1160f)
+            switchRow(c, 1190f, "主驾座椅加热", prefs.climateCustomSeatHeat) {
+                prefs.climateCustomSeatHeat = it
+                if (it) prefs.climateCustomSeatVent = false
+                invalidate()
+            }
+            line(c, 1220f)
+            switchRow(c, 1250f, "主驾座椅通风", prefs.climateCustomSeatVent) {
+                prefs.climateCustomSeatVent = it
+                if (it) prefs.climateCustomSeatHeat = false
+                invalidate()
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 原厂设置
@@ -3055,6 +3261,20 @@ class SettingsCenter(
 
     // ---------------------------------------------------------------- 系统诊断
 
+    /** 后台探测系统能力，避免打开诊断页时主线程同步扫权限卡住。 */
+    private fun ensureCapsLoaded() {
+        if (caps != null || capsLoading) return
+        capsLoading = true
+        Thread({
+            val report = SystemOps.capabilityReport(context.applicationContext)
+            post {
+                caps = report
+                capsLoading = false
+                if (selectedKey == "diagnostics") invalidate()
+            }
+        }, "sys-caps").apply { isDaemon = true }.start()
+    }
+
     private fun drawDiagnostics(c: Canvas) {
         val p = Skin.pal
         val info = profile
@@ -3071,7 +3291,10 @@ class SettingsCenter(
         valueRow(c, 404f, "车控通道", VehicleBridge.source)
         button(c, 460f, 424f, "重新探测", 160f) {
             caps = null
+            capsLoading = false
+            ensureCapsLoaded()
             onReprobe()
+            invalidate()
         }
         button(c, 650f, 424f, "导出模拟配置", 220f) {
             val data = org.json.JSONObject()
@@ -3092,8 +3315,11 @@ class SettingsCenter(
         }
         section(c, "系统能力", 520f)
         group(c, 540f, 804f)
-        val list = caps ?: SystemOps.capabilityReport(context).also { caps = it }
-        list.forEachIndexed { i, (capability, ok) ->
+        ensureCapsLoaded()
+        val list = caps
+        if (list == null || capsLoading) {
+            Ui.text(c, if (capsLoading) "正在检测系统能力…" else "点击下方重新探测", 460f, 620f, 20f, p.textDim)
+        } else list.forEachIndexed { i, (capability, ok) ->
             val left = 460f + (i % 2) * 700f
             val y = 576f + (i / 2) * 40f
             Ui.text(c, capability.label, left, y, 19f, p.text)
@@ -3590,6 +3816,22 @@ class SettingsCenter(
         Ui.text(c, Ui.fitText(status, 19f, x - 640f), x - 10f, y, 19f, p.textDim, align = Ui.Align.RIGHT)
     }
 
+    /** 标签 + 右侧「− 数值 ＋」，步进与空调页一致（温度 0.5°C、风量 1 档）。 */
+    private fun stepperRow(c: Canvas, y: Float, label: String, value: String, step: Float, onDelta: (Float) -> Unit) {
+        val p = Skin.pal
+        Ui.text(c, label, 460f, y, 22f, p.text)
+        val plus = Ui.rect(1796f, y - 20f, 1856f, y + 20f)
+        val minus = Ui.rect(1588f, y - 20f, 1648f, y + 20f)
+        val mid = Ui.rect(1648f, y - 20f, 1796f, y + 20f)
+        Ui.fillRound(c, minus, 12f, Ui.withAlpha(p.text, if (p.dark) 0x22 else 0x14))
+        Ui.fillRound(c, plus, 12f, Ui.withAlpha(p.text, if (p.dark) 0x22 else 0x14))
+        Ui.text(c, "−", minus.centerX(), minus.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(c, "＋", plus.centerX(), plus.centerY(), 22f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(c, value, mid.centerX(), mid.centerY(), 20f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        hit(minus) { onDelta(-step) }
+        hit(plus) { onDelta(step) }
+    }
+
     private fun chipRow(
         c: Canvas,
         y: Float,
@@ -3850,13 +4092,14 @@ class SettingsCenter(
                     envConfirm = 0
                     rightScroll = 0f
                     rightScroller.abortAnimation()
-                    caps = null
                     adbState = null
                     adbSupport = null
                     if (key == "autostop") {
                         issState = null
                         issLoading = false
                     }
+                    if (key == "usbfiles") refreshUsbVolumes(resetPath = false)
+                    if (key == "diagnostics") ensureCapsLoaded()
                     invalidate()
                     if (key == "apps") {
                         onOpenAppManager()
@@ -3890,6 +4133,9 @@ class SettingsCenter(
         const val WALL_GRID_TOP = 460f
         const val DAYNIGHT_THEME_OFFSET = 384f
         const val DAYNIGHT_CONTENT_END = 1134f
+        const val CAMERA360_CONTENT_END = 1748f
+        /** 自定义场景开关末行约 1250，留底边距 */
+        const val HVAC_CONTENT_END = 1310f
     }
 }
 

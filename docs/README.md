@@ -1,8 +1,8 @@
-# e03-launcher · 文档索引
+﻿# e03-launcher · 文档索引
 
 领克 03（E03）纯 Kotlin 车机桌面：自定义 View / Canvas、零第三方运行时依赖、兼容 Android 9（API 28）与 Android 10（API 29）。
 
-- 版本：`0.26.13`（`versionCode 43`）
+- 版本：`0.26.15`（`versionCode 45`）
 - 目标平台：E03（`compileSdk 29` / `minSdk 28` / `targetSdk 29`，platform 签名）；MuMu Android 12（API 32，1600×900@240dpi）`system` 包实测
 - 更新：2026-12-22
 
@@ -21,6 +21,7 @@
 | [reference/hywebview-3.7/README.md](./reference/hywebview-3.7/README.md) | HYWebview 3.7 解析：360 加固、环境检测 check.html（含 360 车机卫士/官方 OTA 包名）、悬浮菜单 18 项、组件与取舍 |
 | [reference/speed-event-1.5/README.md](./reference/speed-event-1.5/README.md) | 车速事件 v1.5 解析：Dashboard 双表/加速计时、setting_preferences 全键表、无障碍说明、360 联动落地对照 |
 | [reference/e03tools-ltools-speed240/README.md](./reference/e03tools-ltools-speed240/README.md) | E03Tools 1.5.4 / LTools 1.4.6 / 车速事件E03 2.40 解析：应用管理/开机自启/方控接管/仪表投屏实现、LTools 360 增强、车速事件 avm 与车控偏好全键表及本轮取舍；同目录 `jadx-output.zip` 为反编译产物归档（sources/resources/manifest-tree） |
+| [reference/lynkdesk-1.0.1465-820a/README.md](./reference/lynkdesk-1.0.1465-820a/README.md) | LynkDesk 1.0.1465-exp-system（com.lynkdesk）反编译备忘：双平台 E03/820A、车况弹层无保养账本、与「权限」目录 E03 工具链关系 |
 
 ## 阅读路径
 
@@ -30,6 +31,10 @@
 - **排查实车问题**：[接口文档.md](./接口文档.md) §7 日志规范 + `docs/evidence/v0.23.1/00-verify-v0231.txt`（360 移除挡位联动/转向灯合并/设置页无参考来源标注/反编译归档）、`docs/evidence/v0.23.0/00-verify-v0230.txt`（360 全套独立开关/方控媒体键接管/开机启动应用/DIM 投屏/应用备份恢复/低风险车控）、`docs/evidence/v0.22.0/00-verify-v0220.txt`（Dock 重排/重启关机/音乐自启/环境优化/360 车速联动）、`docs/evidence/v0.21.0/00-verify-v0210.txt`（公签研究/应用管理/自启动/媒体自动授权/Dock 收起）、`docs/evidence/v0.20.0/00-verify-v0200.txt`（权限自检与一键申请）与 `docs/evidence/v0.19.0/00-verify-v0190.txt`（右侧分屏隔离/卡片新布局/日志 UI）
 
 ## 证据目录（`docs/evidence/`）
+
+### v0.26.15（保养记录 / 车况去重胎压 / 弹层上移）
+
+续航卡进入车辆状态：新增保养 Tab；胎压仅首页卡；面板上移 24dp。
 
 ### v0.26.13（`docs/evidence/v0.26.13/`，`00-verify-v02613.txt` + 8 张截图）
 
