@@ -37,6 +37,9 @@ import java.net.Socket
  */
 object AdbBridge {
 
+    /** MuMu 原生开发者选项把 USB 调试开关存在该镜像键；仅当键存在时同步。 */
+    private const val ADB_MIRROR_KEY = "adb_enabled_nemu"
+
     /**
      * 走 shell 读系统属性（反射路径的兜底）。
      *
@@ -65,11 +68,46 @@ object AdbBridge {
 
         private val usbService: Any? by lazy { app.getSystemService(Context.USB_SERVICE) }
 
-        override fun readSetting(key: String): String? =
-            runCatching { Settings.Global.getString(app.contentResolver, key) }.getOrNull()
+        override fun readSetting(key: String): String? {
+            val cr = app.contentResolver
+            val raw = runCatching { Settings.Global.getString(cr, key) }.getOrNull()
+            if (key == AdbDebug.SETTING_ADB) {
+                val mirror = runCatching { Settings.Global.getString(cr, ADB_MIRROR_KEY) }.getOrNull()
+                if (mirror == "0" || mirror == "1") {
+                    if (raw != mirror) {
+                        // 原生设置页只改镜像键：同步回 adb_enabled，开关/设置页/adbd 才一致
+                        if (runCatching { Settings.Global.putInt(cr, key, mirror.toInt()) }.getOrDefault(false)) {
+                            return mirror
+                        }
+                    } else {
+                        return raw
+                    }
+                }
+            }
+            return raw
+        }
 
-        override fun writeSetting(key: String, value: String?): Boolean =
-            runCatching { Settings.Global.putString(app.contentResolver, key, value) }.isSuccess
+        override fun writeSetting(key: String, value: String?): Boolean {
+            val cr = app.contentResolver
+            val ok = if (key == AdbDebug.SETTING_ADB || key == AdbDebug.SETTING_DEV) {
+                val intVal = value?.toIntOrNull()
+                if (intVal != null) {
+                    runCatching { Settings.Global.putInt(cr, key, intVal) }.getOrDefault(false)
+                } else {
+                    runCatching { Settings.Global.putString(cr, key, value) }.getOrDefault(false)
+                }
+            } else {
+                runCatching { Settings.Global.putString(cr, key, value) }.getOrDefault(false)
+            }
+            if (!ok) return false
+            if (key == AdbDebug.SETTING_ADB && value != null) {
+                val mirror = runCatching { Settings.Global.getString(cr, ADB_MIRROR_KEY) }.getOrNull()
+                if (mirror != null && mirror != value) {
+                    return runCatching { Settings.Global.putString(cr, ADB_MIRROR_KEY, value) }.getOrDefault(false)
+                }
+            }
+            return true
+        }
 
         override fun componentState(): Int =
             runCatching { pm.getComponentEnabledSetting(devComponent) }
@@ -394,19 +432,90 @@ object AdbBridge {
             return "$head\n\n$lastAction\n\n${diagnostics(context)}"
         }
 
-        /** 打开原生开发者选项页：优先 AOSP 组件，部分车机（com.ecarx.settings）没有则回落到系统标准 Intent。 */
+        /**
+         * 打开开发者选项页。
+         * 顺序：清掉后台设置任务 → 启用开发者总开关/组件 → resolve ACTION 命中 →
+         * AOSP 新旧组件 → 系统设置。车机常无 AOSP Dashboard，必须 resolve 再跳。
+         */
         fun openDevSettings(context: Context): Boolean {
-            val intents = listOf(
-                android.content.Intent().apply {
-                    component = ComponentName(AdbDebug.COMPONENT_PACKAGE, AdbDebug.COMPONENT_ACTIVITY)
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                },
-                android.content.Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            return intents.any { intent ->
-                runCatching { context.startActivity(intent); true }.getOrDefault(false)
+            val app = context.applicationContext
+            val pm = app.packageManager
+            val action = android.content.Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            val settingsPkgs = LinkedHashSet<String>().apply {
+                add(AdbDebug.COMPONENT_PACKAGE)
+                add("com.ecarx.settings")
+                runCatching {
+                    pm.queryIntentActivities(action, 0).forEach { add(it.activityInfo.packageName) }
+                }
             }
+            clearSettingsBackground(app, settingsPkgs)
+            runCatching {
+                val backend = AndroidAdbBackend(app)
+                if (backend.readSetting(AdbDebug.SETTING_DEV) != "1") {
+                    backend.writeSetting(AdbDebug.SETTING_DEV, "1")
+                }
+                if (backend.componentAvailable()) {
+                    backend.writeComponentState(AdbDebug.COMPONENT_STATE_ENABLED)
+                }
+            }
+            val flag = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+            val candidates = ArrayList<android.content.Intent>()
+            runCatching {
+                pm.queryIntentActivities(action, 0).forEach { ri ->
+                    candidates.add(
+                        android.content.Intent(action)
+                            .setComponent(ComponentName(ri.activityInfo.packageName, ri.activityInfo.name))
+                            .addFlags(flag),
+                    )
+                }
+            }
+            candidates.add(android.content.Intent(action).addFlags(flag))
+            candidates.add(
+                android.content.Intent().setComponent(
+                    ComponentName(AdbDebug.COMPONENT_PACKAGE, AdbDebug.COMPONENT_ACTIVITY),
+                ).addFlags(flag),
+            )
+            candidates.add(
+                android.content.Intent().setComponent(
+                    ComponentName(AdbDebug.COMPONENT_PACKAGE, "com.android.settings.DevelopmentSettings"),
+                ).addFlags(flag),
+            )
+            candidates.add(android.content.Intent(Settings.ACTION_SETTINGS).addFlags(flag))
+            for (intent in candidates) {
+                val launched = runCatching {
+                    if (intent.component == null && intent.resolveActivity(pm) == null) return@runCatching false
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (launched) {
+                    Logx.i(LogTags.SYS, "打开开发者选项", "component" to (intent.component?.flattenToShortString() ?: intent.action.orEmpty()))
+                    return true
+                }
+            }
+            Logx.w(LogTags.SYS, "打开开发者选项失败", "tried" to candidates.size)
+            return false
+        }
+
+        /** 跳转前杀掉设置类后台任务，避免旧设置页挡住开发者选项。 */
+        private fun clearSettingsBackground(app: Context, packages: Set<String>) {
+            val recents = RecentTasks(app)
+            var removed = 0
+            runCatching {
+                recents.list(24).forEach { task ->
+                    if (task.pkg in packages && recents.close(task)) removed++
+                }
+            }
+            var stopped = 0
+            packages.forEach { pkg ->
+                if (AppManager.forceStop(app, pkg)) stopped++
+            }
+            Logx.i(
+                LogTags.SYS,
+                "开发者选项前清理设置任务",
+                "pkgs" to packages.joinToString(),
+                "removedTasks" to removed,
+                "forceStopped" to stopped,
+            )
         }
 
         /** 设备策略是否禁止开启调试。 */

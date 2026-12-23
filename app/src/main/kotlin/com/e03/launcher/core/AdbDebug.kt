@@ -58,8 +58,17 @@ object AdbDebug {
     /** 系统属性：重启 adbd 用的 init 属性。 */
     const val PROP_CTL_RESTART = "ctl.restart"
 
+    /** 系统属性：停止 adbd 用的 init 属性。 */
+    const val PROP_CTL_STOP = "ctl.stop"
+
     /** 无线调试端口（APK 用的就是 5555）。 */
     const val WIRELESS_PORT = "5555"
+
+    /**
+     * 关闭无线监听时写入的端口值（抄 uni-adb-bridge / BridgeController：
+     * 空字符串在部分 ROM/模拟器上不会让 adbd 停听，必须写 `-1`）。
+     */
+    const val WIRELESS_DISABLE_PORT = "-1"
 
     // ------------------------------------------------------------------ 组件 / 权限
 
@@ -620,35 +629,79 @@ class AdbController(
     fun enableUsbSession(): AdbOutcome {
         val debug = enableDebug()
         if (!debug.ok) return debug
+        requireSame("1", backend.readSetting(AdbDebug.SETTING_ADB), AdbDebug.SETTING_ADB)
         val usb = enableUsb()
-        if (!usb.ok) {
-            return AdbOutcome(false, "调试开关已开启；USB 接口请求未完成", usb.detail)
-        }
         sleeper(AdbDebug.USB_AFTER_ENABLE_SETTLE_MS)
-        return AdbOutcome(
-            true,
-            "调试开关已开启并回读确认；USB 接口已请求激活。",
-            "电脑是否识别仍需验证。",
-        )
+        // 开关真假以回读 adb_enabled 为准；USB 功能位失败单独说明，不再冒充整体失败却已写入
+        val adbOn = backend.readSetting(AdbDebug.SETTING_ADB) == "1"
+        if (!adbOn) {
+            return AdbOutcome(false, "USB 调试未生效", "adb_enabled 回读不是 1")
+        }
+        return if (usb.ok) {
+            AdbOutcome(true, "USB 调试已开启", "adb_enabled=1，已回读确认")
+        } else {
+            AdbOutcome(true, "USB 调试已开启", "adb_enabled=1；USB 功能位请求未完成：${usb.detail.ifEmpty { usb.title }}")
+        }
     }
 
     /**
-     * 完整链路之二：开调试开关 + 切无线端口（5555）+ 等端口起来。
+     * 关闭 USB 调试：只写 `adb_enabled=0` 并回读确认。
      *
-     * 真车上 adbd 可能只写 `adb_enabled` 不会起来（见 [AdbAutoStart] 注释）；
-     * 端口未监听时与自动链路一致：借一次 USB 功能位切换点火，再切端口等监听。
-     * 最终仍未监听要如实返回失败，不能把「写了属性」当成「无线可用」。
+     * 与无线开关解耦：Android 改 `adb_enabled=0` 时会顺手停掉 adbd，导致 5555 一起黑；
+     * 所以若关闭前无线正在监听，写完后只把 5555 监听重新拉起（不改 USB 开关状态本身）。
+     */
+    fun disableUsbSession(): AdbOutcome {
+        return try {
+            val wirelessWasOn = backend.portOpen()
+            writeSettingChecked(AdbDebug.SETTING_ADB, "0")
+            sleeper(600)
+            requireSame("0", backend.readSetting(AdbDebug.SETTING_ADB), AdbDebug.SETTING_ADB)
+            // 只清调试快照里的 adb 记录语义；不动端口/USB 功能位快照
+            store.clearDebug()
+            var wirelessStillOn = false
+            if (wirelessWasOn) {
+                if (!backend.portOpen()) {
+                    backend.writeProperty(AdbDebug.PROP_SERVICE_PORT, AdbDebug.WIRELESS_PORT)
+                    restartAdbd()
+                }
+                wirelessStillOn = waitForPort(true)
+                if (!wirelessStillOn) {
+                    backend.writeProperty(AdbDebug.PROP_SERVICE_PORT, AdbDebug.WIRELESS_PORT)
+                    restartAdbd()
+                    wirelessStillOn = waitForPort(true)
+                }
+            }
+            val still = backend.readSetting(AdbDebug.SETTING_ADB)
+            if (still != "0") {
+                return AdbOutcome(false, "关闭 USB 调试失败", "回读仍为 ${still ?: "<空>"}（与开发者选项不一致）")
+            }
+            AdbOutcome(
+                true,
+                "USB 调试已关闭",
+                "adb_enabled=0；" + if (wirelessWasOn) {
+                    "无线 5555 " + if (wirelessStillOn) "仍在监听" else "未能保持监听"
+                } else {
+                    "无线未开启"
+                },
+            )
+        } catch (t: Throwable) {
+            AdbOutcome(false, "关闭 USB 调试失败", AdbDiagnostics.describe(t))
+        }
+    }
+
+    /**
+     * 开启无线 ADB：端口切 5555 + 重启 adbd，不改 `adb_enabled` 开关。
+     *
+     * 端口起不来再借 USB 功能位点火（与自动链路一致）；USB 调试开关保持用户原样。
      */
     fun enableWirelessSession(): AdbOutcome {
-        val debug = enableDebug()
-        if (!debug.ok) return debug
         var port = enableWireless()
         if (!port.ok) return port
         if (waitForPort(true)) {
             return AdbOutcome(
                 true,
                 "无线 ADB 已开启",
-                "调试开关已开启；端口已切到 ${AdbDebug.WIRELESS_PORT}；本机 5555 接受连接。",
+                "端口已切到 ${AdbDebug.WIRELESS_PORT}；本机 5555 接受连接。",
             )
         }
         if (backend.canManageUsb()) {
@@ -660,7 +713,7 @@ class AdbController(
                     return AdbOutcome(
                         true,
                         "无线 ADB 已开启",
-                        "调试开关已开启；经 USB 功能位点火后端口 ${AdbDebug.WIRELESS_PORT} 已接受连接。",
+                        "经 USB 功能位点火后端口 ${AdbDebug.WIRELESS_PORT} 已接受连接。",
                     )
                 }
             }
@@ -669,7 +722,7 @@ class AdbController(
         return AdbOutcome(
             false,
             "无线 ADB 未生效",
-            "端口已设为 ${AdbDebug.WIRELESS_PORT}，但本机 5555 未接受连接（adbd=${adbd.ifEmpty { "<空>" }}）；可点「开启 USB 调试」后再试。",
+            "端口已设为 ${AdbDebug.WIRELESS_PORT}，但本机 5555 未接受连接（adbd=${adbd.ifEmpty { "<空>" }}）。",
         )
     }
 
@@ -684,7 +737,14 @@ class AdbController(
         val original = snapshot.service.ifEmpty { snapshot.persist }
         val outcome = restoreWireless()
         if (!outcome.ok) return outcome
-        waitForPort(original == AdbDebug.WIRELESS_PORT)
+        val shouldListen = original == AdbDebug.WIRELESS_PORT
+        if (!shouldListen) {
+            sleeper(1200)
+            if (backend.portOpen()) {
+                backend.writeProperty(AdbDebug.PROP_CTL_STOP, "adbd")
+            }
+        }
+        waitForPort(shouldListen)
         return AdbOutcome(
             true,
             "原端口属性已恢复",
@@ -693,13 +753,66 @@ class AdbController(
     }
 
     /**
+     * 关闭无线 ADB（照抄 uni-adb-bridge [BridgeController.apply(false)]）：
+     * 1) 有快照先按快照恢复；
+     * 2) 恢复失败或仍在监听 → 强制 `service.adb.tcp.port=-1` + 重启 adbd；
+     * 3) 无快照直接走 `-1`。空字符串关不掉 MuMu/部分 ROM 的 5555。
+     * 最终仍监听则如实失败，不假成功。
+     */
+    fun disableWirelessSession(): AdbOutcome {
+        return try {
+            var restored = false
+            if (store.loadPort() != null) {
+                restored = runCatching {
+                    restoreWirelessSession().ok
+                }.getOrDefault(false)
+            }
+            if (!restored || backend.portOpen()) {
+                forceDisableWirelessPort()
+            }
+            waitForPort(false)
+            if (backend.portOpen()) {
+                return AdbOutcome(
+                    false,
+                    "无线 ADB 未关闭",
+                    "已写 ${AdbDebug.WIRELESS_DISABLE_PORT} 并重启 adbd，但本机 5555 仍在监听",
+                )
+            }
+            AdbOutcome(true, "无线 ADB 已关闭", "本机 5555 未接受连接")
+        } catch (t: Throwable) {
+            AdbOutcome(false, "关闭无线 ADB 失败", AdbDiagnostics.describe(t))
+        }
+    }
+
+    /** 强制停听：`service.adb.tcp.port=-1`（+ 清掉 persist 5555）再重启 adbd。 */
+    private fun forceDisableWirelessPort() {
+        backend.writeProperty(AdbDebug.PROP_SERVICE_PORT, AdbDebug.WIRELESS_DISABLE_PORT)
+        if (backend.readProperty(AdbDebug.PROP_PERSIST_PORT) == AdbDebug.WIRELESS_PORT) {
+            backend.writeProperty(AdbDebug.PROP_PERSIST_PORT, "")
+        }
+        restartAdbd()
+        sleeper(1200)
+        // 模拟器（MuMu）的 adbd 忽略 -1，只要进程在就仍监听 5555；停服务才是真的关
+        if (backend.portOpen()) {
+            backend.writeProperty(AdbDebug.PROP_CTL_STOP, "adbd")
+        }
+    }
+
+    /**
      * 等端口状态翻转（轮询 [AdbDebug.PORT_WAIT_ROUNDS] 次）。
+     *
+     * adbd 重启瞬间端口会短暂断开，必须连续两次读到目标状态才算稳定。
      *
      * @return true = 在等待窗口内达到了目标状态
      */
     fun waitForPort(expected: Boolean): Boolean {
+        var streak = 0
         for (i in 0 until AdbDebug.PORT_WAIT_ROUNDS) {
-            if (backend.portOpen() == expected) return true
+            if (backend.portOpen() == expected) {
+                if (++streak >= 2) return true
+            } else {
+                streak = 0
+            }
             sleeper(AdbDebug.PORT_WAIT_INTERVAL_MS)
         }
         return false
@@ -743,8 +856,8 @@ class AdbController(
      * 「先打开 ADB → 再立刻关掉」：adbd 刚被拉起来就停了，
      * 无线那条也因此始终等不到 5555 监听。
      *
-     * 现在的规则：**既然是在开调试，最终状态必须含 ADB 位**
-     * （`adb_enabled` 被显式关掉时才反过来去掉 ADB 位）。
+     * 现在的规则：**在开调试或无线 5555 仍要监听时，最终状态必须含 ADB 位**
+     * （`adb_enabled=0` 且无线端口也已关闭时才反过来去掉 ADB 位）。
      * 光有 `current` 这个值本身会丢信息，所以真要改动前先补一份 USB 快照，
      * 让「恢复 USB 接口」能退回原值。
      */
@@ -757,8 +870,13 @@ class AdbController(
         }
         val current = backend.usbFunctions()
         val adbFunction = backend.usbAdbFunction()
-        // 读不到就当「调试开着」：宁可把 ADB 位留下，也不要在回读偶发失败时把调试通道关掉。
-        val debugOn =
+        val wirelessOn = runCatching {
+            val effective = backend.readProperty(AdbDebug.PROP_SERVICE_PORT)
+                .ifEmpty { backend.readProperty(AdbDebug.PROP_PERSIST_PORT) }
+            effective == AdbDebug.WIRELESS_PORT
+        }.getOrDefault(false)
+        // 读不到就当「调试开着」；无线 5555 仍在监听时也要保留 ADB 位，否则 adbd 起来又停。
+        val debugOn = wirelessOn ||
             runCatching { backend.readSetting(AdbDebug.SETTING_ADB) }.getOrNull() != "0"
         val target =
             if (debugOn) current or adbFunction

@@ -439,7 +439,8 @@ class SettingsCenter(
         }
         // 内容较多的页（360 / 云端应用 / 关于 / 日夜 / 壁纸）：内容区可上下滚动（标题固定，仅裁剪标题下方区域）
         if (selectedKey == "boot" || selectedKey == "cluster" || selectedKey == "p360" || selectedKey == "apkstore" || selectedKey == "about" ||
-            selectedKey == "daynight" || selectedKey == "wallpaper" || selectedKey == "lan" || selectedKey == "hvac" || selectedKey == "usbfiles"
+            selectedKey == "daynight" || selectedKey == "wallpaper" || selectedKey == "lan" || selectedKey == "hvac" || selectedKey == "usbfiles" ||
+            selectedKey == "adb"
         ) {
             val tasks = if (selectedKey == "boot") ScheduledTasks.load(prefs) else emptyList()
             rightMaxScroll = when (selectedKey) {
@@ -448,6 +449,7 @@ class SettingsCenter(
                 "p360" -> camera360ScrollMax()
                 "hvac" -> hvacScrollMax()
                 "usbfiles" -> usbScrollMax()
+                "adb" -> 80f
                 "apkstore" -> apkStoreScrollMax()
                 "about" -> 0f
                 "daynight" -> dayNightScrollMax()
@@ -466,6 +468,7 @@ class SettingsCenter(
                 "p360" -> drawCamera360(c)
                 "hvac" -> drawAutoHvac(c)
                 "usbfiles" -> drawUsbFiles(c)
+                "adb" -> drawAdb(c)
                 "apkstore" -> drawApkStore(c)
                 "about" -> drawAbout(c)
                 "daynight" -> drawDayNight(c)
@@ -3542,11 +3545,12 @@ class SettingsCenter(
 
     private fun drawAdb(c: Canvas) {
         val p = Skin.pal
-        val state = adbState ?: AdbBridge.AdbRuntime.state(context).also { adbState = it }
-        val support = adbSupport ?: AdbBridge.AdbRuntime.support(context).also { adbSupport = it }
+        // 每次绘制回读系统，禁止缓存造成「开关关了、开发者选项还开着」的自欺欺人
+        val state = AdbBridge.AdbRuntime.state(context).also { adbState = it }
+        val support = AdbBridge.AdbRuntime.support(context).also { adbSupport = it }
         val command = AdbDiagnostics.connectCommand(state.localIp)
-        section(c, "联调连接（电脑与车机连同一 Wi-Fi / 热点）", 166f)
-        group(c, 186f, 284f)
+        section(c, "联调连接", 166f)
+        group(c, 186f, 268f)
         Ui.text(
             c,
             command.ifEmpty { "adb connect <车机IP>:${AdbDebug.WIRELESS_PORT}" },
@@ -3556,54 +3560,77 @@ class SettingsCenter(
         )
         val copyRect = Ui.rect(1694f, 204f, 1840f, 242f)
         Ui.pill(c, copyRect, p.accentSoft, p.stroke)
-        Ui.text(c, "复制命令", copyRect.centerX(), copyRect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
+        Ui.text(c, "复制", copyRect.centerX(), copyRect.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
         hit(copyRect) { copyAdbCommand() }
         val ready = state.portOpen
-        val statusText = when {
-            ready && command.isNotEmpty() -> "● 可连接：本机 ${AdbDebug.WIRELESS_PORT} 已监听，电脑执行上面的命令即可"
-            ready -> "● 本机 ${AdbDebug.WIRELESS_PORT} 已监听，但未获取到局域网 IP（请连接 Wi-Fi / 开启热点）"
-            else -> "○ 未就绪：本机 ${AdbDebug.WIRELESS_PORT} 未监听，点下方「开启无线 ADB」一键开启"
+        Ui.text(
+            c,
+            if (ready) "● 5555 已监听" else "○ 5555 未监听",
+            482f, 252f, 18f,
+            if (ready) p.accentLight else p.textFaint,
+        )
+
+        // 精简状态：只留判定开关真假所需的行
+        section(c, "状态", 300f)
+        group(c, 318f, 470f)
+        valueRow(c, 350f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台")
+        valueRow(c, 386f, "USB 调试", AdbDiagnostics.settingLabel(state.adbSetting))
+        valueRow(c, 422f, "无线 5555", if (state.portOpen) "监听中" else "未监听")
+        valueRow(c, 458f, "前置检查", support.reason)
+
+        val usbOn = state.adbSetting == "1"
+        // 只认真实监听，避免 port 属性残留 5555 却未监听时开关显示「开」（假状态）
+        val wirelessOn = state.portOpen
+        section(c, "开关", 502f)
+        group(c, 520f, 656f)
+        switchRow(c, 556f, "USB 调试", usbOn) { on ->
+            if (on == usbOn) return@switchRow
+            if (on) runAdbAction("开启 USB 调试") { it.enableUsbSession() }
+            else runAdbAction("关闭 USB 调试") { it.disableUsbSession() }
         }
-        Ui.text(c, Ui.fitText(statusText, 18f, 1340f), 482f, 262f, 18f, if (ready) p.accentLight else p.textFaint)
-        section(c, "当前状态", 306f)
-        group(c, 322f, 630f)
-        valueRow(c, 348f, "身份", "uid ${state.uid}" + if (state.platformSigned) " · 平台签名" else " · 非平台签名")
-        valueRow(c, 384f, "开发者选项", AdbDiagnostics.settingLabel(state.devSetting))
-        valueRow(c, 420f, "USB 调试", AdbDiagnostics.settingLabel(state.adbSetting))
-        valueRow(c, 456f, "ADB 服务", state.adbdService.ifEmpty { "<空>" })
-        valueRow(c, 492f, "无线端口", state.wirelessPort.ifEmpty { "未配置" })
-        valueRow(c, 528f, "本机 ${AdbDebug.WIRELESS_PORT}", if (state.portOpen) "接受连接" else "未接受连接")
-        valueRow(c, 564f, "恢复记录", state.restoreSummary)
-        valueRow(c, 600f, "前置检查", support.reason)
-        section(c, "自动开关", 654f)
-        group(c, 672f, 820f)
-        switchRow(c, 706f, "开机自动开启 USB 调试", prefs.adbAuto) { on ->
+        line(c, 590f)
+        switchRow(c, 624f, "无线 ADB（5555）", wirelessOn) { on ->
+            if (on == wirelessOn) return@switchRow
+            if (on) runAdbAction("开启无线 ADB") { it.enableWirelessSession() }
+            else runAdbAction("关闭无线 ADB") { it.disableWirelessSession() }
+        }
+
+        section(c, "开机自动", 688f)
+        group(c, 706f, 830f)
+        switchRow(c, 742f, "开机开 USB 调试", prefs.adbAuto) { on ->
             prefs.adbAuto = on
-            if (on) runAdbAction("自动 ADB") { it.enableUsbSession() }
+            if (on) runAdbAction("开机自动 · USB") { it.enableUsbSession() }
             invalidate()
         }
-        line(c, 740f)
-        switchRow(c, 774f, "开机自动开启无线 ADB（5555）", prefs.adbWirelessAuto) { on ->
+        line(c, 776f)
+        switchRow(c, 808f, "开机开无线 ADB", prefs.adbWirelessAuto) { on ->
             prefs.adbWirelessAuto = on
-            if (on) runAdbAction("无线 ADB 自启") { it.enableWirelessSession() }
+            if (on) runAdbAction("开机自动 · 无线") { it.enableWirelessSession() }
             invalidate()
         }
-        section(c, "操作", 838f)
-        group(c, 854f, 936f)
-        buttonRow(c, 872f, listOf(
-            "开启 USB 调试" to { runAdbAction("开启 USB 调试") { it.enableUsbSession() } },
-            "开启无线 ADB" to { runAdbAction("开启无线 ADB") { it.enableWirelessSession() } },
+
+        section(c, "操作", 862f)
+        group(c, 880f, 968f)
+        buttonRow(c, 904f, listOf(
             "恢复全部设置" to { runAdbAction("恢复全部设置") { it.restoreAll() } },
-            "刷新状态" to { refreshAdbState() },
+            "刷新" to { refreshAdbState() },
             "开发者选项" to {
-                if (!AdbBridge.AdbRuntime.openDevSettings(context)) toast("打不开原生开发者选项页")
+                Thread({
+                    val ok = AdbBridge.AdbRuntime.openDevSettings(context.applicationContext)
+                    post {
+                        adbLast = if (ok) "已打开开发者选项" else "打不开开发者选项页"
+                        toast(adbLast)
+                        invalidate()
+                    }
+                }, "adb-dev-settings").apply { isDaemon = true }.start()
             },
         ))
+        // 只保留一条操作结果
         if (adbLast.isNotEmpty()) {
-            Ui.text(c, Ui.fitText(adbLast, 18f, 1370f), 460f, 958f, 18f, p.accentLight)
+            Ui.text(c, Ui.fitText(adbLast, 20f, 1400f), 460f, 1000f, 20f, p.accentLight, bold = true)
+        } else if (!support.ok) {
+            Ui.text(c, Ui.fitText(support.reason, 18f, 1400f), 460f, 1000f, 18f, p.warn)
         }
-        Ui.text(c, "无线 ADB 开启期间，同网段任何设备都能连上车机；不用时请「恢复全部设置」。", 460f, 986f, 18f, p.textFaint)
-        Ui.text(c, "需要 system 包（平台签名 + uid 1000）；普通包只能查看状态。", 460f, 1012f, 18f, p.textFaint)
     }
 
     private fun copyAdbCommand() {
@@ -3637,15 +3664,29 @@ class SettingsCenter(
     }
 
     private fun runAdbAction(action: String, block: (AdbController) -> AdbOutcome) {
+        val supportNow = adbSupport ?: AdbBridge.AdbRuntime.support(context).also { adbSupport = it }
+        if (!supportNow.ok) {
+            adbLast = "$action 被拒绝 — ${supportNow.reason}"
+            toast(adbLast)
+            invalidate()
+            return
+        }
         toast("$action…")
         Thread({
             val outcome = runCatching { block(AdbBridge.AdbRuntime.controller(context.applicationContext)) }
                 .getOrElse { AdbOutcome(false, "$action 失败", AdbDiagnostics.describe(it)) }
             AdbBridge.AdbRuntime.logOutcome(action, outcome)
+            val nextState = runCatching { AdbBridge.AdbRuntime.state(context.applicationContext) }.getOrNull()
+            val nextSupport = runCatching { AdbBridge.AdbRuntime.support(context.applicationContext) }.getOrNull()
             post {
-                adbState = null
-                adbSupport = null
-                adbLast = if (outcome.detail.isEmpty()) outcome.title else "${outcome.title} — ${outcome.detail}"
+                adbState = nextState
+                adbSupport = nextSupport
+                // 结果只留标题；失败时带一句 detail，避免长文糊屏
+                adbLast = if (outcome.ok || outcome.detail.isEmpty()) {
+                    outcome.title
+                } else {
+                    "${outcome.title}（${outcome.detail.take(80)}）"
+                }
                 toast(outcome.title)
                 invalidate()
             }
@@ -3755,6 +3796,24 @@ class SettingsCenter(
         Ui.text(c, label, 460f, y, 23f, p.text)
         iosSwitch(c, y, value)
         hit(Ui.rect(460f, y - 24f, 1860f, y + 24f)) { onChange(!value) }
+    }
+
+    /** iOS Settings 行：标题 + 副文案 + 右侧「开/关」+ 开关（状态一眼可读）。 */
+    private fun switchRowDetailed(
+        c: Canvas,
+        y: Float,
+        title: String,
+        subtitle: String,
+        value: Boolean,
+        onChange: (Boolean) -> Unit,
+    ) {
+        val p = Skin.pal
+        Ui.text(c, title, 460f, y - 10f, 23f, p.text, bold = true)
+        Ui.text(c, subtitle, 460f, y + 18f, 16f, p.textDim)
+        val state = if (value) "开" else "关"
+        Ui.text(c, state, 1768f, y, 20f, if (value) p.accentLight else p.textFaint, bold = true, align = Ui.Align.RIGHT)
+        iosSwitch(c, y, value)
+        hit(Ui.rect(460f, y - 36f, 1860f, y + 36f)) { onChange(!value) }
     }
 
     private fun valueRow(c: Canvas, y: Float, label: String, value: String, clickable: Boolean = false, onClick: (() -> Unit)? = null) {

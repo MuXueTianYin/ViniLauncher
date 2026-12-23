@@ -1,0 +1,76 @@
+e03-launcher v0.26.28 验证
+日期：2026-12-23
+环境：MuMu 实例 4（Android 12 / API 32，1600×900，127.0.0.1:16512），system 包 0.26.28-system，userId=1000
+
+一、问题根因（MuMu 实测）
+1. 原生开发者选项把 USB 调试开关存在镜像键 adb_enabled_nemu，标准键 adb_enabled 仍是旧值；
+   我们此前只读写 adb_enabled，导致页面开关与原生设置对不上（假开关）。
+2. 关闭 USB 写入 adb_enabled=0 后，系统会停 adbd，5555 随之断开；旧逻辑/旧 UI 把它当成
+   「无线也关了」，错误关联；且 disableUsbSession 只在 250ms 时检查一次，存在异步停 adbd 竞态。
+3. 关闭无线写 service.adb.tcp.port=-1 + 重启 adbd；MuMu 的 adbd 只要进程存在就仍监听 5555，
+   且 waitForPort(false) 在重启间隙读到一次未监听就返回成功，随后 adbd 又被拉起 -> 页面仍开、
+   底部却提示已关闭。
+
+二、本次修复
+- AdbBridge.AndroidAdbBackend
+  - SETTING_ADB/SETTING_DEV 写入按 AOSP 用 Settings.Global.putInt；读取用 getString 兼容文本存储。
+  - 仅当镜像键 adb_enabled_nemu 存在时：读取时以镜像值为准同步回 adb_enabled；
+    写入 adb_enabled 后同步镜像键（真车无该键不受影响）。
+- AdbDebug.AdbController
+  - disableUsbSession：写 adb_enabled=0 后等 600ms 再回读；关闭前无线在监听时，若 adbd 已被系统停掉，
+    重新写 service.adb.tcp.port=5555 并重启 adbd，失败重试一次，确保 USB 关不连带关无线。
+  - restartAdbd：无线端口 5555 仍要监听时保留 USB ADB 功能位，只有 adb_enabled=0 且无线端口也没了才去掉。
+  - enableWirelessSession：不写 adb_enabled/development_settings_enabled（无线开不改变 USB 开关）。
+  - forceDisableWirelessPort：写 service.adb.tcp.port=-1、清 persist 5555、重启 adbd；
+    等待 1200ms 后若 5555 仍监听（MuMu adbd 忽略 -1），写 ctl.stop=adbd 停服务。
+  - waitForPort：连续两次读到目标状态才算稳定，避免 adbd 重启间隙误判。
+  - restoreWirelessSession：恢复到的原端口不是 5555 时，若仍监听同样停 adbd。
+- SettingsCenter.drawAdb：每次绘制重新回读系统状态；USB 开关看 adb_enabled，无线开关看 5555 真实监听。
+
+三、单测与构建
+命令：gradlew.bat --offline :app:testDebugUnitTest :app:assembleSystem
+结果：BUILD SUCCESSFUL；全仓 143 tests / 0 failed（AdbDebugTest 新增：
+  wirelessSession_whenAdbdIgnoresDisablePort_stopsAdbd、
+  restoreWireless_toDisabledSnapshot_stopsAdbdWhenPortStaysListening；
+
+  disableUsb_doesNotTouchWirelessPortOrUsbFunctions、
+  enableWirelessWithUsbDebugOff_keepsUsbSwitchOff 等）。
+安装：adb -s 127.0.0.1:16512 install -r app/build/outputs/apk/system/viniLauncher.apk
+核对：versionName=0.26.28-system，userId=1000。
+
+四、MuMu 真机联调结果（v0.26.28-system）
+1) 原生开关 -> 应用同步
+   - 原生开发者选项打开 USB 调试并点「确定」后：adb_enabled_nemu=1，adb_enabled=0；
+     回到桌面打开设置→ADB 调试：adb_enabled=1，页面 USB 调试=开启、无线 5555=监听中。
+2) 关 USB 不关无线（无线原本开启）
+   - 操作前：adb_enabled=1，adb_enabled_nemu=1，port=5555，5555 监听。
+   - 点 USB 开关关闭后：adb_enabled=0，adb_enabled_nemu=0，development_settings_enabled=1，
+     adbd=running，service.adb.tcp.port=5555，ss 显示 LISTEN :5555，host adb 仍可连接。
+   - 页面：USB 调试开关关、无线 ADB 开关开；状态「USB 调试 关闭 / 无线 5555 监听中」；
+     提示「USB 调试已关闭」。
+   - 原生开发者选项强停重开后：USB 调试 switch checked=false，「使用开发者选项」仍为开；
+     与我们的 adb_enabled=0 一致。
+3) 关无线（USB 已关）
+   - 点无线开关关闭后：adbd=stopped，service.adb.tcp.port=-1，ss 无 :5555，
+     adb_enabled=0 / adb_enabled_nemu=0 未变。
+   - 页面：USB 关、无线关；状态「5555 未监听」；提示「无线 ADB 已关闭」。
+4) USB 关时单独开无线
+   - 点无线开关开启后：adbd=running，service.adb.tcp.port=5555，5555 监听；
+     adb_enabled=0 / adb_enabled_nemu=0 保持关闭。
+   - 页面：USB 调试=关闭、无线 5555=监听中/开关开。
+5) 无线开时开/关 USB
+   - 开 USB：adb_enabled=1、adb_enabled_nemu=1，port=5555 与监听保持。
+   - 关 USB：adb_enabled=0、adb_enabled_nemu=0，adbd=running，port=5555，5555 仍监听。
+6) 全部恢复
+   - 用 App 开 USB 建立快照后点「恢复全部设置」：
+     adb_enabled=0 / adb_enabled_nemu=0，adbd=stopped，port=-1，无 :5555，快照清空；
+     页面 USB 关、无线关、5555 未监听，提示「全部设置已恢复」。
+7) 收尾状态
+   - 通过 App 重新开启 USB + 无线：adb_enabled=1 / adb_enabled_nemu=1，dev=1，
+     adbd=running，port=5555，host 127.0.0.1:16512 在线。
+   - MuMu 未安装 com.tencent.wecarflow，本轮未改动该包状态。
+
+五、说明与未验证项
+- 真车 E03 本轮未连接实测；E03 Android 10 走 AOSP 端口属性路径（-1 即不监听），
+  不依赖 MuMu 的 ctl.stop 兜底；恢复/关闭无线在真车上的表现仍需下一轮实车复测。
+- 本地测试截图位于 .screenshots/（已 gitignore，不入库）。
