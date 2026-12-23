@@ -12,8 +12,9 @@ import java.util.Locale
 
 /**
  * U 盘 / 可移动存储浏览（零第三方依赖）。
- * 优先 [StorageManager.getStorageVolumes]，再兜底扫 `/storage`、`/mnt/media_rw`。
+ * 优先 [StorageManager.getStorageVolumes]，再兜底浅枚举 `/storage`、`/mnt/media_rw`（不递归）。
  * 仅列可读目录；删除/安装由调用方二次确认。
+ * 无 BroadcastReceiver / StorageEventListener：由 UI 显式调用 [volumes]/[list]，避免后台 IO。
  */
 object UsbStorage {
     data class Volume(

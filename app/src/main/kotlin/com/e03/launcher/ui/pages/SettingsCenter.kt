@@ -214,6 +214,7 @@ class SettingsCenter(
     private var usbEntries: List<UsbStorage.Entry> = emptyList()
     private var usbLoading = false
     private var usbBusy = false
+    private var usbScanned = false // 仅手动刷新后为 true；禁止 draw 循环自动扫盘
     private var usbScroll = 0f
     private var usbMaxScroll = 0f
     private var usbDeleteTarget: UsbStorage.Entry? = null
@@ -2523,13 +2524,16 @@ class SettingsCenter(
     }
 
     // ---------------------------------------------------------------- U盘文件
+    // 性能不变量：禁止 draw / 进页 / 定时器 / MEDIA_* 广播触发扫盘；
+    // 仅「扫描 U 盘 / 刷新 / 打开目录 / 删除后重列」显式动作碰 IO；usbLoading 单飞。
 
     private fun usbScrollMax(): Float {
+        if (usbVolumes.isEmpty()) return 0f
         val rowH = 72f
         val gap = 8f
-        val listTop = 424f
+        val listTop = 384f
         val n = max(1, usbEntries.size)
-        val contentEnd = listTop + n * (rowH + gap) + 80f
+        val contentEnd = listTop + n * (rowH + gap) + 100f
         return (contentEnd - (rightPanel.bottom - 12f)).coerceAtLeast(0f)
     }
 
@@ -2541,6 +2545,7 @@ class SettingsCenter(
             val vols = runCatching { UsbStorage.volumes(context.applicationContext) }.getOrDefault(emptyList())
             post {
                 usbVolumes = vols
+                usbScanned = true
                 if (vols.isEmpty()) {
                     usbVolumeIdx = 0
                     usbDir = null
@@ -2561,6 +2566,7 @@ class SettingsCenter(
     }
 
     private fun openUsbDir(dir: File) {
+        if (usbLoading) return
         val root = usbVolumes.getOrNull(usbVolumeIdx)?.root ?: return
         if (!UsbStorage.isUnderVolume(dir, root)) {
             toast("路径不在当前 U 盘内")
@@ -2583,39 +2589,54 @@ class SettingsCenter(
 
     private fun drawUsbFiles(c: Canvas) {
         val p = Skin.pal
-        if (usbVolumes.isEmpty() && !usbLoading) refreshUsbVolumes()
-        section(c, "可移动存储", 166f)
-        group(c, 186f, 320f)
-        if (usbLoading && usbVolumes.isEmpty()) {
-            Ui.text(c, "正在扫描 U 盘…", 460f, 250f, 22f, p.textDim)
-        } else if (usbVolumes.isEmpty()) {
-            Ui.text(c, "未检测到 U 盘", 460f, 240f, 24f, p.text, bold = true)
-            Ui.text(c, "插入 U 盘后点「刷新」。仅列出可移动卷，不含内部存储。", 460f, 278f, 18f, p.textDim)
-        } else {
-            val labels = usbVolumes.map { it.label }
-            chipRow(c, 220f, "卷", labels, usbVolumeIdx.coerceIn(0, labels.lastIndex)) { idx ->
-                usbVolumeIdx = idx
-                openUsbDir(usbVolumes[idx].root)
-            }
-            line(c, 250f)
-            val path = usbDir?.absolutePath ?: usbVolumes[usbVolumeIdx].root.absolutePath
-            valueRow(c, 280f, "当前路径", Ui.fitText(path, 18f, 900f))
+        val cx = 1158f
+        if (usbVolumes.isEmpty()) {
+            drawUsbIdleOrEmpty(c, cx)
+            drawUsbDeleteSheet(c)
+            return
         }
-        button(c, 460f, 336f, "刷新", 120f) { refreshUsbVolumes(resetPath = false) }
+
+        // —— Finder 式工具栏：卷 + 路径 + 刷新/上级 ——
+        section(c, "可移动磁盘", 166f)
+        group(c, 186f, 328f)
+        val labels = usbVolumes.map { it.label }
+        chipRow(c, 220f, "卷", labels, usbVolumeIdx.coerceIn(0, labels.lastIndex)) { idx ->
+            usbVolumeIdx = idx
+            openUsbDir(usbVolumes[idx].root)
+        }
+        line(c, 252f)
         val root = usbVolumes.getOrNull(usbVolumeIdx)?.root
         val parent = usbDir?.parentFile
-        if (root != null && usbDir != null && parent != null && UsbStorage.isUnderVolume(parent, root)) {
-            button(c, 600f, 336f, "上级", 120f) { openUsbDir(parent) }
+        val canUp = root != null && usbDir != null && parent != null && UsbStorage.isUnderVolume(parent, root)
+        val refreshW = Ui.textWidth(if (usbLoading) "扫描中…" else "刷新", 21f, bold = true) + 40f
+        val upW = if (canUp && !usbLoading) 120f else 0f
+        val actionsLeft = 1856f - refreshW - if (upW > 0f) upW + 12f else 0f
+        val path = usbDir?.absolutePath ?: usbVolumes[usbVolumeIdx].root.absolutePath
+        val pathMax = (actionsLeft - 560f).coerceAtLeast(200f)
+        Ui.text(c, "位置", 460f, 292f, 18f, p.textDim)
+        Ui.text(c, Ui.fitText(path, 20f, pathMax), 540f, 292f, 20f, p.text)
+        var actionX = actionsLeft
+        if (canUp && !usbLoading) {
+            button(c, actionX, 268f, "上级", upW) { openUsbDir(parent!!) }
+            actionX += upW + 12f
         }
-        if (usbBusy) Ui.text(c, "处理中…", 760f, 360f, 18f, p.warn)
+        if (!usbLoading) {
+            button(c, actionX, 268f, "刷新", refreshW) { refreshUsbVolumes(resetPath = false) }
+        } else {
+            Ui.text(c, "扫描中…", actionX + refreshW / 2f, 292f, 18f, p.textDim, align = Ui.Align.CENTER)
+        }
+        if (usbBusy) Ui.text(c, "处理中…", 460f, 318f, 16f, p.warn)
 
-        section(c, "文件列表", 400f)
-        val listTop = 424f
+        section(c, "文件", 360f)
+        val listTop = 384f
         val rowH = 72f
         val gap = 8f
         if (usbEntries.isEmpty() && !usbLoading) {
+            group(c, listTop, listTop + 120f)
+            Ui.text(c, "此文件夹为空", cx, listTop + 58f, 22f, p.textDim, bold = true, align = Ui.Align.CENTER)
+        } else if (usbLoading && usbEntries.isEmpty()) {
             group(c, listTop, listTop + 100f)
-            Ui.text(c, if (usbVolumes.isEmpty()) "先插入 U 盘" else "此目录为空", 460f, listTop + 50f, 20f, p.textDim)
+            Ui.text(c, "正在读取…", cx, listTop + 50f, 20f, p.textDim, align = Ui.Align.CENTER)
         } else {
             val bottom = listTop + usbEntries.size * (rowH + gap) + 12f
             group(c, listTop, bottom.coerceAtLeast(listTop + 80f))
@@ -2624,26 +2645,31 @@ class SettingsCenter(
                 val row = Ui.rect(448f, top, 1868f, top + rowH)
                 Ui.fillRound(c, row, 16f, p.surfaceSoft)
                 val tag = when {
-                    entry.isDir -> "DIR"
+                    entry.isDir -> "文件夹"
                     entry.isApk -> "APK"
-                    else -> "FILE"
+                    else -> "文件"
                 }
                 val tagColor = when {
                     entry.isApk -> p.accent
                     entry.isDir -> 0xFF64D2FF.toInt()
                     else -> p.textDim
                 }
-                val box = Ui.rect(row.left + 14f, top + 14f, row.left + 66f, top + 58f)
+                val box = Ui.rect(row.left + 14f, top + 14f, row.left + 86f, top + 58f)
                 Ui.fillRound(c, box, 12f, Ui.withAlpha(tagColor, 0x28))
                 Ui.text(c, tag, box.centerX(), box.centerY(), 13f, tagColor, bold = true, align = Ui.Align.CENTER)
-                Ui.text(c, Ui.fitText(entry.name, 20f, 780f, bold = true), row.left + 80f, top + 28f, 20f, p.text, bold = true)
-                val sub = if (entry.isDir) "文件夹" else UsbStorage.formatSize(entry.size)
-                Ui.text(c, sub, row.left + 80f, top + 52f, 15f, p.textDim)
+                val nameMax = if (entry.isDir) 980f else if (entry.isApk) 780f else 860f
+                Ui.text(c, Ui.fitText(entry.name, 20f, nameMax, bold = true), row.left + 100f, top + 28f, 20f, p.text, bold = true)
+                val sub = if (entry.isDir) "轻点打开" else UsbStorage.formatSize(entry.size)
+                Ui.text(c, sub, row.left + 100f, top + 52f, 15f, p.textDim)
                 if (entry.isDir) {
-                    val open = Ui.rect(row.right - 120f, top + 16f, row.right - 16f, top + 56f)
-                    Ui.fillRound(c, open, 14f, p.accentSoft)
-                    Ui.text(c, "打开", open.centerX(), open.centerY(), 18f, p.accentLight, bold = true, align = Ui.Align.CENTER)
-                    hit(row) { openUsbDir(entry.file) }
+                    // iOS disclosure chevron
+                    Ui.strokePath(c, p.textFaint, 2.2f) { path ->
+                        val cy = top + rowH / 2f
+                        path.moveTo(row.right - 42f, cy - 7f)
+                        path.lineTo(row.right - 28f, cy)
+                        path.lineTo(row.right - 42f, cy + 7f)
+                    }
+                    hit(row) { if (!usbLoading) openUsbDir(entry.file) }
                 } else {
                     if (entry.isApk && !usbBusy) {
                         val install = Ui.rect(row.right - 250f, top + 16f, row.right - 136f, top + 56f)
@@ -2658,39 +2684,78 @@ class SettingsCenter(
                 }
             }
         }
-        Ui.text(c, "APK 可直接安装（需 system 包）；删除不可恢复，请确认后再点。", 460f, listTop + usbEntries.size * (rowH + gap) + 36f, 16f, p.textFaint)
+        Ui.text(
+            c,
+            "会话内保留列表，切页不重扫。APK 安装需 system 包；删除不可恢复。",
+            460f,
+            listTop + max(1, usbEntries.size) * (rowH + gap) + 36f,
+            16f,
+            p.textFaint,
+        )
+        drawUsbDeleteSheet(c)
+    }
 
-        usbDeleteTarget?.let { target ->
-            c.drawRect(0f, 0f, 1920f, 1080f, scrimPaint.apply { color = 0x99000000.toInt() })
-            val panel = Ui.rect(560f, 360f, 1360f, 640f)
-            Ui.card(c, panel, 28f, strong = true)
-            Ui.text(c, "删除文件", panel.left + 36f, panel.top + 48f, 28f, p.text, bold = true)
-            Ui.text(c, Ui.fitText(target.file.absolutePath, 18f, 720f), panel.left + 36f, panel.top + 100f, 18f, p.textDim)
-            Ui.text(c, "删除后无法恢复，确认删除？", panel.left + 36f, panel.top + 148f, 20f, p.text)
-            val cancel = Ui.rect(panel.left + 36f, panel.bottom - 92f, panel.left + 280f, panel.bottom - 32f)
-            val ok = Ui.rect(panel.right - 280f, panel.bottom - 92f, panel.right - 36f, panel.bottom - 32f)
-            Ui.fillRound(c, cancel, 16f, p.surfaceSoft)
-            Ui.fillRound(c, ok, 16f, 0xFFFF453A.toInt())
-            Ui.text(c, "取消", cancel.centerX(), cancel.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
-            Ui.text(c, "删除", ok.centerX(), ok.centerY(), 20f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
-            hit(Ui.rect(0f, 0f, 1920f, 1080f)) { usbDeleteTarget = null; invalidate() }
-            hit(cancel) { usbDeleteTarget = null; invalidate() }
-            hit(ok) {
-                val f = target.file
-                usbDeleteTarget = null
-                usbBusy = true
-                invalidate()
-                Thread({
-                    val okDel = runCatching {
-                        if (f.isDirectory) f.deleteRecursively() else f.delete()
-                    }.getOrDefault(false)
-                    post {
-                        usbBusy = false
-                        toast(if (okDel) "已删除 ${target.name}" else "删除失败")
-                        usbDir?.let { openUsbDir(it) } ?: refreshUsbVolumes(resetPath = false)
-                    }
-                }, "usb-del").apply { isDaemon = true }.start()
+    /** iOS 空状态：图标 + 标题 + 副文案 + 主按钮；不触发任何 IO。 */
+    private fun drawUsbIdleOrEmpty(c: Canvas, cx: Float) {
+        val p = Skin.pal
+        section(c, "可移动磁盘", 166f)
+        group(c, 186f, 520f)
+        val iconY = 280f
+        Ui.circle(c, cx, iconY, 36f, p.accentSoft)
+        Icons.draw(c, Icons.Kind.FILE, cx, iconY, 32f, p.accentLight)
+        when {
+            usbLoading -> {
+                Ui.text(c, "正在扫描…", cx, iconY + 72f, 26f, p.text, bold = true, align = Ui.Align.CENTER)
+                Ui.text(c, "仅列举可移动卷，不含内部存储", cx, iconY + 112f, 18f, p.textDim, align = Ui.Align.CENTER)
             }
+            !usbScanned -> {
+                Ui.text(c, "没有可移动磁盘", cx, iconY + 72f, 26f, p.text, bold = true, align = Ui.Align.CENTER)
+                Ui.text(c, "插入 U 盘后点下方扫描。不会后台检测或轮询。", cx, iconY + 112f, 18f, p.textDim, align = Ui.Align.CENTER)
+                val btnW = 200f
+                button(c, cx - btnW / 2f, iconY + 148f, "扫描 U 盘", btnW) { refreshUsbVolumes(resetPath = true) }
+            }
+            else -> {
+                Ui.text(c, "未检测到 U 盘", cx, iconY + 72f, 26f, p.text, bold = true, align = Ui.Align.CENTER)
+                Ui.text(c, "请确认已插入可移动存储，再试一次。", cx, iconY + 112f, 18f, p.textDim, align = Ui.Align.CENTER)
+                val btnW = 180f
+                button(c, cx - btnW / 2f, iconY + 148f, "再试一次", btnW) { refreshUsbVolumes(resetPath = true) }
+            }
+        }
+        Ui.text(c, "仅列出可移动卷，不含内部存储。关闭设置后列表会清空。", 460f, 560f, 16f, p.textFaint)
+    }
+
+    private fun drawUsbDeleteSheet(c: Canvas) {
+        val p = Skin.pal
+        val target = usbDeleteTarget ?: return
+        c.drawRect(0f, 0f, 1920f, 1080f, scrimPaint.apply { color = 0x99000000.toInt() })
+        val panel = Ui.rect(560f, 360f, 1360f, 640f)
+        Ui.card(c, panel, 28f, strong = true)
+        Ui.text(c, "删除文件", panel.left + 36f, panel.top + 48f, 28f, p.text, bold = true)
+        Ui.text(c, Ui.fitText(target.file.absolutePath, 18f, 720f), panel.left + 36f, panel.top + 100f, 18f, p.textDim)
+        Ui.text(c, "删除后无法恢复，确认删除？", panel.left + 36f, panel.top + 148f, 20f, p.text)
+        val cancel = Ui.rect(panel.left + 36f, panel.bottom - 92f, panel.left + 280f, panel.bottom - 32f)
+        val ok = Ui.rect(panel.right - 280f, panel.bottom - 92f, panel.right - 36f, panel.bottom - 32f)
+        Ui.fillRound(c, cancel, 16f, p.surfaceSoft)
+        Ui.fillRound(c, ok, 16f, 0xFFFF453A.toInt())
+        Ui.text(c, "取消", cancel.centerX(), cancel.centerY(), 20f, p.text, bold = true, align = Ui.Align.CENTER)
+        Ui.text(c, "删除", ok.centerX(), ok.centerY(), 20f, 0xFFFFFFFF.toInt(), bold = true, align = Ui.Align.CENTER)
+        hit(Ui.rect(0f, 0f, 1920f, 1080f)) { usbDeleteTarget = null; invalidate() }
+        hit(cancel) { usbDeleteTarget = null; invalidate() }
+        hit(ok) {
+            val f = target.file
+            usbDeleteTarget = null
+            usbBusy = true
+            invalidate()
+            Thread({
+                val okDel = runCatching {
+                    if (f.isDirectory) f.deleteRecursively() else f.delete()
+                }.getOrDefault(false)
+                post {
+                    usbBusy = false
+                    toast(if (okDel) "已删除 ${target.name}" else "删除失败")
+                    usbDir?.let { openUsbDir(it) } ?: refreshUsbVolumes(resetPath = false)
+                }
+            }, "usb-del").apply { isDaemon = true }.start()
         }
     }
 
@@ -4157,7 +4222,7 @@ class SettingsCenter(
                         issState = null
                         issLoading = false
                     }
-                    if (key == "usbfiles") refreshUsbVolumes(resetPath = false)
+                    // U盘：进入页不自动扫，避免无盘时反复 IO；用户点「刷新」
                     if (key == "diagnostics") ensureCapsLoaded()
                     invalidate()
                     if (key == "apps") {
